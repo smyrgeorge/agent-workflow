@@ -41,7 +41,7 @@
 (require 'agent-workflow-workflows)
 (require 'agent-workflow-worktree)
 (require 'agent-workflow-pool)
-(require 'agent-workflow-beads)
+(require 'agent-workflow-tracker)
 (require 'agent-workflow-trust)
 (require 'agent-workflow-runs)
 
@@ -76,6 +76,25 @@ whose for: has its type.  Their names."
                                                         (member (plist-get info :type) (plist-get (cdr workflow) :for))))
                                 workflows)))))
 
+(defun agent-workflow--workflow-for (project info workflow)
+  "The name of the workflow a run on the issue INFO of PROJECT takes:
+WORKFLOW (a name), else the one that fits it (`agent-workflow--fitting').
+A user error if there's no such workflow, none fits, or several do."
+  (let ((workflows (agent-workflow-workflows project))
+        (issue (plist-get info :id)))
+    (cond
+     (workflow (if (assoc workflow workflows)
+                   workflow
+                 (user-error "No workflow %s (%s)" workflow (agent-workflow--listed (mapcar #'car workflows)))))
+     (t (let ((fitting (agent-workflow--fitting project info)))
+          (cond ((null fitting)
+                 (user-error "No workflow for a %s like %s (%s): --workflow NAME" (plist-get info :type) issue
+                             (agent-workflow--listed (mapcar #'car workflows))))
+                ((cdr fitting)
+                 (user-error "Several workflows fit %s, a %s: %s (--workflow NAME)" issue
+                             (plist-get info :type) (string-join fitting ", ")))
+                (t (car fitting))))))))
+
 (defun agent-workflow--next-run-number (project issue)
   "The next run of ISSUE in PROJECT: 1 more than its runs' folders say."
   (let ((dir (expand-file-name issue (agent-workflow--runs-directory project))))
@@ -107,18 +126,7 @@ blocked issue's run is queued until its blockers close."
                   (agent-workflow-run-name (agent-workflow--checkout-run project))))
      ((agent-workflow-project-busy project)
       (user-error "%s" (agent-workflow-project-busy project))))
-    (let* ((name (cond
-                  (workflow (if (assoc workflow workflows)
-                                workflow
-                              (user-error "No workflow %s (%s)" workflow (agent-workflow--listed (mapcar #'car workflows)))))
-                  (t (let ((fitting (agent-workflow--fitting project info)))
-                       (cond ((null fitting)
-                              (user-error "No workflow for a %s like %s (%s): --workflow NAME" (plist-get info :type) issue
-                                          (agent-workflow--listed (mapcar #'car workflows))))
-                             ((cdr fitting)
-                              (user-error "Several workflows fit %s, a %s: %s (--workflow NAME)" issue
-                                          (plist-get info :type) (string-join fitting ", ")))
-                             (t (car fitting)))))))
+    (let* ((name (agent-workflow--workflow-for project info workflow))
            (spec (cdr (assoc name workflows))))
       (when (and (plist-get spec :checkout) (agent-workflow--checkout-run project))
         (user-error "%s works in your checkout already: one run there at a time"
@@ -150,10 +158,11 @@ journaled, queued.  Its issue in progress, if it's on one."
     (copy-file (plist-get spec :file) (expand-file-name "workflow.yml" dir) t)
     (agent-workflow--journal run "run-started" :workflow (plist-get spec :name) :by by
                              :ticket (if (agent-workflow-run-ticket-p run) t :false)
+                             :task (if (plist-get info :task) t :false)
                              :main (let ((default-directory project))
                                      (car (agent-workflow--git-lines "rev-parse" "HEAD"))))
     (setq agent-workflow--runs (append agent-workflow--runs (list run)))
-    (agent-workflow--run-bd-write run "--status" "in_progress")
+    (agent-workflow--issue-write run :status "in_progress")
     (agent-workflow--issue-summary run)
     (agent-workflow--changed run)
     (agent-workflow--tick-soon)
@@ -169,7 +178,7 @@ its name for an id, its description for a title; no type, no labels."
   "Start a run of WORKFLOW (a name) in PROJECT, on no ticket (its ticket:
 false), started BY (you, shell): the run.  Its workflow's name stands for an
 issue's id (its folder, worktree, log), its branch run/NAME-N made from your
-checkout's HEAD; no Beads.  A user error, nothing started, if it can't: no
+checkout's HEAD; no issue.  A user error, nothing started, if it can't: no
 such workflow, one on tickets, a run of it already, its last run's worktree
 left with changes not committed, the project busy
 \(`agent-workflow-project-busy'), a project's
@@ -213,6 +222,64 @@ committed: nothing lost."
         (user-error "%s's last run left changes not committed in %s: commit them or remove it first"
                     workflow (abbreviate-file-name (directory-file-name dir))))
       (agent-workflow-worktree-remove project workflow))))
+
+;; ====== A TASK ======
+;; A run on a task you type: its text the issue's, its first line its
+;; title, the rest its description; its type task, its id task-N (the
+;; project's next).  Kept in its run (its state.json): nothing written
+;; elsewhere, nothing watched.  In a project no tracker serves, M-x
+;; agent-workflow-run-ticket asks for one.
+
+(defun agent-workflow--next-task-id (project)
+  "The id of PROJECT's next task: task-N, N 1 more than its runs' folders say."
+  (let ((root (agent-workflow--runs-directory project)))
+    (format "task-%d"
+            (1+ (apply #'max 0 (mapcar (lambda (dir)
+                                         (if (string-match "\\`task-\\([0-9]+\\)\\'" dir)
+                                             (string-to-number (match-string 1 dir))
+                                           0))
+                                       (and (file-directory-p root) (directory-files root))))))))
+
+(defun agent-workflow-task-info (id text)
+  "The issue of the task ID whose text is TEXT.
+A plist as `agent-workflow-issue' has one: its first line its title, the
+rest its description, its type task; :task t."
+  (let ((lines (split-string (string-trim text) "\n")))
+    (list :id id :title (string-trim (car lines))
+          :description (string-trim (string-join (cdr lines) "\n"))
+          :acceptance "" :notes "" :type "task" :priority 2 :status "open" :labels nil :blockers nil
+          :task t)))
+
+(cl-defun agent-workflow-start-task-run (project text &key workflow (by "you") ask)
+  "Start a run on the task TEXT in PROJECT with WORKFLOW.
+
+Start a run on the task TEXT in PROJECT with WORKFLOW (a name; default:
+the one for a task), started BY (you, shell): the run.  TEXT's first
+line is its title, the rest its description (`agent-workflow-task-info').
+A user error, nothing started, if it can't: no text, no workflow or
+several, a workflow with no ticket, one in your checkout while another
+runs there, the project busy (`agent-workflow-project-busy'), a
+project's workflow you don't trust (ASK: you're asked, trust.el)."
+  (let* ((project (file-name-as-directory project))
+         (workflows (agent-workflow-workflows project))
+         (text (string-trim (or text ""))))
+    (when (string-empty-p text)
+      (user-error "Which task? Its text: its title, then its description"))
+    (when (and workflow (plist-get (cdr (assoc workflow workflows)) :ticketless))
+      (user-error "%s runs without a ticket: M-x agent-workflow-run, or agent-workflow run --workflow %s"
+                  workflow workflow))
+    (let* ((id (agent-workflow--next-task-id project))
+           (info (agent-workflow-task-info id text))
+           (name (agent-workflow--workflow-for project info workflow))
+           (spec (cdr (assoc name workflows))))
+      (cond
+       ((and (plist-get spec :checkout) (agent-workflow--checkout-run project))
+        (user-error "%s works in your checkout already: one run there at a time"
+                    (agent-workflow-run-name (agent-workflow--checkout-run project))))
+       ((agent-workflow-project-busy project)
+        (user-error "%s" (agent-workflow-project-busy project))))
+      (agent-workflow--check-trust project spec ask)
+      (agent-workflow--new-run project id spec info by))))
 
 ;; ====== THE QUEUE ======
 
@@ -319,7 +386,7 @@ every job is done or skipped."
   (catch 'wait
     (when (memq (agent-workflow-run-state run) agent-workflow--ended)
       (throw 'wait nil))
-    (when (and (eq (agent-workflow-run-state run) 'queued) (agent-workflow-run-ticket-p run))
+    (when (and (eq (agent-workflow-run-state run) 'queued) (agent-workflow-run-tracked-p run))
       (let ((blockers (plist-get (agent-workflow-issue (agent-workflow-run-project run) (agent-workflow-run-issue run))
                                  :blockers)))
         (when blockers
@@ -398,10 +465,9 @@ deleted or kept (`agent-workflow--branch-end'); said on its issue."
   (if (agent-workflow-run-checkout-p run)
       ;; In your checkout: its work is there; its issue, if it has one, done.
       (when (agent-workflow-run-ticket-p run)
-        (agent-workflow--bd-close (agent-workflow-run-project run) (agent-workflow-run-issue run)
-                                  (format "Done in your checkout, on %s"
-                                          (or (agent-workflow--checkout-branch (agent-workflow-run-project run))
-                                              "a detached HEAD"))))
+        (agent-workflow--issue-close run (format "Done in your checkout, on %s"
+                                                 (or (agent-workflow--checkout-branch (agent-workflow-run-project run))
+                                                     "a detached HEAD"))))
     ;; Git refusing (its worktree in use): kept, said by its where.
     (ignore-error user-error
       (agent-workflow-worktree-remove (agent-workflow-run-project run) (agent-workflow-run-issue run)))
@@ -511,8 +577,9 @@ agent started past its first step: `agent-workflow--no-agent'."
 ;; ====== YOU ======
 
 ;; The issues offered with their look (`agent-workflow-issue-affixes-function':
-;; plain, their labels after them; a Beads look of yours, its icons and
-;; badges), an epic saying it stands for its issues.  Several picked at
+;; plain, their labels after them; your tracker's look, its icons and
+;; badges), an epic saying it stands for its issues (its tracker giving
+;; them).  Several picked at
 ;; once: separated by a comma, else, a title having one (which would cut
 ;; it in two: never a match, RET only filling the prompt), by the first of
 ;; ; | & no title has.
@@ -532,28 +599,29 @@ the first of `agent-workflow--separators' none of them has."
                 'description (if (equal separator ",") "comma-separated list"
                                (format "list separated by %s" separator)))))
 
-(defun agent-workflow-issue-affixes (info _statuses)
+(defun agent-workflow-issue-affixes (issue _statuses)
   "An issue's (PREFIX . SUFFIX) in the issue picker: its labels after it.
-INFO is the issue as bd's JSON has it (an alist); STATUSES, the open
-issues' (a table, id -> status: those blocking it).  The default of
+ISSUE is the issue as its tracker lists it (a plist:
+`agent-workflow-open-issues'); STATUSES, the open issues' (a table, id
+-> status: those blocking it).  The default of
 `agent-workflow-issue-affixes-function'."
-  (cons "" (when-let* ((labels (alist-get 'labels info)))
+  (cons "" (when-let* ((labels (plist-get issue :labels)))
              (concat "  " (mapconcat (lambda (label) (propertize label 'face 'shadow)) labels " ")))))
 
-(defun agent-workflow--issue-affixes (issue statuses)
-  "ISSUE's (PREFIX . SUFFIX) in the picker (see above).
+(defun agent-workflow--issue-affixes (project issue statuses)
+  "ISSUE's (PREFIX . SUFFIX) in PROJECT's picker (see above).
 ISSUE as `agent-workflow-open-issues' has it, STATUSES the open
 issues' (a table, id -> status: those blocking it)."
-  (let* ((info (or (nth 3 issue)
-                   `((id . ,(nth 0 issue)) (title . ,(nth 1 issue)) (issue_type . ,(nth 2 issue)))))
-         (affixes (funcall agent-workflow-issue-affixes-function info statuses))
-         (epic (and (equal (nth 2 issue) "epic") (propertize "  (epic: its issues)" 'face 'shadow))))
+  (let* ((affixes (funcall agent-workflow-issue-affixes-function issue statuses))
+         (epic (and (equal (plist-get issue :type) "epic")
+                    (agent-workflow--tracker-function project :children)
+                    (propertize "  (epic: its issues)" 'face 'shadow))))
     (cons (or (car affixes) "") (concat epic (cdr affixes)))))
 
 (defun agent-workflow--issues-table (candidates affixes)
   "A completion table of CANDIDATES (an alist)
-in bd's order, each with its AFFIXES (a table, candidate -> (PREFIX
-. SUFFIX))."
+in its tracker's order, each with its AFFIXES (a table, candidate ->
+\(PREFIX . SUFFIX))."
   (lambda (string predicate action)
     (if (eq action 'metadata)
         `(metadata (display-sort-function . identity)
@@ -570,17 +638,20 @@ in bd's order, each with its AFFIXES (a table, candidate -> (PREFIX
   "The issues you pick in PROJECT, several at once (an epic: its open issues):
 their ids."
   (let* ((issues (agent-workflow-open-issues project))
-         (width (seq-reduce (lambda (width issue) (max width (string-width (car issue)))) issues 0))
+         (width (seq-reduce (lambda (width issue) (max width (string-width (plist-get issue :id)))) issues 0))
          (statuses (make-hash-table :test #'equal))
          (affixes (make-hash-table :test #'equal))
          (candidates (mapcar (lambda (issue)
-                               (cons (concat (string-pad (nth 0 issue) width) "  " (nth 1 issue)) issue))
+                               (cons (concat (string-pad (plist-get issue :id) width) "  " (plist-get issue :title))
+                                     issue))
                              issues))
          (separator (agent-workflow--separator (mapcar #'car candidates))))
+    (unless issues
+      (user-error "No open issue in %s" (agent-workflow--project-name project)))
     (dolist (issue issues)
-      (puthash (nth 0 issue) (or (alist-get 'status (nth 3 issue)) "open") statuses))
+      (puthash (plist-get issue :id) (plist-get issue :status) statuses))
     (dolist (candidate candidates)
-      (puthash (car candidate) (agent-workflow--issue-affixes (cdr candidate) statuses) affixes))
+      (puthash (car candidate) (agent-workflow--issue-affixes project (cdr candidate) statuses) affixes))
     ;; The prefixes as wide as the widest: the ids in a column (a type is a
     ;; word in a terminal, an icon in a graphic frame).
     (let ((widest (seq-max (cons 0 (mapcar (lambda (affix) (string-width (car affix)))
@@ -592,9 +663,10 @@ their ids."
                affixes))
     (or (seq-mapcat (lambda (choice)
                       (let ((issue (cdr (assoc choice candidates))))
-                        (if (equal (nth 2 issue) "epic")
-                            (agent-workflow-epic-issues project (car issue))
-                          (list (car issue)))))
+                        (if (and (equal (plist-get issue :type) "epic")
+                                 (agent-workflow--tracker-function project :children))
+                            (agent-workflow-epic-issues project (plist-get issue :id))
+                          (list (plist-get issue :id)))))
                     ;; crm loaded first: its `crm-separator' bound as its own
                     ;; (crm may not be loaded yet).
                     (progn (require 'crm)
@@ -763,18 +835,25 @@ there are none."
     (agent-workflow--read-in-place prompt names (or default (car names)))))
 
 (defun agent-workflow--read-workflow (project issue)
-  "ISSUE's workflow in PROJECT, always asked:
+  "ISSUE's workflow in PROJECT, always asked.
+See `agent-workflow--read-workflow-for'."
+  (agent-workflow--read-workflow-for project (append (list :id issue) (agent-workflow-issue project issue))))
+
+(defun agent-workflow--read-workflow-for (project info)
+  "The workflow of a run on the issue INFO (a plist) in PROJECT, always asked:
 every workflow taking a ticket (yours, the project's, the starters),
 grouped, a row of columns each (`agent-workflow--workflow-rows'), those
 that fit it first, the first of them selected."
-  (let* ((info (agent-workflow-issue project issue))
-         (rows (lambda (width) (agent-workflow--workflow-rows project info width)))
+  (let* ((rows (lambda (width) (agent-workflow--workflow-rows project info width)))
          (all (funcall rows 120)))
     (unless all
       (user-error "No workflow takes a ticket (M-x agent-workflow-run runs those that don't)"))
     (agent-workflow--read-from-rows
-     (format "Workflow for %s (a %s%s): " issue (or (plist-get info :type) "task")
-             (if-let* ((title (plist-get info :title))) (concat ": " (agent-ui-truncate title 40)) ""))
+     (format "Workflow for %s (a %s%s): " (plist-get info :id) (or (plist-get info :type) "task")
+             (if-let* ((title (plist-get info :title))
+                       ((not (string-empty-p title))))
+                 (concat ": " (agent-ui-truncate title 40))
+               ""))
      rows
      (car (or (seq-find (lambda (row) (nth 4 row)) all) (car all))))))
 
@@ -829,26 +908,61 @@ Interactively, picked among them.  Return (STARTED . REFUSED), as
   "Start runs on ISSUES (ids)
 of PROJECT (default: the current one's), each with WORKFLOW, else its
 own: those started and those refused, said.  Interactively, the issues
-picked, several at once (an epic: its open issues), then each one's
-workflow, always asked: every workflow that takes a ticket, yours, the
-project's and the starters, those that fit it first (those that run
-without a ticket left out: \[agent-workflow-run]).  Return (STARTED
-. REFUSED): runs, and (ISSUE . WHY) each."
+picked among its tracker's, several at once (an epic: its open issues),
+then each one's workflow, always asked: every workflow that takes a
+ticket, yours, the project's and the starters, those that fit it first
+\(those that run without a ticket left out: \[agent-workflow-run]).  A
+project no tracker serves: a task asked instead
+\(\[agent-workflow-run-task]).  Return (STARTED . REFUSED): runs, and
+\(ISSUE . WHY) each."
   (interactive (let ((project (or (agent-workflow-project) (user-error "Not in a git repository"))))
-                 (list (agent-workflow--read-issues project) nil project)))
-  (let* ((project (or project (agent-workflow-project) (user-error "Not in a git repository")))
-         started refused)
+                 (list (and (agent-workflow-tracker project) (agent-workflow--read-issues project)) nil project)))
+  (let ((project (or project (agent-workflow-project) (user-error "Not in a git repository")))
+        (interactive (called-interactively-p 'any)))
+    (if (and (null issues) interactive (not (agent-workflow-tracker project)))
+        (let ((default-directory project))
+          (call-interactively #'agent-workflow-run-task))
+      (let (started refused)
+        (agent-workflow--ensure-restored project)
+        (dolist (issue issues)
+          (condition-case err
+              (push (agent-workflow-start-run project issue
+                                              :workflow (or workflow
+                                                            (and interactive
+                                                                 (agent-workflow--read-workflow project issue)))
+                                              :by "you" :ask interactive)
+                    started)
+            (user-error (push (cons issue (error-message-string err)) refused))))
+        (setq started (nreverse started) refused (nreverse refused))
+        (agent-workflow--started started refused)
+        (cons started refused)))))
+
+(defun agent-workflow-run-task (text &optional workflow project)
+  "Start a run on the task TEXT in PROJECT, with WORKFLOW.
+
+Start a run on the task TEXT in PROJECT (default: the current one's),
+with WORKFLOW, else the one for a task: started or refused, said.
+TEXT's first line is its title, the rest its description; its id task-N.
+Interactively, TEXT read (a line, its title; a newline typed with
+\\[quoted-insert] starts its description), then its workflow, always asked
+\(see \\[agent-workflow-run-ticket]).  Return (STARTED . REFUSED), as
+`agent-workflow-run-ticket' does."
+  (interactive (let* ((project (or (agent-workflow-project) (user-error "Not in a git repository")))
+                      (text (read-string "Task (its title; C-q C-j, then its description): ")))
+                 (when (string-blank-p text)
+                   (user-error "No task"))
+                 (list text
+                       (agent-workflow--read-workflow-for
+                        project (agent-workflow-task-info (agent-workflow--next-task-id project) text))
+                       project)))
+  (let ((project (or project (agent-workflow-project) (user-error "Not in a git repository")))
+        started refused)
     (agent-workflow--ensure-restored project)
-    (dolist (issue issues)
-      (condition-case err
-          (push (agent-workflow-start-run project issue
-                                          :workflow (or workflow
-                                                        (and (called-interactively-p 'any)
-                                                             (agent-workflow--read-workflow project issue)))
-                                          :by "you" :ask (called-interactively-p 'any))
-                started)
-        (user-error (push (cons issue (error-message-string err)) refused))))
-    (setq started (nreverse started) refused (nreverse refused))
+    (condition-case err
+        (push (agent-workflow-start-task-run project text :workflow workflow :by "you"
+                                             :ask (called-interactively-p 'any))
+              started)
+      (user-error (push (cons "task" (error-message-string err)) refused)))
     (agent-workflow--started started refused)
     (cons started refused)))
 

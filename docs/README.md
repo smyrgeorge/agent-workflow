@@ -16,10 +16,13 @@ it, and shows each run in a pane, an [Agent UI](https://github.com/smyrgeorge/ag
   checkout, budgets, the starters, and what the check refuses.
 - [Agents](agents.md): agent files and their keys, the starters' agents, the pool, what an agent is told and never
   does, how it ends its step, and agents other than Claude Code.
-- [Running workflows](running.md): starting runs, how their jobs run, a run's pane, the runs' list, what a run asks
-  you, approval, going back, loops, budgets, scripts and the merge, changes made by hand, stopping and continuing, what
-  a run keeps, trust, dry runs and the check.
+- [Running workflows](running.md): starting runs, on issues or on tasks, how their jobs run, a run's pane, the runs'
+  list, what a run asks you, approval, going back, loops, budgets, scripts and the merge, changes made by hand, stopping
+  and continuing, what a run keeps, trust, dry runs and the check.
+- [Issue trackers](trackers.md): when runs need one, the keys a tracker gives, an issue and its statuses, epics, what a
+  run writes on an issue, what agents are told and given, adding yours, and an example.
 - [The command line](command-line.md): every `bin/agent-workflow` operation, its options, its JSON reply, exit
   statuses, the environment, and what an agent of a run may not do.
 - [Customization](customization.md): every user option, grouped, with its default.
-- [Emacs Lisp interface](lisp.md): runs, starting them, panes, agents, what agents are told, and hooks.
+- [Emacs Lisp interface](lisp.md): runs, starting them, tasks, panes, trackers, agents, what agents are told, and
+  hooks.

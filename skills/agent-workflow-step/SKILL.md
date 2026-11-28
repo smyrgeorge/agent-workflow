@@ -14,9 +14,9 @@ do. Emacs moves the work: you do your job, say it's done, and the workflow says 
 
 ## Your job
 
-1. **Read the issue**, as your first message gives it: its title, description, acceptance criteria. `bd show ISSUE
-   --json` has the rest (its notes: what earlier jobs said). Your first message also has what the jobs before you
-   said, when the workflow passes it on.
+1. **Read the issue**, as your first message gives it: its title, description, acceptance criteria. Your system
+   prompt may name your tracker's command to read it, for the rest (its notes: what earlier jobs said). Your first
+   message also has what the jobs before you said, when the workflow passes it on.
 2. **Work where you're told**: the issue's worktree, on its branch; commit there, in small commits with clear messages.
    A job that only reads gets a snapshot of the branch: read it, run what you need, change nothing, commit nothing.
 3. **End your step** (below), then end your turn.
@@ -41,7 +41,7 @@ start without it.
 ## Never
 
 - Switch, make or rename branches; push; rebase (unless told to, to resolve a merge's conflicts).
-- Change the issue: its status, labels, assignee. Emacs does. `bd` reads are fine.
+- Change the issue: its status, labels, assignee. Emacs does. Reading it with your tracker's command is fine.
 - Edit `.agent-workflow/`: you can't (what runs you never changes by you).
 - Run `agent-workflow run`, `back`, `confirm`, `approve`, `reject`, `continue`, `cancel`, `pause`, `unpause`: they're
   the user's, and refused from your session.

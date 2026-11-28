@@ -4,11 +4,16 @@
 # step. See https://github.com/smyrgeorge/agent-workflow.
 #
 #   agent-workflow run ISSUE... [--workflow NAME] [--detach] [--json]
+#   agent-workflow run --task TEXT|- [--workflow NAME] [--detach] [--json]
 #   agent-workflow run --workflow NAME [--detach] [--json]
-#                                runs started on the issues (an epic's id: its
-#                                open issues), each with NAME, else its own
-#                                workflow; no issue: NAME's own run (a
-#                                workflow with no ticket, ticket: false); their logs printed as they go (a
+#                                runs started on the issues of the project's
+#                                tracker (an epic's id: its open issues),
+#                                each with NAME, else its own workflow; on
+#                                a task (--task: its text, - from stdin; its
+#                                first line its title, the rest its
+#                                description; its id task-N); no issue:
+#                                NAME's own run (a workflow with no ticket,
+#                                ticket: false); their logs printed as they go (a
 #                                line an event: time, issue, job, what
 #                                happened; what needs you says how to answer),
 #                                until they all end. Ctrl-C stops following,
@@ -146,21 +151,31 @@ case "$op" in
     fi
     payload=$(printf '{"file":%s}' "$(json_string "$file")") ;;
   run)
-    workflow="" issues=""
+    workflow="" issues="" task="" have_task=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --workflow)
           [ $# -lt 2 ] && fail 2 "--workflow: give it a value"
           workflow=$2; shift 2 ;;
         --workflow=*) workflow=${1#--workflow=}; shift ;;
+        --task)
+          [ $# -lt 2 ] && fail 2 "--task: give it its text (- reads it from stdin)"
+          if [ "$2" = "-" ]; then task=$(cat); else task=$2; fi
+          have_task=1; shift 2 ;;
+        --task=*) task=${1#--task=}; have_task=1; shift ;;
         --detach) detach=1; shift ;;
         --json) json=1; shift ;;
-        -*) fail 2 "run: unknown argument \"$1\"; agent-workflow run ISSUE... [--workflow NAME] [--detach] [--json]" ;;
+        -*) fail 2 "run: unknown argument \"$1\"; agent-workflow run ISSUE... [--workflow NAME] [--detach] [--json], or run --task TEXT" ;;
         *) issues="$issues${issues:+,}$(json_string "$1")"; shift ;;
       esac
     done
-    [ -z "$issues" ] && [ -z "$workflow" ] && fail 2 "run: which issues? agent-workflow run ISSUE... [--workflow NAME], or agent-workflow run --workflow NAME (a workflow with no ticket)"
-    payload=$(printf '{"issues":[%s],"workflow":%s}' "$issues" "$(json_string "$workflow")") ;;
+    [ -n "$have_task" ] && [ -n "$issues" ] && fail 2 "run: issues or --task, not both"
+    [ -z "$issues" ] && [ -z "$have_task" ] && [ -z "$workflow" ] && fail 2 "run: which issues? agent-workflow run ISSUE... [--workflow NAME], run --task TEXT (a task you describe), or run --workflow NAME (a workflow with no ticket)"
+    if [ -n "$have_task" ]; then
+      payload=$(printf '{"task":%s,"workflow":%s}' "$(json_string "$task")" "$(json_string "$workflow")")
+    else
+      payload=$(printf '{"issues":[%s],"workflow":%s}' "$issues" "$(json_string "$workflow")")
+    fi ;;
   logs)
     issue=""
     while [ $# -gt 0 ]; do

@@ -8,9 +8,10 @@ script run by `emacsclient`. A run is an `agent-workflow-run` structure, and an 
 
 Only `agent-workflow.el` is loaded with Emacs. These functions are autoloaded from it, so calling one loads the rest:
 `agent-workflow-project`, `agent-workflow-workflows`, `agent-workflow-runs-of`, `agent-workflow-run-of`,
-`agent-workflow-start-run`, `agent-workflow-start-workflow-run`, `agent-workflow-pane` and
-`agent-workflow-agent-context`, and every command. `agent-workflow-skill-context` is in `agent-workflow.el` itself.
-For the others, `(require 'agent-workflow-parts)` first.
+`agent-workflow-start-run`, `agent-workflow-start-workflow-run`, `agent-workflow-start-task-run`,
+`agent-workflow-tracker-wait`, `agent-workflow-pane` and `agent-workflow-agent-context`, and every command.
+`agent-workflow-skill-context` and `agent-workflow-trackers` are in `agent-workflow.el` itself. For the others,
+`(require 'agent-workflow-parts)` first.
 
 ## Projects, workflows, agents
 
@@ -29,7 +30,9 @@ For the others, `(require 'agent-workflow-parts)` first.
 | `(agent-workflow-run-of PROJECT ISSUE)` | ISSUE's run in PROJECT not over yet, or nil. |
 | `(agent-workflow-project-runs PROJECT)` | The project's runs as its list shows them: this Emacs's, and those over read from their folders, those not over first. |
 | `(agent-workflow-run-name RUN)` | How RUN is known: `"demo-a1b · feature"`; a run with no ticket, `"release · run 3"`. |
-| `(agent-workflow-run-ticket-p RUN)` | Whether RUN is on a ticket. |
+| `(agent-workflow-run-ticket-p RUN)` | Whether RUN is on a ticket: an issue of its tracker's, or a task. |
+| `(agent-workflow-run-tracked-p RUN)` | Whether RUN is on an issue of its project's tracker: not a task's run, nor a workflow's own. |
+| `(agent-workflow-run-summary RUN)` | RUN as its tracker writes it on its issue: `(:workflow NAME :run N :state STATE :jobs ((JOB . STATUS)...) :running JOB)`, STATE and each STATUS strings, JOB the one running or nil. |
 | `(agent-workflow-run-checkout-p RUN)` | Whether RUN works in your checkout (`runs-in: checkout`). |
 | `(agent-workflow-asking RUN)` | What RUN asks you: `(JOB . ASK)`, ASK a plist whose `:kind` says which question (nil: the loop guard), or nil. |
 | `(agent-workflow-agent-asking RUN)` | RUN's job whose agent asks you in its session: `(JOB . ASKS)`, ASKS `(:kind permission\|question :what WORDS :why WHY)`, or nil. |
@@ -39,11 +42,11 @@ For the others, `(require 'agent-workflow-parts)` first.
 | `(agent-workflow-log-file RUN)` | Its `log.txt`, made from its journal if it isn't there. |
 | `(agent-workflow-log-lines RUN &optional COUNT)` | Its log's lines, its last COUNT of them (nil: all). |
 
-A run's fields are read with `agent-workflow-run-` and the field's name: `project`, `issue` (its issue's id; a run
-with no ticket, its workflow's name), `n` (which run of the issue), `dir` (its folder), `workflow` (as it started, a
-plist), `info` (its issue as it started), `state` (`queued`, `running`, `waiting`, `done`, `cancelled`, `failed`),
-`why` (what it waits for, in words), `jobs` (each job's state, `((NAME . PLIST)...)`, its `:status`, `:outcome`,
-`:round`...) and `pane`.
+A run's fields are read with `agent-workflow-run-` and the field's name: `project`, `issue` (its issue's id; a run with
+no ticket, its workflow's name), `n` (which run of the issue), `dir` (its folder), `workflow` (as it started, a plist),
+`info` (its issue as it started, a plist; a task's has `:task t`), `state` (`queued`, `running`, `waiting`, `done`,
+`cancelled`, `failed`), `why` (what it waits for, in words), `jobs` (each job's state, `((NAME . PLIST)...)`, its
+`:status`, `:outcome`, `:round`...) and `pane`.
 
 ```elisp
 ;; Every run of this project waiting for you, and why.
@@ -58,12 +61,31 @@ plist), `info` (its issue as it started), `state` (`queued`, `running`, `waiting
 | Function | What it does |
 |---|---|
 | `(agent-workflow-start-run PROJECT ISSUE &key workflow by ask)` | Starts a run on ISSUE with the workflow WORKFLOW (a name; default: its label's, else the one for its type), started BY (`"you"` by default): returns the run. A user error, nothing started, if it can't: closed, an epic, a run already, no workflow or several, a project's workflow you don't trust. ASK: ask you about the trust instead of refusing. A blocked issue's run is queued. |
+| `(agent-workflow-start-task-run PROJECT TEXT &key workflow by ask)` | Starts a run on the task TEXT (its first line its title, the rest its description) with WORKFLOW (default: the one for a task): returns the run. A user error, nothing started, if it can't: no text, no workflow or several, a workflow that takes no ticket, a project's workflow you don't trust. |
 | `(agent-workflow-start-workflow-run PROJECT WORKFLOW &key by ask)` | Starts the run of WORKFLOW, a workflow that takes no ticket: returns the run, or a user error as above. |
-| `(agent-workflow-run-ticket ISSUES &optional WORKFLOW PROJECT)` | The command: runs on ISSUES (ids), each with WORKFLOW, else its own. Returns `(STARTED . REFUSED)`: runs, and `(ISSUE . WHY)` each. Runs `agent-workflow-started-functions`, so their panes open. |
+| `(agent-workflow-run-ticket ISSUES &optional WORKFLOW PROJECT)` | The command: runs on ISSUES (ids), each with WORKFLOW, else its own. Returns `(STARTED . REFUSED)`: runs, and `(ISSUE . WHY)` each. Runs `agent-workflow-started-functions`, so their panes open. Interactively, in a project no tracker serves, it asks for a task instead. |
+| `(agent-workflow-run-task TEXT &optional WORKFLOW PROJECT)` | The command: a run on the task TEXT, with WORKFLOW, else the one for a task. Returns `(STARTED . REFUSED)`, as `agent-workflow-run-ticket` does. |
 | `(agent-workflow-run WORKFLOW &optional PROJECT)` | The command: the run of WORKFLOW, no ticket. Returns `(STARTED . REFUSED)`. |
 
-`agent-workflow-start-run` and `agent-workflow-start-workflow-run` start the run and nothing more: no pane opens, and
-`agent-workflow-started-functions` isn't run. To open a run's pane, `(agent-workflow-pane RUN t)`.
+`agent-workflow-start-run`, `agent-workflow-start-task-run` and `agent-workflow-start-workflow-run` start the run and
+nothing more: no pane opens, and `agent-workflow-started-functions` isn't run. To open a run's pane,
+`(agent-workflow-pane RUN t)`.
+
+`agent-workflow-start-run` is a user error too in a project no tracker serves.
+
+### Tasks
+
+A task's issue is kept in its run: its id is `task-N`, the project's next, its type `task`, and nothing is written in a
+tracker ([On a task](running.md#on-a-task)).
+
+| Function | What it does |
+|---|---|
+| `(agent-workflow-task-info ID TEXT)` | The issue of the task ID whose text is TEXT, a plist as `agent-workflow-issue` gives one: its first line its title, the rest its description, its type `task`, and `:task t`. |
+
+```elisp
+;; A run on a task, with quick, from your own command.
+(agent-workflow-start-task-run (agent-workflow-project) "Lexer: read string escapes" :workflow "quick")
+```
 
 ### Answering them
 
@@ -78,6 +100,31 @@ the commands do.
 | Function | What it does |
 |---|---|
 | `(agent-workflow-pane RUN &optional SHOW)` | RUN's pane, made (drawn from its state, journal and log) if it has none: an Agent UI canvas buffer. SHOW: shown if it's in no window, and opening by itself from now on when its run needs you; `select`: its window selected too. |
+
+## Trackers
+
+A project's issues come from its tracker, the first of `agent-workflow-trackers` whose `:detect` says it tracks them
+([Issue trackers](trackers.md)). These ask it:
+
+| Function | What it does |
+|---|---|
+| `(agent-workflow-tracker PROJECT)` | PROJECT's tracker (a plist), or nil if none serves it. |
+| `(agent-workflow-issue PROJECT ID)` | Issue ID, read by its tracker: a plist (`:id`, `:title`, `:description`, `:acceptance`, `:notes`, `:type`, `:priority`, `:status`, `:labels`, `:blockers`), each key it lacks at its default. A user error if there's none, or no tracker. |
+| `(agent-workflow-open-issues PROJECT)` | PROJECT's open issues, as its tracker lists them: plists as `agent-workflow-issue` gives them, each with `:data` (all the tracker has of it, in its own form). A user error without a tracker. |
+| `(agent-workflow-epic-issues PROJECT ID)` | The ids of the open issues of the epic ID. nil if its tracker has no `:children`. |
+| `(agent-workflow-issue-types PROJECT)` | Its tracker's issue types (`:types`), or nil. |
+| `(agent-workflow-tracker-write PROJECT ID CHANGES)` | CHANGES (`:status`, `:notes`, `:summary`) written on issue ID by its tracker's `:update`. Nothing if it has none; an error is said, never raised. |
+| `(agent-workflow-tracker-close PROJECT ID REASON)` | Issue ID closed for REASON by its tracker's `:close`. Nothing if it has none; an error is said, never raised. |
+| `(agent-workflow-tracker-wait &optional TIMEOUT)` | Waits until what every tracker writes later is written (their `:wait`), TIMEOUT seconds at most each. Non-nil if it is. |
+| `(agent-workflow-tracker-environment PROJECT ID JOB)` | The environment variables (`"NAME=VALUE"`) its tracker gives the agent and the scripts doing JOB on issue ID. |
+| `(agent-workflow-tracker-tools PROJECT)` | The rules its tracker adds to an agent's tools (`:tools`), in Claude Code's syntax. |
+| `(agent-workflow-tracker-context PROJECT ID JOB)` | What its tracker tells the agent doing JOB on issue ID (`:context`), trimmed, or nil. |
+
+```elisp
+;; The open bugs of this project, as its tracker has them.
+(seq-filter (lambda (issue) (equal (plist-get issue :type) "bug"))
+            (agent-workflow-open-issues (agent-workflow-project)))
+```
 
 ## Agents of the pool
 
@@ -119,7 +166,7 @@ These hooks are yours: Agent workflow's own handlers aren't on them, and run bef
 
 | Hook | Called |
 |---|---|
-| `agent-workflow-started-functions` | With each run started by `agent-workflow-run-ticket` or `agent-workflow-run`, from Emacs or the shell, and whether it was started from the shell (`agent-workflow-from-shell`). |
+| `agent-workflow-started-functions` | With each run started by `agent-workflow-run-ticket`, `agent-workflow-run-task` or `agent-workflow-run`, from Emacs or the shell, and whether it was started from the shell (`agent-workflow-from-shell`). |
 | `agent-workflow-run-functions` | With a run, whenever it changes (its state, a job's). |
 | `agent-workflow-journal-functions` | With a run, an event's name (a string: `"job-started"`, `"waiting"`, `"merged"`...) and its data (a plist), once the event is in the run's journal. |
 | `agent-workflow-log-functions` | With a run and a line of its log, once it's in its `log.txt`. |

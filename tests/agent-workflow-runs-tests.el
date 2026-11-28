@@ -2,8 +2,8 @@
 
 ;;; Commentary:
 
-;; agent-workflow-runs.el, with beads.el and request.el: runs on
-;; issues of a throwaway Beads project (skipped without bd), their jobs in
+;; agent-workflow-runs.el, with tracker.el and request.el: runs on
+;; issues of a throwaway project (the test tracker's), their jobs in
 ;; order, an agent step ended by its agent's done (stand-in sessions,
 ;; examples/agent-workspace/stand-in.el), a turn without it waiting for you;
 ;; an if skipping a job; refused, queued while blocked, the queue's order;
@@ -20,7 +20,7 @@
 ending without done, the run waits; done, the next job (an if not holding:
 skipped), told what build said; every job done, the run is. Its journal,
 its state.json, its workflow as it started; on the issue: in progress, its
-job's label, its metadata, its notes."
+job running in its summary, its notes (the test tracker's)."
   (agent-workflow-test-awr "run"
     (let* ((issue (agent-workflow-test-awr--issue project "Lexer escapes"))
            (run (agent-workflow-start-run project issue)))
@@ -34,8 +34,8 @@ job's label, its metadata, its notes."
         (should (eq (agent-workflow-run-state run) 'running))
         (should (equal (agent-workflow-agent-name build) (concat issue " · build")))
         (let ((shown (agent-workflow-test-awr--shown project issue)))
-          (should (equal (alist-get 'status shown) "in_progress"))
-          (should (member "job:build" (alist-get 'labels shown))))
+          (should (equal (plist-get shown :status) "in_progress"))
+          (should (equal (plist-get (plist-get shown :summary) :running) "build")))
         ;; The stand-in answers and ends its turn, without done: it waits.
         (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'waiting))))
         (should (equal (agent-workflow-run-why run) "build: its agent ended its turn without saying it's done"))
@@ -73,11 +73,12 @@ job's label, its metadata, its notes."
         (should (equal (mapcar (lambda (job) (plist-get job :status)) (plist-get state :jobs))
                        '("done" "skipped" "done"))))
       (let ((shown (agent-workflow-test-awr--shown project issue)))
-        (should-not (seq-some (lambda (label) (string-prefix-p "job:" label)) (alist-get 'labels shown)))
-        (should (equal (alist-get 'workflow_state (alist-get 'metadata shown)) "done"))
-        (should (equal (alist-get 'workflow_jobs (alist-get 'metadata shown)) "build:done,docs:skipped,review:done"))
-        (should (string-match-p "build (done): Built it, with its tests\\." (alist-get 'notes shown)))
-        (should (string-match-p "review (approved): Fine\\." (alist-get 'notes shown))))
+        (should (equal (plist-get shown :summary)
+                       (list :workflow "feature" :run 1 :state "done"
+                             :jobs '(("build" . "done") ("docs" . "skipped") ("review" . "done"))
+                             :running nil)))
+        (should (string-match-p "build (done): Built it, with its tests\\." (plist-get shown :notes)))
+        (should (string-match-p "review (approved): Fine\\." (plist-get shown :notes))))
       ;; Its worktree removed; its branch deleted (branch: delete, the
       ;; default): nothing in it the main branch hasn't.
       (should-not (file-exists-p (agent-workflow-worktree-directory project issue)))
@@ -92,7 +93,7 @@ several do; a workflow named that isn't one."
           (epic (agent-workflow-test-awr--issue project "An epic" "--type" "epic"))
           (chore (agent-workflow-test-awr--issue project "A chore" "--type" "chore"))
           (one (agent-workflow-test-awr--issue project "One")))
-      (agent-workflow-test-awr--bd project "close" closed)
+      (agent-workflow-test-awr--close project closed)
       (cl-flet ((why (issue &rest args)
                   (cadr (should-error (apply #'agent-workflow-start-run project issue args) :type 'user-error))))
         (should (equal (why closed) (concat closed " is closed")))
@@ -106,7 +107,7 @@ several do; a workflow named that isn't one."
         (let ((two (agent-workflow-test-awr--issue project "Two")))
           (should (equal (why two) (format "Several workflows fit %s, a feature: feature, quick (--workflow NAME)" two)))
           ;; Its label decides.
-          (agent-workflow-test-awr--bd project "update" two "--add-label" "workflow:quick")
+          (agent-workflow-test-awr--update project two :labels '("workflow:quick"))
           (should (equal (plist-get (agent-workflow-run-workflow (agent-workflow-start-run project two)) :name)
                          "quick")))))))
 
@@ -133,7 +134,7 @@ priority first, then the one started first."
           (should (agent-workflow-test-awr--wait (lambda () (equal (agent-workflow-run-why a) "review: waiting for an agent: 1 of 1 work"))))
           (should (eq (agent-workflow-test-awr--job a "review") 'pending))
           ;; Its blocker closed: blocked no more, waiting for the agent.
-          (agent-workflow-test-awr--bd project "close" first)
+          (agent-workflow-test-awr--close project first)
           (agent-workflow-tick)
           (should (equal (agent-workflow-run-why b) "build: waiting for an agent: 1 of 1 work")))))))
 
@@ -360,7 +361,7 @@ jobs:
                                       (agent-workflow-test-awr--prompts "back"))))))
       (should (member "went-back" (agent-workflow-test-awr--journal run)))
       (should (string-match-p "Sent back to build by you: handle the empty list too"
-                              (alist-get 'notes (agent-workflow-test-awr--shown project issue))))
+                              (plist-get (agent-workflow-test-awr--shown project issue) :notes)))
       ;; Round 2's work, then back again, discarding it.
       (agent-workflow-test-awr--commit worktree "empty.el" "Lexer: the empty list")
       (should (equal (car (agent-workflow-back-lost run "build")) (list (car (process-lines "git" "-C" worktree "log" "--oneline" "-1")))))
@@ -803,7 +804,7 @@ jobs:
       (agent-workflow--cancel run)
       (should (eq (agent-workflow-run-state run) 'cancelled))
       (should-not (buffer-live-p (agent-workflow-agent-buffer agent)))
-      (should (equal (alist-get 'status (agent-workflow-test-awr--shown project issue)) "open"))
+      (should (equal (plist-get (agent-workflow-test-awr--shown project issue) :status) "open"))
       (should-not (agent-workflow-run-of project issue))
       ;; Its job running: cancelled (not left running), journaled, in status,
       ;; read back so after a restart; those that hadn't started, pending.
@@ -887,8 +888,8 @@ stopped, asked; go on with more: continued; kept with the run."
                                     (agent-workflow-test-awr--prompts "budget")))))
       ;; Its time: counted while it ran, not while it waited for you. What
       ;; it spent says it to the second: this run, quick, may have run
-      ;; under half of one, 0 there (bd's writes no longer in its way:
-      ;; doom-8aj; it failed so on Linux).
+      ;; under half of one, 0 there (it failed so on Linux, its tracker's
+      ;; writes waited on).
       (should (> (agent-workflow-run-active run) 0))
       (should (natnump (plist-get (agent-workflow-run-spent-now run) :time)))
       ;; Kept with it.
@@ -936,31 +937,31 @@ stopped, asked."
            (worktree (agent-workflow-worktree-directory project issue)))
       (agent-workflow-test-awr--agent run "build")
       ;; Its text, its type.
-      (agent-workflow-test-awr--bd project "update" issue "--description" "Now with escapes." "--type" "bug")
+      (agent-workflow-test-awr--update project issue :description "Now with escapes." :type "bug")
       (agent-workflow-watch-run run)
       (should (equal (plist-get (agent-workflow-run-info run) :description) "Now with escapes."))
       (should (equal (plist-get (agent-workflow-run-workflow run) :name) "feature"))
       (should (member "issue-changed" (agent-workflow-test-awr--journal run)))
       ;; Closed by hand: build stopped, asked; go on: in progress, continued.
-      (agent-workflow-test-awr--bd project "close" issue)
+      (agent-workflow-test-awr--close project issue)
       (agent-workflow-watch-run run)
       (should (equal (agent-workflow-run-why run)
                      "build: its issue was closed by hand: go on (it's in progress again), or cancel the run?"))
       (should-not (plist-get (agent-workflow--job run "build") :agent))
       (agent-workflow--confirm run "go")
-      (should (equal (alist-get 'status (agent-workflow-test-awr--shown project issue)) "in_progress"))
+      (should (equal (plist-get (agent-workflow-test-awr--shown project issue) :status) "in_progress"))
       (should (agent-workflow-test-awr--agent run "build"))
       ;; Its commit, then build done; a new blocker: nothing new starts (docs
       ;; first: its if holds now that the issue is a bug).
       (agent-workflow-test-awr--commit worktree "lexer.el" "Lexer")
-      (agent-workflow-test-awr--bd project "dep" "add" issue blocker)
+      (agent-workflow-test-awr--block project issue blocker)
       (agent-workflow-watch-run run)
       (agent-workflow-test-awr--finish run "build" nil "built")
       (should (agent-workflow-test-awr--wait (lambda () (equal (agent-workflow-run-why run)
                                                  (format "docs: waiting: its issue is blocked by %s" blocker)))))
       ;; Its branch reset by hand: build's commit gone.
       (let ((default-directory worktree)) (call-process "git" nil nil nil "reset" "-q" "--hard" "HEAD~1"))
-      (agent-workflow-test-awr--bd project "close" blocker)
+      (agent-workflow-test-awr--close project blocker)
       (agent-workflow-watch-run run)
       (should (string-match-p "the commits of build aren't on the branch any more"
                               (or (agent-workflow-run-why run) ""))))))

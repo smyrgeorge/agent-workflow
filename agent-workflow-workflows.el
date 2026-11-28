@@ -92,7 +92,8 @@
 ;; true/false that isn't one, a branch: neither delete nor keep, a ticket:
 ;; neither true nor false, a runs-in: neither worktree nor checkout, uses:
 ;; merge in one that runs in your checkout.  Warnings: an unknown key, a for:
-;; type Beads doesn't have, a {jobs.X...} of a job not before it, retries:,
+;; type the project's tracker doesn't have (if it says its types), a
+;; {jobs.X...} of a job not before it, retries:,
 ;; retry-from: or on-fail: on an agent step, a model: or effort: not one there
 ;; is, a kind:, model: or effort: on an agent step after its job's first (its
 ;; agent's session goes on, as it started), no description, {issue.title}... in
@@ -107,6 +108,7 @@
 (require 'agent-workflow)
 (require 'agent-workflow-core)
 (require 'agent-workflow-agents)
+(require 'agent-workflow-tracker)
 
 (declare-function yaml-parse-string "yaml")
 
@@ -115,10 +117,9 @@
 (defconst agent-workflow-builtins '(("merge" "suite"))
   "The built-in steps (uses:), each with the keys its with: takes.")
 
-(defconst agent-workflow-issue-types
-  '("bug" "feature" "task" "epic" "chore" "decision" "spike" "story" "milestone")
-  "Beads' issue types, a workflow's for:
-names (one of the project's own is only warned about).")
+(defvar agent-workflow--reading-types nil
+  "While a project's workflows are read: its tracker's issue types, or nil.
+A for: naming another is warned about (`agent-workflow-issue-types').")
 
 (defconst agent-workflow--step-keys
   '("name" "agent" "prompt" "kind" "model" "effort" "run" "shell" "elisp" "uses" "with" "timeout" "retries"
@@ -288,9 +289,10 @@ project's workflows."
              (if-let* ((types (agent-workflow--names value)))
                  (progn
                    (dolist (type types)
-                     (unless (member type agent-workflow-issue-types)
-                       (problem 'warning '("for") "for %s: not one of Beads' types (%s)" type
-                                (string-join agent-workflow-issue-types ", "))))
+                     (when (and agent-workflow--reading-types
+                                (not (member type agent-workflow--reading-types)))
+                       (problem 'warning '("for") "for %s: not one of its tracker's types (%s)" type
+                                (string-join agent-workflow--reading-types ", "))))
                    (setq workflow (plist-put workflow :for types)))
                (problem 'error '("for") "for %s: an issue type, or a list of them" (agent-workflow--shown value))))
             ("concurrency"
@@ -774,6 +776,7 @@ its file is (starter, project, local), its :replaces the origin of the one
 of its name it replaced."
   (let* ((files (agent-workflow--files project "workflows" "\\`[^.].*\\.ya?ml\\'"))
          (definitions (agent-workflow-agent-definitions project))
+         (agent-workflow--reading-types (and project (agent-workflow-issue-types project)))
          (stamp (cons (agent-workflow--stamp files)
                       (car (gethash (or project "") agent-workflow--definitions-cache))))
          (key (or project ""))

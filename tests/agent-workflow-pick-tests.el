@@ -7,7 +7,7 @@
 ;; title with a comma picked with RET (the comma no longer cutting it in
 ;; two), several separated by what no title has, an epic for its issues;
 ;; each issue drawn by `agent-workflow-issue-affixes-function' (by default:
-;; its labels after it, muted). Stand-in issues: no bd.  With vertico and
+;; its labels after it, muted). Stand-in issues, a stand-in tracker's.  With vertico and
 ;; orderless where they're there (make deps clones them), else those tests
 ;; skipped.
 
@@ -25,14 +25,9 @@
 ;; ====== HELPERS ======
 
 (defun agent-workflow-test-awk--issue (id title type &rest more)
-  "A stand-in open issue ID, as `agent-workflow-open-issues' has it: MORE
-bd's other keys (status, priority, labels...) as a plist."
-  (list id title type
-        (append `((id . ,id) (title . ,title) (issue_type . ,type))
-                (let (alist)
-                  (while more
-                    (push (cons (intern (substring (symbol-name (pop more)) 1)) (pop more)) alist))
-                  (nreverse alist)))))
+  "A stand-in open issue ID, as a tracker lists it (:issues): MORE its
+other keys (:status, :priority, :labels...)."
+  (append (list :id id :title title :type type) more))
 
 (defconst agent-workflow-test-awk--issues
   (list (agent-workflow-test-awk--issue "demo-1" "Parser rewrite" "epic" :status "open" :priority 1 :labels '("parser"))
@@ -40,16 +35,21 @@ bd's other keys (status, priority, labels...) as a plist."
                           :status "open" :priority 3 :labels '("workflow:quick"))
         (agent-workflow-test-awk--issue "demo-3" "Crash on an empty file" "bug" :status "in_progress" :priority 0)
         (agent-workflow-test-awk--issue "demo-4" "Release 2.0" "task" :status "open" :priority 2
-                          :dependencies '(((type . "blocks") (depends_on_id . "demo-3")))))
+                          :blockers '("demo-3")))
   "Open issues: a title with a comma, an epic, one blocked by another.")
 
+(defconst agent-workflow-test-awk--tracker
+  (list :name "Stand-in" :detect #'always
+        :issues (lambda (_) agent-workflow-test-awk--issues)
+        :children (lambda (_ id) (and (equal id "demo-1") '("demo-11" "demo-12"))))
+  "A stand-in tracker: `agent-workflow-test-awk--issues' open, demo-1's
+issues demo-11 and demo-12.")
+
 (defmacro agent-workflow-test-awk (&rest body)
-  "BODY with `agent-workflow-test-awk--issues' as the project's open issues, demo-1's
-issues demo-11 and demo-12."
+  "BODY with the project's issues the stand-in tracker's
+\(`agent-workflow-test-awk--tracker')."
   (declare (indent 0))
-  `(cl-letf (((symbol-function 'agent-workflow-open-issues) (lambda (_) agent-workflow-test-awk--issues))
-             ((symbol-function 'agent-workflow-epic-issues)
-              (lambda (_ id) (and (equal id "demo-1") '("demo-11" "demo-12")))))
+  `(let ((agent-workflow-trackers (list agent-workflow-test-awk--tracker)))
      ,@body))
 
 (defun agent-workflow-test-awk--pick (keys &optional vertico)
@@ -125,8 +125,8 @@ order."
     faces))
 
 (ert-deftest agent-workflow-pick/its-look ()
-  "Each issue as `agent-workflow-issue-affixes-function' draws it, in bd's
-order (the ids padded: the titles in a column): by default nothing before
+  "Each issue as `agent-workflow-issue-affixes-function' draws it, in its
+tracker's order (the ids padded: the titles in a column): by default nothing before
 it, its labels after, muted; an epic said.  One of yours: its prefix and
 suffix, given the issue and the open issues' statuses."
   (let ((rows (agent-workflow-test-awk--affixes)))
@@ -147,8 +147,8 @@ suffix, given the issue and the open issues' statuses."
   (let* ((given nil)
          (agent-workflow-issue-affixes-function
           (lambda (info statuses)
-            (push (cons (alist-get 'id info) (hash-table-p statuses)) given)
-            (cons (format "[%s] " (alist-get 'status info)) " !"))))
+            (push (cons (plist-get info :id) (hash-table-p statuses)) given)
+            (cons (format "[%s] " (plist-get info :status)) " !"))))
     (pcase-let ((`(,_ ,prefix ,suffix) (nth 2 (agent-workflow-test-awk--affixes))))
       (should (equal prefix "[in_progress] "))
       (should (equal suffix " !")))

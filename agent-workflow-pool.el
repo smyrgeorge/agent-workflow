@@ -33,8 +33,8 @@
 ;; and resuming (by its session's id) are agent-shell's.  It's told, in its
 ;; system prompt, the job it does, where, what it never does and how it
 ;; ends a step; then its agent's instructions, their variables filled in.
-;; Its bd commands run as ISSUE/JOB (BEADS_ACTOR): Beads' history says which
-;; job did what.
+;; On an issue of the project's tracker, it's given and told what the
+;; tracker says (its environment, how it reads the issue: tracker.el).
 ;;
 ;; Its Agent UI canvas is its session's, as any session's, but opens no pane
 ;; of its own unless it asks you something there: kept with its session,
@@ -54,6 +54,7 @@
 (require 'agent-workflow-core)
 (require 'agent-workflow-agents)
 (require 'agent-workflow-worktree)
+(require 'agent-workflow-tracker)
 
 (declare-function agent-ui-canvas-session "agent-ui-agent" (canvas))
 (declare-function agent-workflow--count-tokens "agent-workflow-budget" ())
@@ -97,6 +98,7 @@
   pending                ; its first message, sent once its session is ready
   values                 ; its variables' values: an alist
   outcomes               ; the outcomes it may give, besides done
+  tracked                ; non-nil if its issue is its tracker's (not a task)
   stopping               ; non-nil while it's stopped by us
   (tokens 0))            ; its turns' tokens so far, each turn's added as it ends (budget.el)
 
@@ -185,7 +187,8 @@ definition not filled in)."
 AGENT's definition (a copy), its tools and deny with their variables
 filled in shell-quoted (a rule names an exact command: Bash(git -C {main}
 commit:*)), its instructions with them as they are; its step's kind, model
-and effort over its own, its :kind as it runs (else `agent-workflow-kind')."
+and effort over its own, its :kind as it runs (else `agent-workflow-kind').
+On its tracker's issue, the tracker's tools too (reading it)."
   (let* ((definition (copy-sequence (alist-get (agent-workflow-agent-definition agent)
                                             (agent-workflow-agent-definitions (agent-workflow-agent-project agent))
                                             nil nil #'equal)))
@@ -202,6 +205,9 @@ and effort over its own, its :kind as it runs (else `agent-workflow-kind')."
       (when (plist-get definition key)
         (setq definition (plist-put definition key (mapcar (lambda (rule) (agent-workflow-fill rule quoted))
                                                      (plist-get definition key))))))
+    (when-let* (((agent-workflow-agent-tracked agent))
+                (tools (agent-workflow-tracker-tools (agent-workflow-agent-project agent))))
+      (setq definition (plist-put definition :tools (append (plist-get definition :tools) tools))))
     (when (plist-get definition :instructions)
       (setq definition (plist-put definition :instructions (agent-workflow-fill (plist-get definition :instructions) values))))
     definition))
@@ -223,7 +229,7 @@ to give it."
 run on the issue %s, in %s, and nothing else. You have no name: you're known as \"%s\".
 
 %s Never switch, make or rename branches, push, or change, relabel or close the issue: the \
-workflow does that. Your bd commands run as %s (BEADS_ACTOR).
+workflow does that.%s
 
 When your job is done, end it with %s done %s \"notes\": the outcome (%s), and your notes: \
 first a line of your verdict, 80 characters at most (the user's pane shows it), then what the next \
@@ -243,7 +249,12 @@ commits there, never in the project's main checkout (%s), which is the user's. C
                          (directory-file-name (agent-workflow-agent-worktree agent))
                          (agent-workflow-agent-branch agent)
                          (directory-file-name (agent-workflow-agent-project agent))))
-               (concat (agent-workflow-agent-issue agent) "/" (agent-workflow-agent-job agent))
+               (if-let* ((context (and (agent-workflow-agent-tracked agent)
+                                       (agent-workflow-tracker-context (agent-workflow-agent-project agent)
+                                                                       (agent-workflow-agent-issue agent)
+                                                                       (agent-workflow-agent-job agent)))))
+                   (concat " " context)
+                 "")
                agent-workflow-command
                (if (cdr outcomes) "OUTCOME" "done")
                (if (cdr outcomes)
@@ -257,15 +268,14 @@ commits there, never in the project's main checkout (%s), which is the user's. C
 
 (defun agent-workflow--environment (agent)
   "AGENT's environment variables (\"NAME=VALUE\"):
-who it is for Beads (BEADS_ACTOR: ISSUE/JOB) and for us
-\(AGENT_WORKFLOW_ISSUE, _JOB); the project's issues (BEADS_DIR: it works
-in a worktree)."
-  (let ((beads (expand-file-name ".beads" (agent-workflow-agent-project agent))))
-    (append (list (concat "BEADS_ACTOR=" (agent-workflow-agent-issue agent) "/" (agent-workflow-agent-job agent))
-                  (concat "AGENT_WORKFLOW_ISSUE=" (agent-workflow-agent-issue agent))
-                  (concat "AGENT_WORKFLOW_JOB=" (agent-workflow-agent-job agent)))
-            (when (file-directory-p beads)
-              (list (concat "BEADS_DIR=" beads))))))
+who it is for us (AGENT_WORKFLOW_ISSUE, _JOB); on its tracker's issue,
+the tracker's (`agent-workflow-tracker-environment')."
+  (append (list (concat "AGENT_WORKFLOW_ISSUE=" (agent-workflow-agent-issue agent))
+                (concat "AGENT_WORKFLOW_JOB=" (agent-workflow-agent-job agent)))
+          (and (agent-workflow-agent-tracked agent)
+               (agent-workflow-tracker-environment (agent-workflow-agent-project agent)
+                                                   (agent-workflow-agent-issue agent)
+                                                   (agent-workflow-agent-job agent)))))
 
 (defconst agent-workflow--protected
   '(".agent-workflow/**" ".agent-shell/agent-workflow/workflows/**" ".agent-shell/agent-workflow/agents/**")
@@ -364,7 +374,7 @@ never (`agent-workflow--protected-rules', PROJECT's)."
     config))
 
 (cl-defun agent-workflow-start-agent (&key project issue job definition kind model effort type title branch
-                                           values outcomes prompt snapshot resume place)
+                                           values outcomes prompt snapshot resume place tracked)
   "Start an agent of the pool for the JOB of ISSUE's run in PROJECT.
 
 Start an agent of the pool for the JOB of ISSUE's run in PROJECT, with
@@ -376,7 +386,8 @@ OUTCOMES: those it may give besides done; PROMPT: its first message, its
 variables filled in, sent once it's ready.  SNAPSHOT: (DIR BRANCH COMMIT), a
 reading job's snapshot it works in instead of the issue's worktree
 \(`agent-workflow-snapshot').  RESUME: a session's id, its session resumed
-\(agent-shell's; a fresh one if its agent can't).  Return the agent.  A user
+\(agent-shell's; a fresh one if its agent can't).  TRACKED: ISSUE is its
+tracker's (its environment and context given).  Return the agent.  A user
 error, nothing started, if PROJECT is busy, the pool is full or
 DEFINITION isn't one."
   (require 'agent-shell)
@@ -401,7 +412,7 @@ DEFINITION isn't one."
                                                     :kind kind :model model :effort effort
                                                     :worktree dir :branch branch :commit (nth 2 snapshot)
                                                     :values values :outcomes outcomes :resumed resume
-                                                    :pending prompt))
+                                                    :pending prompt :tracked tracked))
                  (made nil))
       (condition-case err
           (let* ((config (agent-workflow--config agent))
@@ -585,10 +596,10 @@ leaves the pool.  Its session's id is kept, to resume it."
   "Run as Emacs quits, before the pool's agents are stopped.")
 
 (defconst agent-workflow--quit-handlers
-  '(agent-workflow--save-all agent-workflow--bd-writes-quit-h)
+  '(agent-workflow--save-all agent-workflow--tracker-quit-h)
   "Its parts' own, called first as Emacs quits.
-Every run saved (runs.el), its issues' writes waiting done (beads.el);
-then `agent-workflow-quit-hook'.")
+Every run saved (runs.el), what its trackers write later written
+\(tracker.el); then `agent-workflow-quit-hook'.")
 
 (defun agent-workflow--quit-h ()
   "Emacs quits:

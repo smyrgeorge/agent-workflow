@@ -110,7 +110,7 @@ characters, cut at a -.  \"\" when nothing's left."
   "Words an issue's branch leaves out of its title.")
 
 (defun agent-workflow-issue-branch (issue &optional type title)
-  "The branch of ISSUE (its id) of TYPE (bd's issue_type), titled TITLE:
+  "The branch of ISSUE (its id) of TYPE (its tracker's), titled TITLE:
 TYPE/ID-WORDS, fix/ for a bug, feat/ for a feature, task/ when its type
 isn't known, then 4 of its title's words, small ones left out
 \(\"fix/demo-a1b-lexer-escapes\"); no words left: TYPE/ID."

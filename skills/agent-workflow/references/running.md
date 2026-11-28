@@ -5,12 +5,18 @@ is refused, but an agent the user asks (in its own session) does it.
 
 ## Starting
 
-`agent-workflow run ISSUE...` (an epic's id: its open issues): each with its `workflow:NAME` label's workflow, else the
-one whose `for` has its type, else `--workflow NAME`. Refused (the others started): closed, a run already, no workflow
-or several fitting, a workflow that takes no ticket, a project whose workflows the user doesn't trust.
+`agent-workflow run ISSUE...` (the project's tracker's issues; an epic's id: its open issues): each with its
+`workflow:NAME` label's workflow, else the one whose `for` has its type, else `--workflow NAME`. Refused (the others
+started): closed, a run already, no workflow or several fitting, a workflow that takes no ticket, a project whose
+workflows the user doesn't trust; every one, in a project no tracker serves.
+
+`agent-workflow run --task TEXT` (`-`: from stdin), in any project: a run on a task, its first line its title, the rest
+its description, its type `task`, its id `task-N` (the project's next: `logs task-1`, `status task-1`), its branch
+`task/task-N-WORDS`; with `--workflow NAME`, else the one whose `for` has `task`. Kept in its run (`state.json`):
+nothing written in a tracker, its merge closes nothing.
 
 `agent-workflow run --workflow NAME`, no issue: a workflow that takes no ticket (`ticket: false`), its own run (`NAME ·
-run N`; `NAME` where an issue's id goes: `logs NAME`, `status NAME`). One at a time; no Beads; its branch
+run N`; `NAME` where an issue's id goes: `logs NAME`, `status NAME`). One at a time; no issue; its branch
 `run/NAME-N`, cut from the user's HEAD; one with `runs-in: checkout`, no branch: in the user's checkout, on its branch,
 starting once it has no changes not committed; one run in a checkout at a time. Blocked: queued until its blockers close. The
 queue: priority, then the order started.
@@ -21,10 +27,11 @@ agent running it should start it with `--detach` (the reply only, at once) and r
 (its log; `-f`: followed to its end; `--json`: its journal), `agent-workflow status [ISSUE]` (JSON: its state, jobs,
 question, spend, where its work is: worktree, branch, base, what it merges into; without ISSUE, every run not over).
 
-Started from Emacs (`M-x agent-workflow-run-ticket` on tickets, `M-x agent-workflow-run` a workflow with no ticket),
-each run opens its pane, an Agent UI canvas drawn by Emacs: the run,
-what needs the user (answered there), a section per agent (its own canvas), its log. `M-x agent-workflow-list` lists
-every run, `RET` opening its pane.
+Started from Emacs (`M-x agent-workflow-run-ticket` on tickets, `M-x agent-workflow-run-task` on a task,
+`M-x agent-workflow-run` a workflow with no ticket), each run opens its pane, an Agent UI canvas drawn by Emacs: the
+run, what needs the user (answered there), a section per agent (its own canvas), its log. In a project no tracker
+serves, `M-x agent-workflow-run-ticket` asks for a task. `M-x agent-workflow-list` lists every run, `RET` opening its
+pane.
 
 ## A run
 
@@ -67,6 +74,6 @@ the workflow as it is now). Runs not over are read back as Emacs starts, waiting
 ## Its files
 
 `.agent-shell/agent-workflow/runs/ISSUE/N/`: `journal.jsonl` (every event, a JSON line), `state.json` (the run as it
-stands), `workflow.yml` (as it started), `log.txt` (the journal as lines you read), `logs/` (scripts' output). On the issue: in progress, its metadata (`workflow`, `workflow_run`,
-`workflow_state`, `workflow_jobs`), the running job as a label (`job:review`), each job's notes: written in
-the background, a moment after the journal (the record).
+stands), `workflow.yml` (as it started), `log.txt` (the journal as lines you read), `logs/` (scripts' output). On the
+issue, through the project's tracker: in progress, its summary (its state, its jobs', the job running), each job's
+notes, closed once merged; the journal is the record. A task's run writes nothing there (its issue in `state.json`).

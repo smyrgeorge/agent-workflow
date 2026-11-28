@@ -201,7 +201,8 @@ For step INDEX of JOB of RUN, its OUTPUT, WHAT it was."
                          :branch (agent-workflow--run-branch run)
                          :place (and (agent-workflow-run-checkout-p run) (agent-workflow--run-worktree run))
                          :values (append (agent-workflow--job-values run job) (agent-workflow--run-values run))
-                         :prompt prompt :snapshot snapshot)))
+                         :prompt prompt :snapshot snapshot
+                         :tracked (agent-workflow-run-tracked-p run))))
             (agent-workflow--job-set run job :agent agent)
             (agent-workflow--journal run "fixing" :job job :step index :agent (agent-workflow-agent-name agent)
                                      :definition definition))
@@ -254,10 +255,11 @@ fixed and run again, while its retries last; used up, the run asks you."
 ;; ====== A SCRIPT ======
 
 (defun agent-workflow--script-environment (run job)
-  "A script's environment for JOB of RUN (\"NAME=VALUE\"...)."
+  "A script's environment for JOB of RUN (\"NAME=VALUE\"...).
+On its tracker's issue, the tracker's too
+\(`agent-workflow-tracker-environment')."
   (let* ((project (agent-workflow-run-project run))
-         (state (agent-workflow--job run job))
-         (beads (expand-file-name ".beads" project)))
+         (state (agent-workflow--job run job)))
     (append (list (concat "ISSUE=" (agent-workflow-run-issue run))
                   (concat "BRANCH=" (or (nth 1 (plist-get state :snapshot))
                                         (let ((default-directory (agent-workflow--work-directory run)))
@@ -267,9 +269,9 @@ fixed and run again, while its retries last; used up, the run asks you."
                   (concat "WORKTREE=" (directory-file-name (plist-get state :dir)))
                   (concat "JOB=" job)
                   (format "ROUND=%d" (or (plist-get state :round) 1))
-                  (format "TRY=%d" (max 1 (agent-workflow--tries run job (plist-get state :step))))
-                  (concat "BEADS_ACTOR=" (agent-workflow-run-issue run) "/" job))
-            (when (file-directory-p beads) (list (concat "BEADS_DIR=" beads))))))
+                  (format "TRY=%d" (max 1 (agent-workflow--tries run job (plist-get state :step)))))
+            (and (agent-workflow-run-tracked-p run)
+                 (agent-workflow-tracker-environment project (agent-workflow-run-issue run) job)))))
 
 (defun agent-workflow--script-command (run text shell)
   "How RUN runs the script TEXT with SHELL (nil: bash):
@@ -601,10 +603,9 @@ the step over."
     (agent-workflow--journal run "merged" :job job :step index :branch branch :into main
                              :already (if already t :false) :empty (if empty t :false))
     (when (agent-workflow-run-ticket-p run)
-      (agent-workflow--bd-close (agent-workflow-run-project run) (agent-workflow-run-issue run)
-                                (if empty
-                                    (format "Nothing to merge: %s has no commit" branch)
-                                  (format "Merged %s into %s" branch main)))))
+      (agent-workflow--issue-close run (if empty
+                                           (format "Nothing to merge: %s has no commit" branch)
+                                         (format "Merged %s into %s" branch main)))))
   (agent-workflow-step-ended run job))
 
 (defvar agent-workflow-step-functions

@@ -48,7 +48,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'agent-workflow)
-(require 'agent-workflow-beads)
+(require 'agent-workflow-tracker)
 (require 'agent-workflow-runs)
 (require 'agent-workflow-queue)
 (require 'agent-workflow-steps)
@@ -92,8 +92,8 @@ merge's conflicts, a rebase under way): its commits move then, not lost
               (seq-some (lambda (job) (memq (plist-get (plist-get (cdr job) :ask) :kind) '(closed moved)))
                         (agent-workflow-run-jobs run)))
     (let* ((before (agent-workflow-run-info run))
-           ;; No ticket: no issue to look at, its branch only.
-           (now (and (agent-workflow-run-ticket-p run)
+           ;; Not its tracker's issue (a task, no ticket): its branch only.
+           (now (and (agent-workflow-run-tracked-p run)
                      (condition-case nil
                          (agent-workflow-issue (agent-workflow-run-project run) (agent-workflow-run-issue run))
                        (user-error nil)))))

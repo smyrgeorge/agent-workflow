@@ -206,13 +206,23 @@ script, agent or pane asked); a change made meanwhile seen the next turn."
 
 ;; ====== AN AGENT ======
 
+(defconst agent-workflow-test-awp--tracker
+  (list :name "Test" :detect #'always
+        :environment (lambda (_project id job) (list (format "TRACKER_ACTOR=%s/%s" id job)))
+        :context (lambda (_project id _job) (format "Read the issue with: tracker show %s." id))
+        :tools '("Bash(tracker show:*)"))
+  "A tracker giving an agent its environment, context and tools.")
+
 (ert-deftest agent-workflow-pool/an-agent ()
   "A job's agent: its session named by its issue and job, in the issue's
-worktree, its bd as ISSUE/JOB, its agent's model, mode and tools (their
-variables filled in, shell-quoted), told its job, how it ends it and its
-agent's instructions; its first message sent."
+worktree, its tracker's environment and context (its issue the tracker's),
+its agent's model, mode and tools (their variables filled in,
+shell-quoted), told its job, how it ends it and its agent's instructions;
+its first message sent."
   (agent-workflow-test-awp--with-project "agent"
-    (let ((agent (agent-workflow-test-awp--start project "demo-1" "build" :type "feature" :title "A pool"
+    (let* ((agent-workflow-trackers (list agent-workflow-test-awp--tracker))
+           (agent (agent-workflow-test-awp--start project "demo-1" "build" :type "feature" :title "A pool"
+                                   :tracked t
                                    :outcomes '("approved" "changes")
                                    :values '(("issue.title" . "A pool"))
                                    :prompt "Build demo-1: {issue.title}")))
@@ -224,12 +234,12 @@ agent's instructions; its first message sent."
       (let ((worktree (expand-file-name ".agent-shell/agent-workflow/worktrees/demo-1/" project)))
         (should (equal (agent-workflow-agent-worktree agent) worktree))
         (should (equal (agent-workflow-agent-branch agent) "feat/demo-1-pool"))
-        ;; Its process: in the worktree, as ISSUE/JOB, on the project's issues.
+        ;; Its process: in the worktree, who it is for us and its tracker.
         (let ((start (car (agent-workflow-test-awp--wait (lambda () (agent-workflow-test-awp--logged (lambda (e) (plist-get e :start))))))))
           (should start)
           (should (equal (plist-get start :cwd) worktree))
-          (should (equal (plist-get (plist-get start :start) :BEADS_ACTOR) "demo-1/build"))
-          (should (equal (plist-get (plist-get start :start) :BEADS_DIR) (expand-file-name ".beads" project))))
+          (should (equal (plist-get (plist-get start :start) :AGENT_WORKFLOW_ISSUE) "demo-1"))
+          (should (equal (plist-get (plist-get start :start) :TRACKER_ACTOR) "demo-1/build")))
         ;; Its session: its agent's tools, filled in.
         (let* ((new (car (agent-workflow-test-awp--wait
                           (lambda () (agent-workflow-test-awp--logged (lambda (e) (equal (plist-get e :method) "session/new")))))))
@@ -237,6 +247,7 @@ agent's instructions; its first message sent."
           ;; Ending its step needs no permission.
           (should (equal (plist-get options :allowedTools)
                          (list "Read" (format "Bash(git -C %s commit:*)" (shell-quote-argument (directory-file-name worktree)))
+                               "Bash(tracker show:*)"
                                (format "Bash(%s done:*)" (expand-file-name "bin/agent-workflow" agent-workflow-test-root)))))
           ;; What runs it, never changed by it.
           ;; What runs it, never changed by it: the project's, yours (in
@@ -266,7 +277,14 @@ agent's instructions; its first message sent."
         (should (string-match-p "known as \"demo-1 · build\"" told))
         (should (string-match-p (regexp-quote "bin/agent-workflow done OUTCOME \"notes\": the outcome (one of done, approved, changes)") told))
         (should (string-match-p "Never switch, make or rename branches, push, or change, relabel or close the issue" told))
-        (should (string-match-p "run as demo-1/build (BEADS_ACTOR)" told))
+        (should (string-match-p "the issue: the workflow does that\\. Read the issue with: tracker show demo-1\\." told))
+        ;; On a task (not its tracker's): neither.
+        (setf (agent-workflow-agent-tracked agent) nil)
+        (should-not (string-match-p "tracker show" (let ((agent-workflow--starting agent))
+                                                      (agent-workflow-agent-context))))
+        (should-not (seq-find (lambda (variable) (string-prefix-p "TRACKER_" variable))
+                              (agent-workflow--environment agent)))
+        (setf (agent-workflow-agent-tracked agent) t)
         (should (string-suffix-p "Build demo-1 on feat/demo-1-pool, in agent." told)))
       (should-not (agent-workflow-agent-context)))))
 

@@ -43,7 +43,7 @@
   (require 'agent-workflow-workflows)
   (require 'agent-workflow-worktree)
   (require 'agent-workflow-pool)
-  (require 'agent-workflow-beads)
+  (require 'agent-workflow-tracker)
   (require 'agent-workflow-trust)
   (require 'agent-workflow-runs)
   (require 'agent-workflow-queue)

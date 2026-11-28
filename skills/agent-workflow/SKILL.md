@@ -14,7 +14,7 @@ A **workflow** is the work on a project's issue, as GitHub Actions describes it:
 (`run:`), Lisp in the user's Emacs (`elisp:`), a built-in (`uses: merge`), or an **agent**: an LLM in agent-shell,
 its tools, rules and instructions a Markdown file of `agents/` (`agent: review`: `agents/review.md`). Emacs is the
 engine: it starts each job, gives agent steps to sessions of a **pool** (no role, no name: a session is a job's,
-`demo-a1b · review`), moves the issue, and writes a run's journal.
+`demo-a1b · review`), moves the issue (in the project's issue tracker), and writes a run's journal.
 Agents never hand work on: they end their step, and the workflow says what follows.
 
 ## Where they are
@@ -38,6 +38,7 @@ agent-workflow check                    # every workflow and agent of the projec
 agent-workflow check draft.yml          # one file, anywhere: check what you write before saving it in place
 agent-workflow dry-run feature --outcome review=changes,approved   # walked, nothing run: what would happen
 agent-workflow run demo-a1b demo-c3d --detach   # runs started, each with its own workflow (--workflow NAME)
+agent-workflow run --task "Lexer: read string escapes" --detach   # a run on a task the user describes
 agent-workflow status demo-a1b          # its run: state, jobs, what it asks (logs ISSUE: its log, as lines)
 agent-workflow back demo-a1b build "handle the empty list too"   # sent back to a job, the work kept
 agent-workflow confirm demo-a1b go      # a run's question answered: go, accept, skip, stop, cancel

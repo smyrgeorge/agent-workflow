@@ -19,6 +19,7 @@ The project is the git repository of the folder it's run in: its main checkout, 
 agent-workflow run demo-a1b demo-c3d          # runs on these issues, each with its own workflow, followed
 agent-workflow run demo-epic --workflow quick --detach   # an epic's open issues, with quick: started only
 agent-workflow run --workflow release         # a workflow with no ticket: its own run
+agent-workflow run --task - < task.md         # a run on a task you type (--task TEXT: its text given)
 agent-workflow logs demo-a1b -f               # its run's log, followed until it ends (--json: its journal)
 agent-workflow status                         # every run not over (status ISSUE: its latest)
 agent-workflow done changes "notes"           # from an agent of a run: its step is done
@@ -34,6 +35,7 @@ agent-workflow check draft.yml                # one file: a workflow (.yml) or a
 | Operation | Arguments | What it does |
 |---|---|---|
 | `run` | `ISSUE... [--workflow NAME] [--detach] [--json]` | Starts runs on the issues, and follows them ([below](#run)) |
+| `run` | `--task TEXT\|- [--workflow NAME] [--detach] [--json]` | Starts a run on a task you type, and follows it |
 | `run` | `--workflow NAME [--detach] [--json]` | Starts the run of a workflow that takes no ticket |
 | `logs` | `ISSUE [-f] [--json]` | Prints the issue's latest run's log; `-f`: followed until the run ends |
 | `status` | `[ISSUE]` | The issue's latest run, or every run of the project not over, as JSON |
@@ -71,14 +73,21 @@ The reply is JSON on stdout, errors included:
 
 ```sh
 agent-workflow run ISSUE... [--workflow NAME] [--detach] [--json]
+agent-workflow run --task TEXT|- [--workflow NAME] [--detach] [--json]
 agent-workflow run --workflow NAME [--detach] [--json]
 ```
 
-Starts a run on each issue: an epic's id stands for its open issues. Each runs with `--workflow NAME`, else its
-`workflow:NAME` label's workflow, else the one whose `for` has its type. With no issue, `--workflow NAME` starts the
-run of a workflow that takes no ticket (`ticket: false`). An issue that can't start is refused, and the others started:
-closed, a run already, no workflow fits or several do, a workflow that takes no ticket, a project's workflow you don't
-trust yet ([Starting runs](running.md#starting-runs)).
+Starts a run on each issue of the project's tracker: an epic's id stands for its open issues. Each runs with
+`--workflow NAME`, else its `workflow:NAME` label's workflow, else the one whose `for` has its type. With no issue,
+`--workflow NAME` starts the run of a workflow that takes no ticket (`ticket: false`). An issue that can't start is
+refused, and the others started: closed, a run already, no workflow fits or several do, a workflow that takes no ticket,
+a project's workflow you don't trust yet ([Starting runs](running.md#starting-runs)). In a project no tracker serves,
+every issue is refused, saying to run on a task.
+
+`--task TEXT` starts a run on a task instead, in any project: TEXT's first line is its title, the rest its description,
+and `-` reads it from stdin. It runs with `--workflow NAME`, else the one whose `for` has `task`. Its id is `task-N`,
+the project's next, and stands for the issue in `logs`, `status` and the others ([On a task](running.md#on-a-task)).
+Issues and `--task` don't go together.
 
 Without `--detach`, it prints its runs' logs as they go, until they all end, a line per event: the time, the issue,
 the job, and what happened. What needs you comes with the command that answers it. The issues refused, if any, are
@@ -108,6 +117,16 @@ With `--detach`, it prints the reply only, at once. An agent starting a run shou
 
 `ok` is true when one started. When none did, it's false, with `"error": "nothing started: ..."` listing why.
 
+On a task, `started` has its run and `refused` is empty. When it can't start, `ok` is false, with
+`"error": "nothing started: ..."` saying why.
+
+```json
+{"ok": true,
+ "started": [{"issue": "task-1", "workflow": "feature", "run": 1, "state": "queued", "why": null, "log": "...",
+              "journal": "...", "state_file": "..."}],
+ "refused": []}
+```
+
 A run started from the shell opens no pane: it gets one when you look (`M-x agent-workflow-list`, `RET`).
 
 ## logs
@@ -118,7 +137,7 @@ agent-workflow logs ISSUE [-f] [--json]
 
 Prints the issue's latest run's `log.txt`, made again from its journal if it's gone. With `-f`, it follows it until the
 run ends, as `run` does, with the same exit statuses. With `--json`, it prints the journal instead: every event, a JSON
-line each. For a workflow with no ticket, ISSUE is the workflow's name.
+line each. For a workflow with no ticket, ISSUE is the workflow's name; for a task, its id (`task-1`).
 
 ## status
 

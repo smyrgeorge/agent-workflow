@@ -27,17 +27,20 @@
 ;; needs say, Emacs the engine.
 ;;
 ;; You start a run (M-x agent-workflow-run-ticket, bin/agent-workflow run):
-;; an issue, open, without a run of its own, with its workflow (yours, its
-;; workflow:NAME label's, or the one for its type).  A blocked one is
-;; queued until its blockers close.  A workflow that takes no ticket
-;; (ticket: false) has its own run (M-x agent-workflow-run,
-;; bin/agent-workflow run --workflow NAME): its name where an issue's id
-;; goes (its folder, worktree, log), its branch run/NAME-N, no Beads; one
-;; at a time.  A workflow with runs-in: checkout works in your checkout
-;; instead, on its branch: no worktree or branch of its own, a job that
-;; edits waiting while it has changes not committed, one such run at a
-;; time.  Runs on different issues go at once, as the pool allows; the
-;; first in line is the highest priority, then the one you started first.
+;; an issue of the project's tracker (tracker.el), open, without a run of
+;; its own, with its workflow (yours, its workflow:NAME label's, or the one
+;; for its type).  A blocked one is queued until its blockers close.  Or on
+;; a task you type (M-x agent-workflow-run-task, run --task TEXT): its
+;; text the issue's, kept in its run, its id task-N, nothing written
+;; elsewhere.  A workflow that takes no ticket (ticket: false) has its own
+;; run (M-x agent-workflow-run, bin/agent-workflow run --workflow NAME):
+;; its name where an issue's id goes (its folder, worktree, log), its
+;; branch run/NAME-N, no issue; one at a time.  A workflow with runs-in:
+;; checkout works in your checkout instead, on its branch: no worktree or
+;; branch of its own, a job that edits waiting while it has changes not
+;; committed, one such run at a time.  Runs on different issues go at
+;; once, as the pool allows; the first in line is the highest priority,
+;; then the one you started first.
 ;;
 ;; A run's jobs: one starts once its needs are done, its if (Lisp, evaluated
 ;; then) holding, else it's skipped; those that don't need each other run at
@@ -56,9 +59,9 @@
 ;; Its state is its journal, .agent-shell/agent-workflow/runs/ISSUE/N/
 ;; journal.jsonl, each event a JSON line appended as it happens; state.json
 ;; beside it, the run as it stands (a cache: rebuilt from the journal);
-;; workflow.yml, the workflow as it started.  On the issue, the engine writes
-;; a summary (beads.el): in_progress, its metadata, the job running as a
-;; label, what each job said in its notes.
+;; workflow.yml, the workflow as it started.  On the issue, its tracker
+;; writes (ON THE ISSUE): in progress, its summary (its state, its jobs',
+;; the job running), what each job said; closed once merged.
 ;;
 ;; Its parts: this file, a run and its jobs; queue.el, starting runs, their
 ;; queue and limits, the commands starting them; where.el, where its work
@@ -76,7 +79,7 @@
 (require 'agent-workflow-core)
 (require 'agent-workflow-worktree)
 (require 'agent-workflow-pool)
-(require 'agent-workflow-beads)
+(require 'agent-workflow-tracker)
 
 
 (declare-function agent-workflow--agent-answered "agent-workflow-answers")
@@ -115,7 +118,7 @@
   n                      ; which run of the issue (or workflow): 1, 2...
   dir                    ; its folder: its journal, state, workflow
   workflow               ; its workflow, as it started (a plist)
-  info                   ; its issue as it started (a plist: beads.el)
+  info                   ; its issue as it started (a plist: tracker.el; a task's, :task t)
   state                  ; queued, running, waiting (for you), done, cancelled, failed
   why                    ; what it waits for, in words; nil
   jobs                   ; each job's state: ((NAME . PLIST)...)
@@ -217,17 +220,17 @@ it's run; :back: how it was sent back (:step :note :by :session);
     (format "%s · run %d" (agent-workflow-run-issue run) (agent-workflow-run-n run))))
 
 (defun agent-workflow-run-ticket-p (run)
-  "Non-nil if RUN is on a ticket (an issue of Beads');
+  "Non-nil if RUN is on a ticket: an issue of its tracker's, or a task;
 nil for a workflow's own run (ticket: false): its workflow's name stands
 for the issue's id (its folder, worktree, log), its branch run/NAME-N,
-no Beads."
+no issue."
   (not (plist-get (agent-workflow-run-workflow run) :ticketless)))
 
-(defun agent-workflow--run-bd-write (run &rest args)
-  "Update RUN's issue with ARGS (bd update, `agent-workflow--bd-write');
-a run with no ticket: nothing."
-  (when (agent-workflow-run-ticket-p run)
-    (apply #'agent-workflow--bd-write (agent-workflow-run-project run) (agent-workflow-run-issue run) args)))
+(defun agent-workflow-run-tracked-p (run)
+  "Non-nil if RUN is on an issue of its project's tracker:
+not a task's (kept in its run), nor a workflow's own run."
+  (and (agent-workflow-run-ticket-p run)
+       (not (plist-get (agent-workflow-run-info run) :task))))
 
 (defun agent-workflow-run-checkout-p (run)
   "Non-nil if RUN works in your checkout (runs-in: checkout):
@@ -389,40 +392,38 @@ back."
     (agent-workflow--changed run)))
 
 ;; ====== ON THE ISSUE ======
+;; What a run on an issue of its tracker's writes there, by the tracker
+;; (tracker.el): in progress as it starts (open again once cancelled), what
+;; each job said, its summary as it changes; closed once merged.  A task's
+;; run, a workflow's own: nothing.
+
+(defun agent-workflow--issue-write (run &rest changes)
+  "CHANGES written on RUN's issue by its tracker (:status, :notes, :summary:
+`agent-workflow-trackers'); not on its tracker's issue: nothing."
+  (when (agent-workflow-run-tracked-p run)
+    (agent-workflow-tracker-write (agent-workflow-run-project run) (agent-workflow-run-issue run) changes)))
+
+(defun agent-workflow--issue-close (run reason)
+  "RUN's issue closed for REASON by its tracker; not its tracker's: nothing."
+  (when (agent-workflow-run-tracked-p run)
+    (agent-workflow-tracker-close (agent-workflow-run-project run) (agent-workflow-run-issue run) reason)))
+
+(defun agent-workflow-run-summary (run)
+  "RUN as its tracker writes it on its issue, a plist:
+\(:workflow NAME :run N :state STATE :jobs ((JOB . STATUS)...) :running
+JOB), STATE and STATUS strings, JOB the one running, or nil."
+  (list :workflow (plist-get (agent-workflow-run-workflow run) :name)
+        :run (agent-workflow-run-n run)
+        :state (symbol-name (agent-workflow-run-state run))
+        :jobs (mapcar (lambda (job) (cons (car job) (symbol-name (plist-get (cdr job) :status))))
+                      (agent-workflow-run-jobs run))
+        :running (car (seq-find (lambda (job) (eq (plist-get (cdr job) :status) 'running))
+                                (agent-workflow-run-jobs run)))))
 
 (defun agent-workflow--issue-summary (run)
-  "RUN's summary written on its issue:
-its metadata, the label of the job running (job:NAME), the others' taken
-off.  Queued once while it waits, made as its turn comes: the run as it
-is then (beads.el, WRITES).  No ticket: nothing."
-  (when (agent-workflow-run-ticket-p run)
-    (agent-workflow--bd-later (agent-workflow-run-project run) (agent-workflow-run-issue run)
-                              :key run :make (lambda () (agent-workflow--issue-summary-args run)))))
-
-(defun agent-workflow--issue-summary-args (run)
-  "The arguments of bd writing RUN's summary on its issue, as RUN is now.
-See `agent-workflow--issue-summary'; the labels it's known to have, so."
-  (let* ((running (car (seq-find (lambda (job) (eq (plist-get (cdr job) :status) 'running))
-                                 (agent-workflow-run-jobs run))))
-         (labels (seq-filter (lambda (label) (string-prefix-p "job:" label))
-                             (plist-get (agent-workflow-run-info run) :labels)))
-         (args (list "--set-metadata" (concat "workflow=" (plist-get (agent-workflow-run-workflow run) :name))
-                     "--set-metadata" (format "workflow_run=%d" (agent-workflow-run-n run))
-                     "--set-metadata" (concat "workflow_state=" (symbol-name (agent-workflow-run-state run)))
-                     "--set-metadata"
-                     (concat "workflow_jobs="
-                             (mapconcat (lambda (job) (format "%s:%s" (car job) (plist-get (cdr job) :status)))
-                                        (agent-workflow-run-jobs run) ",")))))
-    (dolist (label labels)
-      (unless (equal label (and running (concat "job:" running)))
-        (setq args (append args (list "--remove-label" label)))))
-    (when (and running (not (member (concat "job:" running) labels)))
-      (setq args (append args (list "--add-label" (concat "job:" running)))))
-    (setf (plist-get (agent-workflow-run-info run) :labels)
-          (append (seq-remove (lambda (label) (string-prefix-p "job:" label))
-                              (plist-get (agent-workflow-run-info run) :labels))
-                  (and running (list (concat "job:" running)))))
-    (append (list "update" (agent-workflow-run-issue run)) args)))
+  "RUN's summary written on its issue (`agent-workflow-run-summary')."
+  (when (agent-workflow-run-tracked-p run)
+    (agent-workflow--issue-write run :summary (agent-workflow-run-summary run))))
 
 ;; ====== IF ======
 
@@ -633,6 +634,7 @@ waits, queued, for an agent."
                            :place (and (agent-workflow-run-checkout-p run) (agent-workflow--run-worktree run))
                            :values values :outcomes outcomes
                            :prompt (agent-workflow--prompt run job step)
+                           :tracked (agent-workflow-run-tracked-p run)
                            :snapshot (plist-get (agent-workflow--job run job) :snapshot)
                            :resume (plist-get (plist-get (agent-workflow--job run job) :back) :session))))
               ;; Its notes told: a later step of it isn't sent back.
@@ -678,7 +680,7 @@ one."
                              :finished t :session (agent-workflow-agent-session agent))
     (agent-workflow--journal run "step-ended" :job job :step (plist-get (agent-workflow--job run job) :step)
                              :outcome outcome :notes notes :session (agent-workflow-agent-session agent))
-    (agent-workflow--run-bd-write run "--append-notes" (format "%s (%s): %s" job outcome (if (string-empty-p notes) "-" notes)))
+    (agent-workflow--issue-write run :notes (format "%s (%s): %s" job outcome (if (string-empty-p notes) "-" notes)))
     (agent-workflow--changed run)
     ;; Its turn over already (it said so outside one, or after its hand
     ;; was raised): on at once, once this reply's sent.

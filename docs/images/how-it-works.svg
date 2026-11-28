@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="840" height="476" viewBox="0 0 840 476" role="img" aria-labelledby="title desc">
   <title id="title">How agent-workflow works</title>
-  <desc id="desc">You start a run, in Emacs or with agent-workflow run. Emacs, the engine, keeps the queue, starts each job once its needs are done and writes every event into the run's journal. It gives agent steps to sessions of the pool, which end them with agent-workflow done OUTCOME; it runs the other steps (run:, elisp:, uses: merge) itself and takes their outcome. The run's pane, an Agent UI canvas, is drawn from the journal, and your answers there go back to the engine. The issue in Beads is kept up to date.</desc>
+  <desc id="desc">You start a run, in Emacs or with agent-workflow run. Emacs, the engine, keeps the queue, starts each job once its needs are done and writes every event into the run's journal. It gives agent steps to sessions of the pool, which end them with agent-workflow done OUTCOME; it runs the other steps (run:, elisp:, uses: merge) itself and takes their outcome. The run's pane, an Agent UI canvas, is drawn from the journal, and your answers there go back to the engine. The issue in your tracker is kept up to date, if the run is on one.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#8a93a3"/>
@@ -50,8 +50,8 @@
 
   <!-- The issue -->
   <rect class="node" x="560" y="360" width="240" height="80" rx="10" stroke="#da8548"/>
-  <text class="title" x="680" y="388" text-anchor="middle">The issue in Beads</text>
-  <text class="sub" x="680" y="409" text-anchor="middle">in progress, its notes,</text>
+  <text class="title" x="680" y="388" text-anchor="middle">Your issue tracker</text>
+  <text class="sub" x="680" y="409" text-anchor="middle">the issue in progress, its notes,</text>
   <text class="sub" x="680" y="426" text-anchor="middle">closed once merged</text>
 
   <!-- Edges: you and the pane -->

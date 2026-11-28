@@ -95,14 +95,15 @@ A workflow's keys:
 | `description` | What it's for, shown where it's picked | None: a warning |
 | `ticket` | `false`: it runs only without a ticket ([below](#without-a-ticket)). `true` by default | Neither: an error |
 | `runs-in` | Where its jobs work: `worktree` (the default: a worktree and branch of its own) or `checkout` (yours, on its branch: [below](#in-your-checkout)) | Another value: an error |
-| `for` | The issue types it's offered for: a type, or a list (`[feature, task]`) | Not one of Beads' types: a warning |
+| `for` | The issue types it's offered for: a type, or a list (`[feature, task]`) | Not one of its tracker's types: a warning |
 | `concurrency` | How many of the pool's agents work on its runs at once | A whole number above 0 |
 | `budget` | What a run may spend: `cost` (dollars), `tokens`, `time` (`3h`, `90m`, `1h30m`) | Numbers above 0, a duration |
 | `max-rounds` | How many times a job may send the work back before the run asks you | A whole number above 0 |
 | `branch` | The issue's branch once a run is done: `delete` (the default, once its work is in the main branch) or `keep` | Another value: an error |
 | `jobs` | Its jobs, each its name, then its keys | None: an error |
 
-Beads' types are `bug`, `feature`, `task`, `epic`, `chore`, `decision`, `spike`, `story` and `milestone`.
+The types are your tracker's. One it doesn't list is warned about, if it lists them (its `:types`:
+[Issue trackers](trackers.md)). A task's type is `task` ([On a task](running.md#on-a-task)).
 
 A job's name is a lowercase letter, then lowercase letters, digits or `-`. A job's keys:
 
@@ -364,7 +365,8 @@ A workflow with `ticket: false` runs on no issue: `M-x agent-workflow-run`, or `
 - Its run is named by the workflow and its number: `release · run 3`. The workflow's name stands where an issue's id
   would: in its folder, its worktree, its log, and `{issue}`.
 - Its branch is its own, `run/release-3`, cut from your checkout's HEAD.
-- It uses no Beads: no status, notes or labels, and its merge closes nothing. It runs in a project without Beads too.
+- It uses no issue: nothing is written in a tracker, and its merge closes nothing. It runs in a project no tracker
+  serves too.
 - A workflow has one run at a time ([Without a ticket](running.md#without-a-ticket)).
 - `{issue.title}` and the other issue variables are empty: a prompt naming them is warned about.
 
@@ -459,7 +461,7 @@ Errors:
 
 Warnings:
 
-- An unknown key; a `for` type Beads doesn't have; no description.
+- An unknown key; a `for` type its tracker doesn't list (when it lists its types); no description.
 - `{jobs.X...}` of a job not before it; `{issue.title}`... in a workflow with no ticket.
 - `retries`, `retry-from` or `on-fail` on an agent step.
 - A `model` or `effort` that isn't one there is; `kind`, `model` or `effort` on an agent step after its job's first.

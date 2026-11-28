@@ -140,10 +140,10 @@ user error if JOB hasn't run, or STEP isn't one."
       (agent-workflow--journal run "went-back" :job job :step step :note note :by by
                                :replaced (vconcat replaced) :discarded (if discard t :false)
                                :lost (and lost (vconcat (append (car lost) (cdr lost)))))
-      (agent-workflow--run-bd-write run "--append-notes"
-                                (format "Sent back to %s by %s%s%s" job by
-                                        (if (and note (not (string-empty-p note))) (concat ": " note) "")
-                                        (if discard ", the work since discarded" "")))
+      (agent-workflow--issue-write run :notes
+                                   (format "Sent back to %s by %s%s%s" job by
+                                           (if (and note (not (string-empty-p note))) (concat ": " note) "")
+                                           (if discard ", the work since discarded" "")))
       (when (memq (agent-workflow-run-state run) agent-workflow--ended)
         ;; Over no more (--set-state keeps one over so): running, through
         ;; it, its time counting again, journaled.
@@ -359,7 +359,7 @@ the run's pane" (agent-workflow-run-name run) (car agent)))
                  (when (eq kind 'budget)
                    (agent-workflow--budget-more run more))
                  (when (eq kind 'closed)
-                   (agent-workflow--run-bd-write run "--status" "in_progress"))
+                   (agent-workflow--issue-write run :status "in_progress"))
                  (when (eq kind 'moved)
                    (dolist (other (agent-workflow-run-jobs run))
                      (agent-workflow--job-set run (car other) :end-commit nil)))

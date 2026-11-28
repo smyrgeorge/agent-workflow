@@ -1,6 +1,6 @@
 ---
 description: builds an issue with its tests
-tools: Read, Grep, Glob, Edit, Write, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git add:*), Bash(git commit:*), Bash(bd show:*), Bash(ls:*)
+tools: Read, Grep, Glob, Edit, Write, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git add:*), Bash(git commit:*), Bash(ls:*)
 deny: Bash(git push:*)
 icon: md-hammer ⚙
 verb: building

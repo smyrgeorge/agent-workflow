@@ -1,6 +1,6 @@
 ---
 description: writes and runs the tests of an issue, reproduces a bug as a failing test
-tools: Read, Grep, Glob, Edit(tests/**), Write(tests/**), Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git add:*), Bash(git commit:*), Bash(bd show:*), Bash(ls:*)
+tools: Read, Grep, Glob, Edit(tests/**), Write(tests/**), Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git add:*), Bash(git commit:*), Bash(ls:*)
 deny: Bash(git push:*)
 icon: md-flask ⚗
 verb: testing

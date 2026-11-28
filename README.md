@@ -31,9 +31,10 @@ tools, rules and instructions a Markdown file. Emacs is the engine. Each run has
 - **Guards**: loops counted, a round that changed nothing caught, budgets of cost, tokens and time, a reset branch
   noticed.
 - **Runs come back** after Emacs restarts. Continue them, pause, cancel, or send a run back to a job with a note.
-- **Beads**: runs on [Beads](https://github.com/gastownhall/beads) issues and epics, in priority order, waiting for
-  their blockers. A run moves its issue and writes what each job said on it. Workflows that take no ticket run without
-  Beads.
+- **Your issue tracker**: runs on its issues and epics, in priority order, waiting for their blockers. A run moves its
+  issue and writes what each job said on it. A tracker is a few functions you add ([Issue trackers](docs/trackers.md)).
+- **Tasks**: a run on a task you type, in any project, kept in its run. Workflows that take no ticket need no tracker
+  either.
 - **Driven from the shell** with one command, `bin/agent-workflow` (JSON replies): for you, your scripts, and the agents.
 - **Safe by default**: a project's own workflows run only once you trust the project, and agents are denied editing
   what runs them.
@@ -101,7 +102,6 @@ A run's pane as it runs: its jobs, a live box per job at work, its agents' notes
   dependencies.
 - [Agent UI](https://github.com/smyrgeorge/agent-ui), not on MELPA yet: install it from GitHub first.
 - `git`.
-- [Beads](https://github.com/gastownhall/beads)' `bd`, for runs on issues.
 - An agent agent-shell runs: Claude Code by default.
 
 ## Install
@@ -169,8 +169,9 @@ it. Turn on Agent UI too
 (`(agent-ui-mode 1)`, see [its setup](https://github.com/smyrgeorge/agent-ui#setup)), so the agents of a run get their
 canvases.
 
-Then, in a project with Beads, `M-x agent-workflow-run-ticket` picks issues and a workflow for each, and opens each
-run's pane. [Getting started](docs/getting-started.md) goes through a first workflow and a first run.
+Then, in a project your issue tracker serves ([Issue trackers](docs/trackers.md)), `M-x agent-workflow-run-ticket`
+picks issues and a workflow for each, and opens each run's pane. In any project, `M-x agent-workflow-run-task` runs a
+workflow on a task you type. [Getting started](docs/getting-started.md) goes through a first workflow and a first run.
 
 ## Try it from a shell
 
@@ -183,6 +184,7 @@ alias agent-workflow="$(emacsclient --eval 'agent-workflow-command' | tr -d '"')
 agent-workflow check                                            # the project's workflows and agents, checked
 agent-workflow dry-run feature --outcome review=changes,approved # what a run would do, nothing run
 agent-workflow run demo-a1b --detach                            # a run started on the issue demo-a1b
+agent-workflow run --task "Lexer: read string escapes" --detach # a run on a task you type
 agent-workflow status demo-a1b                                  # how it stands: its jobs, what it asks
 ```
 
@@ -194,10 +196,10 @@ prints its runs' logs as they go, until they end. [The command line](docs/comman
 ![You start a run, in Emacs or with agent-workflow run; Emacs, the engine, starts each job once its needs are done:
 it gives agent steps to the pool's agent-shell sessions, which end them with agent-workflow done OUTCOME, and runs
 scripts, Lisp and the merge itself; the run's pane is drawn from its journal, your answers there go back to the
-engine, and the issue in Beads is kept up to date](docs/images/how-it-works.svg)
+engine, and the issue in your tracker is kept up to date](docs/images/how-it-works.svg)
 
 Emacs reads the workflow, starts each job once its `needs` are done, gives agent steps to sessions of the pool, runs
-scripts, merges the branch, and moves the issue. Every event goes into the run's journal
+scripts, merges the branch, and moves the issue in your tracker. Every event goes into the run's journal
 (`.agent-shell/agent-workflow/runs/ISSUE/N/journal.jsonl`), and the pane is drawn from it: no agent writes it. An agent
 never hands work on. It ends its step with `agent-workflow done OUTCOME "notes"`, and the workflow says what follows.
 
@@ -206,7 +208,9 @@ never hands work on. It ends its step with `agent-workflow done OUTCOME "notes"`
 - [Getting started](docs/getting-started.md)
 - [Workflows](docs/workflows.md): every key, jobs, steps, conditions, outcomes, variables
 - [Agents](docs/agents.md): agent files, the pool, what an agent is told
-- [Running workflows](docs/running.md): starting, the pane, what a run asks, going back, budgets, stopping, trust
+- [Running workflows](docs/running.md): starting, on issues or tasks, the pane, what a run asks, going back, budgets,
+  stopping, trust
+- [Issue trackers](docs/trackers.md): runs on your issues, the functions a tracker gives, an example
 - [The command line](docs/command-line.md)
 - [Customization](docs/customization.md), [the Emacs Lisp interface](docs/lisp.md)
 - The agents' guides: [writing and running workflows](skills/agent-workflow/SKILL.md),
@@ -218,7 +222,7 @@ never hands work on. It ends its step with `agent-workflow done OUTCOME "notes"`
 make deps        # clone the dependencies into .deps/
 make compile     # byte-compile, warnings as errors
 make lint        # package-lint and checkdoc
-make test        # the unit tests, in emacs -Q (bd and git on PATH; without bd, the runs' tests are skipped)
+make test        # the unit tests, in emacs -Q (git on PATH)
 make AGENT_UI=~/dev/agent-ui test   # against a working copy of Agent UI
 make melpazoid   # the checks MELPA's reviewers run (scripts/melpazoid.sh: Docker; Agent UI installed first)
 scripts/release.sh   # a release: agent-workflow.el's version tagged (vX.Y.Z) and pushed, checked first

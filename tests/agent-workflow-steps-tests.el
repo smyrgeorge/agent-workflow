@@ -6,9 +6,8 @@
 ;; the job's agent or an on-fail one, broke; timeouts; retries used up, asked;
 ;; their environment; your checkout's copy of a script), elisp steps, and the
 ;; built-in merge (into your checkout, waiting for your changes, moving a
-;; branch not checked out, a conflict). Runs on a throwaway Beads project
-;; (skipped without bd), with stand-in agents (examples/agent-workspace/
-;; stand-in.el).
+;; branch not checked out, a conflict). Runs on a throwaway project (its
+;; issues the test tracker's), with stand-in agents (tests/stand-in.el).
 
 ;;; Code:
 
@@ -151,7 +150,7 @@ jobs:
       (should-not (agent-workflow-asking run))
       (should-not (agent-workflow-agents project))
       (should (member (concat "failed: " (agent-workflow-run-why run)) said))
-      (should (equal (alist-get 'status (agent-workflow-test-awr--shown project issue)) "open"))
+      (should (equal (plist-get (agent-workflow-test-awr--shown project issue) :status) "open"))
       (should (member "failed" (agent-workflow-test-awr--journal run)))
       (with-temp-buffer
         (insert-file-contents (expand-file-name "log.txt" (agent-workflow-run-dir run)))
@@ -814,7 +813,7 @@ waiting first for your change to a file it changes; the issue closed."
         (should (equal (string-trim (shell-command-to-string "git branch --show-current")) main))
         (should (file-exists-p (expand-file-name "lexer.el" project)))
         (should (string-match-p (concat "Merge feat/" (regexp-quote issue)) (shell-command-to-string "git log -1 --format=%s"))))
-      (should (equal (alist-get 'status (agent-workflow-test-awr--shown project issue)) "closed"))
+      (should (equal (plist-get (agent-workflow-test-awr--shown project issue) :status) "closed"))
       (should-not (file-exists-p (agent-workflow-snapshot-directory project issue "merge-try"))))))
 
 (ert-deftest agent-workflow-steps/your-commit-while-its-suite-ran ()
@@ -912,13 +911,12 @@ deleted, its log saying so; its pane's where and status's too."
         (should-not (agent-workflow--deleted-head (list :branch "feat/never-merged" :into main)))))))
 
 (ert-deftest agent-workflow-steps/a-run-without-a-ticket ()
-  "A workflow with ticket: false, run on no ticket (M-x agent-workflow-run),
-in a project with no Beads: named by its workflow and number, {issue} that
-name; its worktree on run/NAME-N from your HEAD; merged, its branch
-deleted; bd never called. Refused: a second run of it at once, a workflow
-on tickets, it on a ticket; the next run on a branch of its own."
+  "A workflow with ticket: false, run on no ticket (M-x agent-workflow-run):
+named by its workflow and number, {issue} that name; its worktree on
+run/NAME-N from your HEAD; merged, its branch deleted; its project's
+tracker never called. Refused: a second run of it at once, a workflow on
+tickets, it on a ticket; the next run on a branch of its own."
   (agent-workflow-test-awr "noticket"
-    (delete-directory (expand-file-name ".beads" project) t)
     (write-region "description: x
 ticket: false
 jobs:
@@ -929,14 +927,17 @@ jobs:
     needs: build
     uses: merge
 " nil (expand-file-name ".agent-workflow/workflows/solo.yml" project))
-    (let* ((bd nil)
+    (let* ((called nil)
            (main (agent-workflow-main-branch project))
-           (agent-workflow-from-shell t))
-      ;; No bd: neither read nor written (writes are queued: beads.el).
-      (cl-letf (((symbol-function 'agent-workflow--bd)
-                 (lambda (_project args &optional _actor) (push args bd) (cons 0 "[]")))
-                ((symbol-function 'agent-workflow--bd-later)
-                 (lambda (_project _id &rest spec) (push spec bd))))
+           (agent-workflow-from-shell t)
+           ;; Its tracker: neither read nor written.
+           (agent-workflow-trackers
+            (list (list :name "Recording" :detect #'always
+                        :issue (lambda (&rest args) (push (cons 'issue args) called) nil)
+                        :issues (lambda (&rest args) (push (cons 'issues args) called) nil)
+                        :update (lambda (&rest args) (push (cons 'update args) called))
+                        :close (lambda (&rest args) (push (cons 'close args) called))))))
+      (progn
         (pcase-let* ((`(,started . ,refused) (agent-workflow-run "solo" project))
                      (run (car started)))
           (should-not refused)
@@ -969,7 +970,7 @@ jobs:
             (should (equal (agent-workflow-run-name next) "solo · run 2"))
             (should (equal (agent-workflow-agent-branch (agent-workflow-test-awr--agent next "build")) "run/solo-2"))
             (agent-workflow--cancel next)))
-        (should-not bd)))))
+        (should-not called)))))
 
 (ert-deftest agent-workflow-steps/a-run-in-your-checkout ()
   "runs-in: checkout: its job that edits waits while your checkout has
@@ -1025,7 +1026,7 @@ once it's done."
         (agent-workflow-test-awr--commit project "fix.txt" "fix")
         (agent-workflow-test-awr--finish run "build")
         (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done))))
-        (should (equal (alist-get 'status (agent-workflow-test-awr--shown project issue)) "closed"))
+        (should (equal (plist-get (agent-workflow-test-awr--shown project issue) :status) "closed"))
         (should-not (agent-workflow-issue-branch-made project issue))))))
 
 (ert-deftest agent-workflow-steps/its-own-commits-in-your-checkout ()
@@ -1216,12 +1217,12 @@ the merge, the issue closed."
         (agent-workflow-test-aws--through run '("build" "docs" "review"))
         (should (eq (agent-workflow-test-awr--job run "security") 'skipped))
         (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done))))
-        (should (equal (alist-get 'status (agent-workflow-test-awr--shown project feature)) "closed")))
+        (should (equal (plist-get (agent-workflow-test-awr--shown project feature) :status) "closed")))
       (let* ((bug (agent-workflow-test-awr--issue project "A bug" "--type" "bug"))
              (run (agent-workflow-start-run project bug)))
         (should (equal (plist-get (agent-workflow-run-workflow run) :name) "bugfix"))
         (agent-workflow-test-aws--through run '("reproduce" "fix" "review"))
         (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done))))
-        (should (equal (alist-get 'status (agent-workflow-test-awr--shown project bug)) "closed"))))))
+        (should (equal (plist-get (agent-workflow-test-awr--shown project bug) :status) "closed"))))))
 
 ;;; agent-workflow-steps-tests.el ends here

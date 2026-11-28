@@ -24,8 +24,9 @@ and answer what it asks. From a shell, one command does the same: `bin/agent-wor
   its step itself, with `agent-workflow done OUTCOME "notes"`.
 - A run's **journal** holds every event, one JSON line each. Its pane, its log and its state come from it.
 
-Issues come from [Beads](https://github.com/gastownhall/beads), the `bd` command. A workflow can also take no ticket
-at all (`ticket: false`): it runs on its own, without Beads.
+Issues come from your issue tracker: a few functions of yours, in `agent-workflow-trackers`, that read and write its
+issues ([Issue trackers](trackers.md)). None comes with the package. Without one, a run takes a **task** you type, its
+first line its title, kept in the run. A workflow can also take no ticket at all (`ticket: false`): it runs on its own.
 
 ## Requirements
 
@@ -36,7 +37,7 @@ at all (`ticket: false`): it runs on its own, without Beads.
 | [Agent UI](https://github.com/smyrgeorge/agent-ui) 0.1.0 or later | The runs' panes, the agents' canvases, and the trust in a project's code. Not on MELPA yet. |
 | [yaml.el](https://github.com/zkry/yaml.el) 1.2.0 or later | Reading workflows. |
 | `git` | The issues' worktrees and branches, the merge. |
-| `bd` ([Beads](https://github.com/gastownhall/beads)) | Runs on issues: reading them, moving them, writing on them. |
+| Your issue tracker, optional ([Issue trackers](trackers.md)) | Runs on its issues: reading them, moving them, writing on them. A task needs none. |
 | `bash` and `emacsclient` | `bin/agent-workflow`. |
 | An agent agent-shell runs | Agent steps. Claude Code by default; others with `kind:` ([Agents](agents.md#agents-other-than-claude-code)). |
 
@@ -128,8 +129,8 @@ each session, the pool's too, a canvas to show its plan and ask its questions on
 ## A first workflow
 
 The package ships starters: three workflows (`feature`, `bugfix`, `quick`) and six agents (`build`, `test`, `docs`,
-`review`, `investigate`, `security`). They're there in every project, so a project with Beads can run them as they are
-([The starters](workflows.md#the-starters)).
+`review`, `investigate`, `security`). They're there in every project, so any project can run them as they are, on its
+tracker's issues or on a task ([The starters](workflows.md#the-starters)).
 
 A project's own workflows are committed in `.agent-workflow/workflows/`. One with a starter's name replaces it. This
 one replaces `quick` with a version that runs the tests after the build:
@@ -213,13 +214,8 @@ More: [Dry runs](running.md#a-dry-run) and [Checking them](running.md#checking-t
 
 ## A first run
 
-In a git repository with Beads (`bd init`), make an issue:
-
-```sh
-bd create "Lexer: read string escapes" -t chore --acceptance "Escapes in strings are read, with a test each"
-```
-
-Then, in Emacs, in the project:
+In a git repository your issue tracker serves ([Issue trackers](trackers.md)), make an issue: a chore,
+`Lexer: read string escapes`, with its acceptance criteria. Then, in Emacs, in the project:
 
 1. `M-x agent-workflow-run-ticket`, and pick the issue. Several at once work too, or an epic for its open issues.
 2. Pick its workflow. Those that fit the issue come first, marked ●: here `quick`, since it's for chores.
@@ -241,6 +237,19 @@ agent-workflow run demo-a1b --detach   # started, the reply only
 agent-workflow logs demo-a1b -f        # its log, followed until it ends
 agent-workflow status demo-a1b         # how it stands, as JSON
 ```
+
+### On a task
+
+No tracker yet? Run it on a task: `M-x agent-workflow-run-task`, type `Lexer: read string escapes` (its title;
+`C-q C-j`, then its description), and pick `quick` (a task's type is `task`, so those for tasks come first). Its id is
+`task-1`, its pane `task-1 · quick`, its branch `task/task-1-lexer-read-string-escapes`, and nothing is written outside
+its run. In a project no tracker serves, `M-x agent-workflow-run-ticket` asks for a task too. From a shell:
+
+```sh
+agent-workflow run --task "Lexer: read string escapes" --workflow quick --detach
+```
+
+More: [On a task](running.md#on-a-task).
 
 ## What the agent is told
 

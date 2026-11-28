@@ -1,6 +1,6 @@
 ---
 description: reviews a branch against its issue
-tools: Read, Grep, Glob, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git blame:*), Bash(bd show:*), Bash(ls:*)
+tools: Read, Grep, Glob, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git blame:*), Bash(ls:*)
 deny: Edit, Write, NotebookEdit, Bash(git push:*), Bash(git commit:*)
 icon: md-eye_outline ◎
 verb: reviewing

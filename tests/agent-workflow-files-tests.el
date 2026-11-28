@@ -290,11 +290,12 @@ jobs:
     (should (>= (nth 3 (car problems)) 4))))
 
 (ert-deftest agent-workflow-files/warnings-keep-it ()
-  "A warning keeps the workflow: an unknown key, a type Beads doesn't have,
-a job's notes before it ran, retries or on-fail on an agent step, no
-description."
+  "A warning keeps the workflow: an unknown key, a type its project's
+tracker doesn't have (it saying its types), a job's notes before it ran,
+retries or on-fail on an agent step, no description."
   (pcase-let ((`(,workflow . ,problems)
-               (agent-workflow-test-awf--workflow "for: [feature, saga]
+               (let ((agent-workflow--reading-types '("bug" "feature" "task" "epic" "chore")))
+                 (agent-workflow-test-awf--workflow "for: [feature, saga]
 color: blue
 jobs:
   a:
@@ -305,10 +306,10 @@ jobs:
     colour: red
   b:
     run: x
-")))
+"))))
     (should workflow)
     (should (equal (agent-workflow-test-awf--said problems)
-                   '((warning 1 "for saga: not one of Beads' types (bug, feature, task, epic, chore, decision, spike, story, milestone)")
+                   '((warning 1 "for saga: not one of its tracker's types (bug, feature, task, epic, chore)")
                      (warning 1 "no description: say what it's for (description: ...)")
                      (warning 2 "unknown key color: ignored")
                      (warning 6 "prompt: {jobs.b.notes}: b isn't before a (its needs): empty when it starts")

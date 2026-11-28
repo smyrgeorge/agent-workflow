@@ -57,21 +57,26 @@ follow wherever yours is.
 | `agent-workflow-worktree-removal-delay` | `10` | Seconds after a run is cancelled or fails before its worktree is removed by itself, only if nothing in it would be lost. Its pane counts them down, **Keep worktree** stopping it. nil: never by itself. A run done removes its own at once. |
 | `agent-workflow-continue-on-start` | `nil` | Non-nil: runs read back as Emacs starts are continued by themselves. nil: they wait for `M-x agent-workflow-continue`. |
 | `agent-workflow-projects-file` | `~/.emacs.d/agent-workflow-projects.eld` | Where the projects that had runs are noted. Their runs are read back as Emacs starts (`agent-workflow-mode`). |
-| `agent-workflow-bd-actor` *(variable)* | `"agent-workflow"` | Who the engine's writes on issues are in Beads' history (`BEADS_ACTOR`). Agents write as `ISSUE/JOB`. |
+
+## Issue trackers
+
+| Option | Default | What it does |
+|---|---|---|
+| `agent-workflow-trackers` *(variable)* | `nil` | The issue trackers runs read their issues from, and write on: plists of functions. A project's is the first whose `:detect` says it tracks its issues. Defined in `agent-workflow.el`, so add to it once that's loaded. [Issue trackers](trackers.md). |
 
 ## The issue picker
 
 | Option | Default | What it does |
 |---|---|---|
-| `agent-workflow-issue-affixes-function` | `agent-workflow-issue-affixes` | Gives an issue's look in `M-x agent-workflow-run-ticket`'s picker. Called with the issue as `bd`'s JSON has it (an alist) and the open issues' statuses (a hash table, id to status); returns `(PREFIX . SUFFIX)`, shown before its id and after its title. The default shows its labels after it. |
+| `agent-workflow-issue-affixes-function` | `agent-workflow-issue-affixes` | Gives an issue's look in `M-x agent-workflow-run-ticket`'s picker. Called with the issue as its tracker lists it (a plist: `:id`, `:title`, `:type`, `:priority`, `:status`, `:labels`..., and `:data`, all the tracker has of it, in its own form) and the open issues' statuses (a hash table, id to status); returns `(PREFIX . SUFFIX)`, shown before its id and after its title. The default shows its labels after it. |
 
 For example, its priority before it and its status after it:
 
 ```elisp
 (setq agent-workflow-issue-affixes-function
       (lambda (issue _statuses)
-        (cons (format "P%s " (alist-get 'priority issue))
-              (concat "  " (alist-get 'status issue)))))
+        (cons (format "P%s " (plist-get issue :priority))
+              (concat "  " (plist-get issue :status)))))
 ```
 
 ## The pane

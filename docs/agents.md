@@ -91,16 +91,15 @@ its session buffer's name. Its permissions, questions, usage and resuming work a
 
 - **Its agent** is its step's: its tools, deny, model, effort and mode, with the step's `kind`, `model` and `effort`
   over its own. The effort is set after the model; an effort the model doesn't offer is skipped, and the session says
-  so.
+  so. On your tracker's issue, the tracker's tools are added to its `tools` (its `:tools`: reading the issue).
 - **A job keeps its agent** from its first agent step to its end. A later agent step continues in the same session,
   and a script after it that fails goes back to it. When the job is over, its agent stops.
 - **It works** in the issue's worktree, `.agent-shell/agent-workflow/worktrees/ISSUE`, on the issue's branch
   (`fix/demo-a1b-lexer-escapes` for a bug, `feat/` for a feature, the type's name for the others: `chore/`). The
   worktree is made from your checkout's HEAD the first time a job needs it, locked with the issue as its reason, and
   kept out of git. A reading job's agent works on its snapshot instead: `.agent-shell/agent-workflow/worktrees/ISSUE@JOB`.
-- **Its environment** has `BEADS_ACTOR` (`ISSUE/JOB`: `demo-a1b/review`, so Beads' history says which job did what),
-  `AGENT_WORKFLOW_ISSUE` and `AGENT_WORKFLOW_JOB`, and `BEADS_DIR` (the project's issues, since it works in a
-  worktree).
+- **Its environment** has `AGENT_WORKFLOW_ISSUE` and `AGENT_WORKFLOW_JOB`. On your tracker's issue, it has the
+  tracker's variables too (its `:environment`: [Issue trackers](trackers.md#what-an-agent-is-told-and-given)).
 - **Its canvas** (Agent UI's, as any session's) opens no pane of its own while it works, unless it asks you something
   there: it stays with its session. The run's pane shows its job's live box, and the box's **Show session** opens the
   session.
@@ -117,7 +116,7 @@ An agent of the pool is told, after agent-shell's system prompt:
 - Where it works: the issue's worktree and branch, committing there and never in your checkout; or, for a job that
   only reads, its snapshot, changing nothing and committing nothing.
 - That it never switches, makes or renames branches, pushes, or changes, relabels or closes the issue: the workflow
-  does that. That its `bd` commands run as `ISSUE/JOB`.
+  does that. On your tracker's issue, what the tracker tells it (its `:context`): how it reads the issue, for one.
 - How it ends its job, with the command's full path and its outcomes ([below](#ending-its-step)).
 - To read the agent-workflow-step skill first (`skills/agent-workflow-step/SKILL.md`): reading the issue and what came
   before, its canvas, being sent back, and what its outcomes do.

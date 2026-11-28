@@ -31,15 +31,17 @@
 ;; A step is a script, Lisp in your Emacs, a built-in merge, or an agent:
 ;; an LLM in agent-shell, its tools, rules and instructions a Markdown
 ;; file.  Emacs is the engine: it starts each job, gives agent steps to
-;; sessions of a pool, moves the issue (Beads), and writes a run's
-;; journal.  Each run has its pane, an Agent UI canvas: its jobs, what
-;; needs you (answered there), its agents at work, its log.
+;; sessions of a pool, moves the issue (in your issue tracker:
+;; `agent-workflow-trackers'), and writes a run's journal.  Each run has
+;; its pane, an Agent UI canvas: its jobs, what needs you (answered
+;; there), its agents at work, its log.
 ;;
 ;; A project keeps its workflows and agents in .agent-workflow/
 ;; (committed), yours in .agent-shell/agent-workflow/; starters come with
 ;; the package.  Runs are started with M-x agent-workflow-run-ticket (on
-;; issues), M-x agent-workflow-run (a workflow with no ticket), or from
-;; the shell with bin/agent-workflow, which reaches Emacs through
+;; issues of your tracker's), M-x agent-workflow-run-task (on a task you
+;; type), M-x agent-workflow-run (a workflow with no ticket), or from the
+;; shell with bin/agent-workflow, which reaches Emacs through
 ;; emacsclient: it's also how an agent of a run ends its step.
 ;;
 ;; Setup:
@@ -208,13 +210,64 @@ called in its session's buffer as it starts, with its rules, a plist
 requests asked of you."
   :type '(choice (const :tag "None" nil) function))
 
+;; THE ISSUES
+;; A run's issue comes from the project's issue tracker (Beads, GitHub's
+;; issues...): none comes with the package; see docs/trackers.md.  In a
+;; project no tracker serves, a run is on a task you type
+;; (`agent-workflow-run-task'), or a workflow's own (`agent-workflow-run').
+;;;###autoload
+(defvar agent-workflow-trackers nil
+  "The issue trackers runs read their issues from, and write on.
+Each is a plist; a project's is the first whose :detect says it tracks
+its issues.  Its functions take the project's folder first:
+
+  :name     Its name, said in messages (\"Beads\").
+  :detect   (PROJECT): non-nil if it tracks PROJECT's issues.
+  :issue    (PROJECT ID): the issue, a plist (:id :title :description
+            :acceptance :notes :type :priority :status :labels
+            :blockers); its :status \"open\", \"in_progress\",
+            \"closed\" or \"deferred\"; its :priority a number (0 the
+            highest: the queue's order); its :blockers the ids of those
+            it waits for, still open.  nil if there's none.
+  :issues   (PROJECT): the open issues, as :issue has them (their
+            blockers may be left out), each with its :data too: all
+            the tracker has of it, in its own form (for the picker's
+            look: `agent-workflow-issue-affixes-function').
+
+Optional:
+
+  :children (PROJECT ID): the ids of the open issues of the epic ID (an
+            issue of type \"epic\").  None: an epic isn't run.
+  :update   (PROJECT ID CHANGES): CHANGES written on the issue, a
+            plist: :status (\"in_progress\" as its run starts or comes
+            back, \"open\" once it's cancelled or failed), :notes (a
+            text added to its notes: what a job said), :summary (its
+            run as it is: (:workflow NAME :run N :state STATE :jobs
+            ((JOB . STATUS)...) :running JOB)).  Called often: it should
+            return at once, writing later (a summary replacing one not
+            written yet).
+  :close    (PROJECT ID REASON): the issue closed (its branch merged,
+            or its run done in your checkout).
+  :wait     (TIMEOUT): wait until what it writes later is written,
+            TIMEOUT seconds at most; non-nil if it is (Emacs quits).
+  :types    Its issue types (strings): a workflow's for: naming another
+            is warned about.
+  :environment (PROJECT ID JOB): environment variables (\"NAME=VALUE\")
+            of the agent and the scripts doing JOB on issue ID.
+  :tools    Tools an agent doing a job on one of its issues may use
+            without asking, rules in Claude Code's syntax (reading the
+            issue: \"Bash(bd show:*)\"), added to its agent's tools.
+  :context  (PROJECT ID JOB): what that agent is told of the tracker
+            (how it reads the issue), a sentence or two.")
+
 ;; THE ISSUE PICKER
 (defcustom agent-workflow-issue-affixes-function #'agent-workflow-issue-affixes
   "Function giving an issue's look in the issue picker.
-Called with the issue as bd's JSON has it (an alist) and the open
-issues' statuses (a table, id -> status); returns (PREFIX . SUFFIX),
-shown before its id and after its title: a status icon and badges, its
-labels as tags.  The default shows its labels."
+Called with the issue as its tracker lists it (a plist, :data all the
+tracker has of it: `agent-workflow-trackers') and the open issues'
+statuses (a table, id -> status); returns (PREFIX . SUFFIX), shown
+before its id and after its title: a status icon and badges, its labels
+as tags.  The default shows its labels."
   :type 'function)
 
 ;; A PROJECT'S OWN AGENTS
@@ -253,10 +306,11 @@ What you run from the shell, and what an agent runs to end its step.")
               agent-workflow-runs-of agent-workflow-run-of
               agent-workflow-project agent-workflow-workflows
               agent-workflow-start-run agent-workflow-start-workflow-run
+              agent-workflow-start-task-run agent-workflow-tracker-wait
               agent-workflow--quit-h))
   (autoload fn "agent-workflow-parts"))
-(dolist (command '(agent-workflow-run agent-workflow-run-ticket agent-workflow-list
-                   agent-workflow-check agent-workflow-dry-run agent-workflow-continue
+(dolist (command '(agent-workflow-run agent-workflow-run-ticket agent-workflow-run-task
+                   agent-workflow-list agent-workflow-check agent-workflow-dry-run agent-workflow-continue
                    agent-workflow-cancel agent-workflow-pause agent-workflow-unpause
                    agent-workflow-approve agent-workflow-reject agent-workflow-back
                    agent-workflow-confirm agent-workflow-watch agent-workflow-remove-worktree))

@@ -348,7 +348,7 @@ cancelled it (you, shell)."
   (agent-workflow--stop-all run)
   (agent-workflow--journal run "cancelled" :by by :jobs (vconcat (agent-workflow--cancel-jobs run)))
   (agent-workflow--set-state run 'cancelled)
-  (agent-workflow--run-bd-write run "--status" "open")
+  (agent-workflow--issue-write run :status "open")
   (agent-workflow--issue-summary run)
   (agent-workflow--worktree-removal-soon run)
   run)
@@ -504,7 +504,7 @@ worktree kept; JOB failed, its other jobs running or waiting cancelled
   (agent-workflow--journal run "failed" :job job :step step :why why
                            :cancelled (vconcat (agent-workflow--cancel-jobs run job)))
   (agent-workflow--set-state run 'failed why)
-  (agent-workflow--run-bd-write run "--status" "open")
+  (agent-workflow--issue-write run :status "open")
   (agent-workflow--issue-summary run)
   (agent-workflow--worktree-removal-soon run)
   (run-hook-with-args 'agent-workflow-needs-you-functions run (concat "failed: " why))

@@ -32,7 +32,8 @@
 ;;
 ;;   run {"issues": ["demo-a1b", "demo-c3d"], "workflow": "feature"}
 ;;        (workflow: optional; an epic's id: its open issues; no issues: the
-;;        workflow's own run, one with no ticket) -> {"ok":
+;;        workflow's own run, one with no ticket), or {"task": "TEXT",
+;;        "workflow": ...} (a run on a task: queue.el, A TASK) -> {"ok":
 ;;        true when one started, "started": [{"issue", "workflow", "run",
 ;;        "state", "why"}...], "refused": [{"issue", "error"}...]}; yours,
 ;;        refused from an agent's session
@@ -93,7 +94,7 @@
 (require 'agent-workflow-agents)
 (require 'agent-workflow-workflows)
 (require 'agent-workflow-pool)
-(require 'agent-workflow-beads)
+(require 'agent-workflow-tracker)
 (require 'agent-workflow-runs)
 (require 'agent-workflow-queue)
 (require 'agent-workflow-where)
@@ -139,6 +140,33 @@ own run (no issues, a workflow with no ticket): the reply.  Not from an
 agent's session (PID, the command's, in one)."
   (when (agent-workflow--request-caller pid)
     (agent-workflow--refuse "run: yours to do, not an agent's"))
+  (if (plist-member payload :task)
+      (agent-workflow--request-task directory payload)
+    (agent-workflow--request-issues directory payload)))
+
+(defun agent-workflow--request-task (directory payload)
+  "Start a run on PAYLOAD's task in DIRECTORY's project: the reply."
+  (let* ((default-directory (file-name-as-directory directory))
+         (project (or (agent-workflow-project) (user-error "Not in a git repository")))
+         (workflow (let ((name (plist-get payload :workflow))) (and (stringp name) (not (string-empty-p name)) name)))
+         (run (let ((inhibit-message t)
+                    (agent-workflow-from-shell t))
+                (agent-workflow--ensure-restored project)
+                (let ((run (condition-case err
+                               (agent-workflow-start-task-run project (or (plist-get payload :task) "")
+                                                              :workflow workflow :by "you")
+                             (user-error (agent-workflow--refuse "nothing started: %s"
+                                                                 (error-message-string err))))))
+                  ;; Its pane opened, as a run on an issue's.
+                  (agent-workflow--started (list run) nil)
+                  run))))
+    (list :ok t :error :null
+          :started (vector (agent-workflow--run-reply run))
+          :refused [])))
+
+(defun agent-workflow--request-issues (directory payload)
+  "Start runs on PAYLOAD's issues in DIRECTORY's project: the reply.
+See `agent-workflow--request-run'."
   (let* ((default-directory (file-name-as-directory directory))
          (project (or (agent-workflow-project) (user-error "Not in a git repository")))
          (issues (append (plist-get payload :issues) nil))
@@ -146,7 +174,10 @@ agent's session (PID, the command's, in one)."
          (refused nil)
          (expanded (seq-mapcat (lambda (issue)
                                  (condition-case err
-                                     (if (equal (plist-get (agent-workflow-issue project issue) :type) "epic")
+                                     ;; An epic: its open issues (its tracker giving
+                                     ;; them; else refused as the picker's).
+                                     (if (and (equal (plist-get (agent-workflow-issue project issue) :type) "epic")
+                                              (agent-workflow--tracker-function project :children))
                                          (or (agent-workflow-epic-issues project issue)
                                              (progn (push (cons issue "an epic with no open issue") refused) nil))
                                        (list issue))

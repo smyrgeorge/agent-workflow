@@ -1,6 +1,6 @@
 ---
 description: finds out what's wrong and why
-tools: Read, Grep, Glob, WebSearch, WebFetch, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git blame:*), Bash(bd show:*), Bash(ls:*)
+tools: Read, Grep, Glob, WebSearch, WebFetch, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git blame:*), Bash(ls:*)
 deny: Edit, Write, NotebookEdit
 icon: md-magnify ⌕
 verb: investigating

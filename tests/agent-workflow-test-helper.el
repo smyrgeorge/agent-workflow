@@ -6,10 +6,10 @@
 ;; loaded with its parts, Agent UI's and agent-shell, every folder they
 ;; write to in a temp folder of the run's own (nothing written to the
 ;; user's Emacs directory, nor to their git config), and the tools the
-;; tests share: throwaway Beads projects (bd init, copied from a template
-;; made once a run), runs in them with stand-in agents (tests/stand-in.el,
-;; agent-shell's mock agent kind running it), their jobs, prompts and
-;; journal read back.  The run tests are skipped without bd.
+;; tests share: throwaway projects (git repositories), their issues a test
+;; tracker's (in memory), runs in them with stand-in agents
+;; (tests/stand-in.el, agent-shell's mock agent kind running it), their
+;; jobs, prompts and journal read back.
 
 ;;; Code:
 
@@ -165,12 +165,9 @@ Agent workflow loaded, its mode on, before FORM: as at Emacs's start."
       (should (eql status 0))
       (car (read-from-string (buffer-string))))))
 
-;; ====== GIT AND BEADS ======
+;; ====== GIT AND ISSUES ======
 
-(defvar agent-workflow-test-bd--templates nil
-  "Projects `bd init' made, to copy: (ARGS . FOLDER) each.")
-
-(defun agent-workflow-test-bd--call (program &rest args)
+(defun agent-workflow-test--call (program &rest args)
   "Run PROGRAM with ARGS in `default-directory'.
 An error with its output if it fails."
   (with-temp-buffer
@@ -181,33 +178,88 @@ An error with its output if it fails."
 (defun agent-workflow-test-git-user ()
   "`default-directory', a git repository, commits as a test user.
 In its own config: its copies too, and git run by the code under test."
-  (agent-workflow-test-bd--call "git" "config" "user.name" "T")
-  (agent-workflow-test-bd--call "git" "config" "user.email" "t@t"))
+  (agent-workflow-test--call "git" "config" "user.name" "T")
+  (agent-workflow-test--call "git" "config" "user.email" "t@t"))
 
-(defun agent-workflow-test-bd-init (&rest args)
-  "Make `default-directory' a bd project, as `bd init ARGS' there would.
-A folder, empty or a new git repository: copied from the one bd init
-made in a template folder, the first time this process asked for ARGS."
-  (let* ((dir (file-name-as-directory (expand-file-name default-directory)))
-         (template (or (cdr (assoc args agent-workflow-test-bd--templates))
-                       (let ((folder (file-name-as-directory
-                                      (make-temp-file (agent-workflow-test-tmp-file "bd-template-") t))))
-                         (let ((default-directory folder))
-                           (agent-workflow-test-bd--call "git" "init" "-q")
-                           (agent-workflow-test-git-user)
-                           (apply #'agent-workflow-test-bd--call "bd" "init" args)
-                           (when-let* ((left (process-lines "git" "status" "--porcelain")))
-                             (error "bd init left these uncommitted in %s: %s" folder
-                                    (string-join left ", "))))
-                         (push (cons args folder) agent-workflow-test-bd--templates)
-                         folder))))
-    ;; Its own repository (a git init there) replaced by the template's.
-    (when (file-exists-p (expand-file-name ".git" dir))
-      (delete-directory (expand-file-name ".git" dir) t))
-    (agent-workflow-test-bd--call "cp" "-R" (concat template ".") dir)
-    (let ((default-directory dir))
-      (agent-workflow-test-bd--call "git" "config" "core.hooksPath"
-                                    (expand-file-name ".beads/hooks" (file-truename dir))))))
+;; THE TEST TRACKER
+;; Issues in memory, as an issue tracker has them (`agent-workflow-trackers'):
+;; each test project's own, ids demo-1, demo-2...; what a run writes on them
+;; kept (their status, notes, summary; closed, why).
+
+(defvar agent-workflow-test-issues (make-hash-table :test #'equal)
+  "The test tracker's projects: their folder -> (:issues ISSUES :next N).
+ISSUES, plists (:id :title :description :type :priority :status :labels
+:notes :parent :deps :summary :reason), first first.")
+
+(defun agent-workflow-test--project-key (project)
+  "PROJECT's key in `agent-workflow-test-issues'."
+  (file-name-as-directory (file-truename project)))
+
+(defun agent-workflow-test-track (project)
+  "PROJECT's issues tracked by the test tracker, none yet."
+  (puthash (agent-workflow-test--project-key project) (list :issues nil :next 1) agent-workflow-test-issues))
+
+(defun agent-workflow-test--tracked (project)
+  "PROJECT's entry in the test tracker, or nil."
+  (gethash (agent-workflow-test--project-key project) agent-workflow-test-issues))
+
+(defun agent-workflow-test--issue (project id)
+  "Issue ID of PROJECT in the test tracker (its plist, changed in place), or nil."
+  (seq-find (lambda (issue) (equal (plist-get issue :id) id))
+            (plist-get (agent-workflow-test--tracked project) :issues)))
+
+(defun agent-workflow-test--issue-set (project id &rest changes)
+  "Issue ID of PROJECT given CHANGES (keys and values)."
+  (let ((issue (or (agent-workflow-test--issue project id) (error "No issue %s" id))))
+    (while changes
+      (setq issue (plist-put issue (pop changes) (pop changes))))
+    (let ((entry (agent-workflow-test--tracked project)))
+      (plist-put entry :issues (mapcar (lambda (other) (if (equal (plist-get other :id) id) issue other))
+                                       (plist-get entry :issues))))
+    issue))
+
+(defun agent-workflow-test--open-p (issue)
+  (member (plist-get issue :status) '("open" "in_progress")))
+
+(defconst agent-workflow-test-tracker
+  (list :name "Test"
+        :detect #'agent-workflow-test--tracked
+        :issue (lambda (project id)
+                 (when-let* ((issue (agent-workflow-test--issue project id)))
+                   (append (list :blockers (seq-remove (lambda (dep)
+                                                         (equal (plist-get (agent-workflow-test--issue project dep)
+                                                                           :status)
+                                                                "closed"))
+                                                       (plist-get issue :deps)))
+                           (copy-sequence issue))))
+        :issues (lambda (project)
+                  (mapcar (lambda (issue) (append (copy-sequence issue) (list :data issue)))
+                          (seq-filter #'agent-workflow-test--open-p
+                                      (plist-get (agent-workflow-test--tracked project) :issues))))
+        :children (lambda (project id)
+                    (mapcar (lambda (issue) (plist-get issue :id))
+                            (seq-filter (lambda (issue)
+                                          (and (equal (plist-get issue :parent) id)
+                                               (agent-workflow-test--open-p issue)
+                                               (not (equal (plist-get issue :type) "epic"))))
+                                        (plist-get (agent-workflow-test--tracked project) :issues))))
+        :update (lambda (project id changes)
+                  (when-let* ((issue (agent-workflow-test--issue project id)))
+                    (when (plist-member changes :status)
+                      (agent-workflow-test--issue-set project id :status (plist-get changes :status)))
+                    (when-let* ((notes (plist-get changes :notes)))
+                      (agent-workflow-test--issue-set project id :notes
+                                                      (let ((old (plist-get issue :notes)))
+                                                        (if (and old (not (string-empty-p old)))
+                                                            (concat old "\n" notes)
+                                                          notes))))
+                    (when (plist-member changes :summary)
+                      (agent-workflow-test--issue-set project id :summary (plist-get changes :summary)))))
+        :close (lambda (project id reason)
+                 (when (agent-workflow-test--issue project id)
+                   (agent-workflow-test--issue-set project id :status "closed" :reason reason)))
+        :types '("bug" "feature" "task" "epic" "chore"))
+  "The test tracker: issues in memory (see above).")
 
 ;; ====== RUNS ======
 
@@ -233,14 +285,18 @@ jobs:
 ")
 
 (defun agent-workflow-test-awr--project (name)
-  "A Beads project NAME (prefix demo) with its agents and a workflow.
+  "A project NAME, its issues the test tracker's, with its agents and a workflow.
 The agents build and review and the workflow feature: its folder."
   (let ((dir (file-name-as-directory (expand-file-name (concat "awr/" name) agent-workflow-test-tmp))))
     (when (file-exists-p dir) (delete-directory dir t))
     (make-directory dir t)
     (let ((default-directory dir))
-      (agent-workflow-test-bd-init "--quiet" "--skip-agents" "--prefix" "demo")
+      (agent-workflow-test--call "git" "init" "-q")
       (agent-workflow-test-git-user)
+      (write-region "A test project.\n" nil (expand-file-name "README" dir))
+      (agent-workflow-test--call "git" "add" "README")
+      (agent-workflow-test--call "git" "commit" "-q" "-m" "First")
+      (agent-workflow-test-track dir)
       (dolist (file '("agents/build.md" "agents/review.md"))
         (make-directory (expand-file-name ".agent-workflow/agents" dir) t)
         (write-region agent-workflow-test-awr--definition nil
@@ -251,12 +307,12 @@ The agents build and review and the workflow feature: its folder."
     (file-name-as-directory (file-truename dir))))
 
 (defmacro agent-workflow-test-awr (name &rest body)
-  "BODY in a new Beads project NAME (`project', `default-directory').
-No starters, no runs or agents before or after; skipped without bd."
+  "BODY in a new project NAME (`project', `default-directory'), its issues
+the test tracker's.  No starters, no runs or agents before or after."
   (declare (indent 1))
   `(progn
-     (skip-unless (executable-find "bd"))
-     (let* ((project (agent-workflow-test-awr--project ,name))
+     (let* ((agent-workflow-trackers (list agent-workflow-test-tracker))
+            (project (agent-workflow-test-awr--project ,name))
             (default-directory project)
             (log (expand-file-name (concat "awr/" ,name ".log") agent-workflow-test-tmp))
             (agent-workflow-starters-directory (agent-workflow-test-tmp-file "awr/no-starters/"))
@@ -271,35 +327,45 @@ No starters, no runs or agents before or after; skipped without bd."
        (unwind-protect (progn ,@body)
          (mapc #'agent-workflow-stop-agent agent-workflow--agents)
          (when (timerp agent-workflow--wait-timer) (cancel-timer agent-workflow--wait-timer))
-         (setq agent-workflow--wait-timer nil)
-         ;; Its writes on its issues done: none left for the next test.
-         (agent-workflow-bd-writes-wait)))))
+         (setq agent-workflow--wait-timer nil)))))
 
 (defun agent-workflow-test-awr--issue (project title &rest args)
-  "An issue of PROJECT: TITLE, a feature unless ARGS say (bd create's).
-Its id."
-  (let ((default-directory project))
-    (with-temp-buffer
-      (unless (eql 0 (apply #'call-process "bd" nil (list t nil) nil "create" "--title" title "--json"
-                            (or args '("--type" "feature"))))
-        (error "Bd create: %s" (buffer-string)))
-      (alist-get 'id (json-parse-string (buffer-string) :object-type 'alist)))))
+  "An issue of PROJECT in the test tracker: TITLE, a feature unless ARGS
+say (\"--type\" TYPE, \"--priority\" N, \"--parent\" ID, \"--description\"
+TEXT, \"--deps\" \"blocked-by:ID\").  Its id."
+  (let* ((entry (or (agent-workflow-test--tracked project) (error "%s isn't tracked" project)))
+         (id (format "demo-%d" (plist-get entry :next)))
+         (option (lambda (name default) (or (cadr (member name args)) default))))
+    (plist-put entry :next (1+ (plist-get entry :next)))
+    (plist-put entry :issues
+               (append (plist-get entry :issues)
+                       (list (list :id id :title title :description (funcall option "--description" "")
+                                   :type (funcall option "--type" "feature")
+                                   :priority (let ((priority (funcall option "--priority" nil)))
+                                               (if priority (string-to-number priority) 2))
+                                   :status "open" :labels nil :notes "" :acceptance ""
+                                   :parent (funcall option "--parent" nil)
+                                   :deps (when-let* ((deps (funcall option "--deps" nil)))
+                                           (list (string-remove-prefix "blocked-by:" deps)))))))
+    id))
 
-(defun agent-workflow-test-awr--bd (project &rest args)
-  "Bd ARGS in PROJECT, its JSON.
-Once the engine's writes queued are written (in the background)."
-  (should (agent-workflow-bd-writes-wait))
-  (let ((default-directory project))
-    (with-temp-buffer
-      (unless (eql 0 (apply #'call-process "bd" nil (list t nil) nil (append args '("--json"))))
-        (error "Bd %S: %s" args (buffer-string)))
-      (json-parse-string (buffer-string) :object-type 'alist :array-type 'list
-                         :null-object nil :false-object nil))))
+(defun agent-workflow-test-awr--close (project id)
+  "Issue ID of PROJECT closed by hand."
+  (agent-workflow-test--issue-set project id :status "closed"))
+
+(defun agent-workflow-test-awr--block (project id blocker)
+  "Issue ID of PROJECT blocked by BLOCKER, by hand."
+  (agent-workflow-test--issue-set project id :deps
+                                  (append (plist-get (agent-workflow-test--issue project id) :deps) (list blocker))))
+
+(defun agent-workflow-test-awr--update (project id &rest changes)
+  "Issue ID of PROJECT changed by hand: CHANGES, keys and values (:labels...)."
+  (apply #'agent-workflow-test--issue-set project id changes))
 
 (defun agent-workflow-test-awr--shown (project id)
-  "Issue ID of PROJECT as bd shows it."
-  (let ((found (agent-workflow-test-awr--bd project "show" id)))
-    (if (consp (caar found)) (car found) found)))
+  "Issue ID of PROJECT as the test tracker has it: a plist (:status, :notes,
+:summary, :reason...)."
+  (copy-sequence (agent-workflow-test--issue project id)))
 
 (defun agent-workflow-test-awr--wait (predicate &optional timeout)
   "Wait until PREDICATE returns non-nil, TIMEOUT seconds at most (20).

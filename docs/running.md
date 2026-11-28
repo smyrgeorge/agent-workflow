@@ -1,45 +1,67 @@
 # Running workflows
 
-A run takes an issue through its workflow. Start runs from Emacs or from the shell. Runs on different issues go at
-once, as the pool allows. Emacs runs them all, whichever way they were started, and keeps each one's journal.
+A run takes an issue through its workflow: one of your tracker's ([Issue trackers](trackers.md)), or a task you type.
+Start runs from Emacs or from the shell. Runs on different issues go at once, as the pool allows. Emacs runs them all,
+whichever way they were started, and keeps each one's journal.
 
 ## Starting runs
 
 | Command | Does |
 |---|---|
 | `M-x agent-workflow-run-ticket` | Run workflows on one or more issues |
+| `M-x agent-workflow-run-task` | Run a workflow on a task you type ([below](#on-a-task)) |
 | `M-x agent-workflow-run` | Run a workflow that takes no ticket ([below](#without-a-ticket)) |
 | `M-x agent-workflow-list` | The project's runs ([The runs' list](#the-runs-list)) |
 | `agent-workflow run ISSUE...` | Start runs from the shell, each issue with its own workflow (`--workflow NAME`: with that one) |
+| `agent-workflow run --task TEXT` | Start a run on a task from the shell (`-`: its text from stdin) |
 
 ```sh
 agent-workflow run demo-a1b demo-c3d           # each with its own workflow
 agent-workflow run demo-epic --workflow quick  # an epic's open issues, with quick
+agent-workflow run --task - < task.md          # a task: its first line its title, the rest its description
 ```
 
 `M-x agent-workflow-run-ticket` asks for the issues, then each one's workflow:
 
-- **The issues:** the project's open issues, as `bd` lists them, each with its labels after it
+- **The issues:** the project's open issues, as your tracker lists them, each with its labels after it
   (`agent-workflow-issue-affixes-function`). Pick several at once, separated by a comma, or by `;`, `|` or `&` when a
-  title has a comma (the prompt says which). An epic stands for its open issues.
+  title has a comma (the prompt says which). An epic stands for its open issues ([Epics](trackers.md#epics)).
 - **Its workflow** is always asked. Every workflow that takes a ticket is listed, grouped by where it comes from (yours,
   the project's, the starters), each row its description, its jobs and the types it's for.
 - Those that fit the issue come first in each group, marked ●, and the first of them is selected. A workflow fits when
   the issue's type is in its `for:`, or when the issue has its `workflow:NAME` label. The others are marked ○ and
   dimmed.
 
+In a project no tracker serves, it asks for a task instead ([below](#on-a-task)).
+
 From the shell, without `--workflow`, an issue's workflow is its `workflow:NAME` label's, else the one whose `for` has
 its type.
 
 An issue is refused, and the others started, when it's closed, already has a run, has no workflow that fits (or
 several), or its workflow takes no ticket. So is a project's workflow you don't trust yet, from the shell
-([Trust](#trust)).
+([Trust](#trust)). In a project no tracker serves, issues are refused, saying to run on a task.
 
 - A run whose issue is blocked is queued until its blockers close, saying by what. It's looked at again every
   `agent-workflow-queue-check` seconds (30).
 - A free agent goes to the highest-priority run first (its issue's priority), then to the run started first.
 - A run started from Emacs opens its [pane](#a-runs-pane). One started from the shell prints its log instead
   ([From the shell](#from-the-shell)).
+
+### On a task
+
+`M-x agent-workflow-run-task` runs a workflow on a task you type, in any project, with a tracker or without. It reads
+the task's text (a line, its title; `C-q C-j`, then its description), then asks its workflow as an issue's is asked,
+those for `task` first. From the shell: `agent-workflow run --task TEXT`, `-` reading the text from stdin. Without
+`--workflow`, its workflow is the one whose `for` has `task` (the starters' `feature`).
+
+- Its first line is its title, the rest its description. Its type is `task`, its priority 2, and it has no labels.
+- Its id is `task-N`, the project's next: `task-1 · feature`. It stands where an issue's id would: in its folder, its
+  worktree, its log, `{issue}`, and `logs task-1`, `status task-1`.
+- Its branch is named by its type and title: `task/task-1-lexer-read-string-escapes`.
+- It's kept in its run (its `state.json`). Nothing is written in a tracker, its merge closes nothing, and only its
+  branch is watched ([Changed by hand](#changed-by-hand)).
+- `{issue.acceptance}` and `{issue.notes}` are empty.
+- A workflow that takes no ticket is refused.
 
 ### Without a ticket
 
@@ -49,7 +71,7 @@ issue's workflow is asked, each marked ▶. From the shell: `agent-workflow run 
 - The run is named by its workflow and its number: `release · run 3`. The workflow's name stands where an issue's id
   would: in its folder, its worktree, its log, and `logs NAME`, `status NAME`.
 - Its branch is its own, `run/release-3`, cut from your checkout's HEAD.
-- It uses no Beads: no status, notes or labels, and its merge closes nothing.
+- It uses no issue: nothing is written in a tracker, and its merge closes nothing.
 - A workflow has one run at a time. If its last run's worktree is still there (cancelled, failed), it's removed first,
   and its branch kept. If that worktree has uncommitted changes, the new run is refused, and nothing is lost.
 
@@ -108,7 +130,7 @@ A workflow with `runs-in: checkout` runs in your checkout, with no worktree and 
   then it waits: `build: waiting: your checkout has changes not committed (commit or stash them)`.
 - A project's checkout has one such run at a time.
 - Going back with its work discarded (`C-u`, `--discard`) is refused there: it would reset your checkout.
-- On a ticket, the issue is closed once the run is done.
+- On your tracker's issue, the issue is closed once the run is done.
 - Its pane's git line says where it works: `⎇ main   your checkout, from 881e46c · 1 commit of its`.
 - Its commits are those made while one of its agents worked, from its step's (or its fix's) start to its `done`. Your
   commits before, between and after aren't listed as its, nor are their files. One you make while its agent works is
@@ -429,8 +451,9 @@ the job's place: the issue's worktree, or a reading job's snapshot.
 
 - A single line naming a file of `.agent-workflow/` runs your checkout's copy of it, never the branch's. So an agent
   can't change the check it's run against.
-- Its environment has `ISSUE`, `BRANCH`, `MAIN` (your checkout), `MAIN_BRANCH`, `WORKTREE`, `JOB`, `ROUND`, `TRY`,
-  `BEADS_ACTOR` (`ISSUE/JOB`) and `BEADS_DIR`.
+- Its environment has `ISSUE`, `BRANCH`, `MAIN` (your checkout), `MAIN_BRANCH`, `WORKTREE`, `JOB`, `ROUND` and `TRY`.
+  On your tracker's issue, it has the tracker's variables too (its `:environment`:
+  [Issue trackers](trackers.md#what-an-agent-is-told-and-given)).
 - It may run for its `timeout`, else `agent-workflow-script-timeout` (30 minutes).
 - Its output is kept in the run's `logs/`.
 
@@ -467,12 +490,13 @@ pushes:
    as none of the files it changes has a change of yours. Otherwise it waits for you, naming them (**Go on** tries
    again). If another worktree has the main branch checked out, it waits for you too. If no worktree has it checked
    out, the branch is simply moved to the merge, and no files are touched.
-5. The issue is closed. A run without a ticket has none.
+5. The issue is closed, by your tracker. A task's run, or one without a ticket, closes nothing.
 
 ## Changed by hand
 
 Each run not over is looked at again every `agent-workflow-queue-check` seconds (30). It notices what you change by
-hand in its issue and its branch. `M-x agent-workflow-watch` looks at the runs again now.
+hand in its issue and its branch. Only your tracker's issues are looked at: a task's run, or one without a ticket,
+has its branch looked at alone. `M-x agent-workflow-watch` looks at the runs again now.
 
 - **Its issue closed or deferred:** its running steps stop, their work and their agents' sessions kept. The run asks: go
   on (the issue in progress again), or cancel it.
@@ -551,7 +575,7 @@ operation: [The command line](command-line.md).
 | `workflow.yml` beside it | The workflow as the run started |
 | `log.txt` beside it | The journal as lines to read. If it's gone, it's made again from the journal |
 | `logs/` beside it | The scripts' output |
-| The issue | In progress. Its metadata (`workflow`, `workflow_run`, `workflow_state`, `workflow_jobs`), the running job as a label (`job:review`), and what each job said, in its notes. Written as `agent-workflow`, in the background: a moment after the journal |
+| The issue, in your tracker | What the run writes through the tracker: in progress, its summary (its state, its jobs', the job running), what each job said; closed once merged ([What a run writes](trackers.md#what-a-run-writes)). A task's run keeps its issue in its `state.json` |
 
 The projects that had runs are noted in `agent-workflow-projects-file`, so their runs come back as Emacs starts.
 
@@ -602,7 +626,8 @@ branch, issue or session. It walks the workflow as a run would, wave by wave.
   would stop to ask you, or fail. Or, once it ends, what happens to its branch.
 - You choose the agents' outcomes, one per round (`review=changes,approved`), and the scripts' exit codes, one per try
   (`build.2=1,0`: step 2 of build). Without a choice, an outcome is `done` and an exit code is 0. Approvals are given.
-- An `if` reads the issue you give (`--issue ID`), or else an issue of the first type the workflow is for.
+- An `if` reads the issue you give (`--issue ID`, your tracker's), or else an issue of the first type the workflow is
+  for.
 - A project's workflow you don't trust yet has its `if` not evaluated: each is taken as true, and it says so.
 
 ```sh

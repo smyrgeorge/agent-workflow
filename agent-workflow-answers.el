@@ -176,7 +176,7 @@ shell)."
                (step (nth index (plist-get (agent-workflow--job-spec run job) :steps)))
                (agent (plist-get (agent-workflow--job run job) :agent)))
     (agent-workflow--journal run "answered" :job job :choice "reject" :note note :by by)
-    (agent-workflow--run-bd-write run "--append-notes" (format "%s's result rejected by %s: %s" job by note))
+    (agent-workflow--issue-write run :notes (format "%s's result rejected by %s: %s" job by note))
     (cond
      ((not (eq (plist-get step :kind) 'agent))
       (agent-workflow--job-set run job :ask (list :kind 'broke :step index :what "its result rejected"))

@@ -64,8 +64,8 @@ melpazoid:
 checkdoc:
 	$(BATCH) -l scripts/checkdoc-batch.el $(ELS)
 
-# Its tests run runs on throwaway Beads projects: bd (Beads' command) and
-# git on PATH; without bd, those are skipped.
+# Its tests run runs on throwaway git projects (git on PATH), their
+# issues a test tracker's (in memory).
 test:
 	$(BATCH) -L tests $(addprefix -L ,$(wildcard $(TEST_DEPS))) \
 	  --eval '(setq ert-load-file-name "test-results")' \

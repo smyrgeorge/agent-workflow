@@ -8,8 +8,9 @@ Its text is a script, run by its `shell` (bash by default), in the job's place: 
 job's snapshot of the branch. One line naming a file of `.agent-workflow/` runs the user's checkout's copy, never the
 branch's: an agent can't change the check it's run against (a file elsewhere is warned about by the check).
 
-Its environment: `ISSUE`, `BRANCH`, `MAIN` (the user's checkout), `MAIN_BRANCH`, `WORKTREE`, `JOB`, `ROUND`, `TRY`,
-`BEADS_DIR`, `BEADS_ACTOR` (`ISSUE/JOB`). Its output is kept in the run's `logs/`.
+Its environment: `ISSUE`, `BRANCH`, `MAIN` (the user's checkout), `MAIN_BRANCH`, `WORKTREE`, `JOB`, `ROUND`, `TRY`;
+on an issue of the project's tracker, the tracker's own variables too (its `:environment`). Its output is kept in the
+run's `logs/`.
 
 | It returns | Then |
 |---|---|
@@ -62,4 +63,4 @@ The issue's branch into the main branch (origin's HEAD, else `main`, else `maste
 3. Its `with: {suite: ...}` runs there, on the merge: 1 goes to the `on-fail` agent, as a script's.
 4. Into the main branch: in the user's checkout if it's there and none of the files it changes has a change of the
    user's (else it waits, naming them); not checked out anywhere: the branch moved, no tree touched.
-5. The issue closed (a workflow's own run, no ticket: none).
+5. The issue closed, by the project's tracker (a task's run, a workflow's own: none).

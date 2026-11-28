@@ -10,9 +10,9 @@ A workflow is `NAME.yml` (or `.yaml`): `NAME` a lowercase letter, then lowercase
 |---|---|---|
 | `name` | its file's name | another name: an error |
 | `description` | what it's for | none: a warning |
-| `ticket` | `false`: it runs on no ticket, and only so (its run named NAME · run N, its branch run/NAME-N, no Beads); `true` by default | neither: an error; `{issue.title}`... in its prompts: a warning (empty) |
+| `ticket` | `false`: it runs on no ticket, and only so (its run named NAME · run N, its branch run/NAME-N, no issue); `true` by default | neither: an error; `{issue.title}`... in its prompts: a warning (empty) |
 | `runs-in` | where its jobs work: `worktree` (the default: its own, on its own branch) or `checkout` (the user's, on its current branch: no branch made, nothing merged; a job that edits waits while the checkout has changes not committed; one such run at a time) | another value: an error; `uses: merge` in it an error, `branch` a warning |
-| `for` | an issue type, or a list: `[feature, task]` | not one of Beads' types: a warning |
+| `for` | an issue type, or a list: `[feature, task]` (a task's type: `task`) | not one of the project's tracker's types, if it lists them: a warning |
 | `concurrency` | how many of the pool's agents work on its runs at once | a whole number above 0 |
 | `budget` | `cost` (dollars), `tokens`, `time` (`3h`, `90m`, `1h30m`) a run may spend | numbers above 0, a duration |
 | `max-rounds` | how many times a job may send the work back before the run asks | a whole number above 0 |
@@ -58,7 +58,7 @@ agent's; a `kind` not one there is; an agent other than Claude Code in a workflo
 `if` that isn't one Lisp form; `elisp` that isn't Lisp; a variable that isn't one; `jobs.X.notes` of no job; an
 outcome's `rerun` naming no job; a number, duration or `true`/`false` that isn't one.
 
-A warning keeps it: an unknown key; a `for` type Beads doesn't have; `{jobs.X.notes}` of a job not before it (empty
-then); `retries`, `retry-from` or `on-fail` on an agent step; a `model` or `effort` not one there is, or on an agent
-step after its job's first (its session goes on, as it started); no description; a `run:` of a file outside
-`.agent-workflow/`.
+A warning keeps it: an unknown key; a `for` type the project's tracker doesn't list; `{jobs.X.notes}` of a job not
+before it (empty then); `retries`, `retry-from` or `on-fail` on an agent step; a `model` or `effort` not one there is,
+or on an agent step after its job's first (its session goes on, as it started); no description; a `run:` of a file
+outside `.agent-workflow/`.

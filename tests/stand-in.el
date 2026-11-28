@@ -296,8 +296,8 @@ only), EFFORT its effort now."
 
 (defun mock-acp-main ()
   "Serve ACP on stdin and stdout until stdin closes."
-  (mock-acp--log `(:start (:BEADS_ACTOR ,(or (getenv "BEADS_ACTOR") :null)
-                           :BEADS_DIR ,(or (getenv "BEADS_DIR") :null)
+  (mock-acp--log `(:start (:AGENT_WORKFLOW_ISSUE ,(or (getenv "AGENT_WORKFLOW_ISSUE") :null)
+                           :TRACKER_ACTOR ,(or (getenv "TRACKER_ACTOR") :null)
                            :pid ,(emacs-pid))))
   (while t
     (let ((line (condition-case nil

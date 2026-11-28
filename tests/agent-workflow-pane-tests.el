@@ -8,8 +8,8 @@
 ;; needs you, its agents' own canvases, the log), opened when it's started
 ;; from Emacs, made when you look when it's from the shell; its questions
 ;; answered there; closed once it's done; every run listed; the shell
-;; following a run's log to its end. Runs on issues of a throwaway Beads
-;; project (skipped without bd), with stand-in agents.
+;; following a run's log to its end. Runs on issues of a throwaway
+;; project (the test tracker's), with stand-in agents.
 
 ;;; Code:
 

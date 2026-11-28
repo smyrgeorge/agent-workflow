@@ -49,7 +49,7 @@
 (require 'agent-workflow-core)
 (require 'agent-workflow-agents)
 (require 'agent-workflow-workflows)
-(require 'agent-workflow-beads)
+(require 'agent-workflow-tracker)
 (require 'agent-workflow-trust)
 (require 'agent-workflow-queue)
 

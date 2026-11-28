@@ -1,6 +1,6 @@
 ---
 description: documents what an issue adds, for those who use it
-tools: Read, Grep, Glob, Edit(docs/**), Write(docs/**), Edit(**/*.md), Write(**/*.md), Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git add:*), Bash(git commit:*), Bash(bd show:*), Bash(ls:*)
+tools: Read, Grep, Glob, Edit(docs/**), Write(docs/**), Edit(**/*.md), Write(**/*.md), Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git add:*), Bash(git commit:*), Bash(ls:*)
 deny: Bash(git push:*)
 icon: md-book_open_page_variant ¶
 verb: documenting
