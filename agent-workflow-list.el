@@ -83,7 +83,9 @@ first, then the latest."
                                      (or (gethash dir agent-workflow--read-runs)
                                          (when-let* ((run (ignore-error (json-error file-error) (agent-workflow--read-run dir))))
                                            (puthash dir run agent-workflow--read-runs))))))
-                               (file-expand-wildcards (expand-file-name "*/*/" root)))))))
+                               ;; Its folders (ISSUE/N): "*/*/" matches none on Emacs 29.
+                               (seq-filter #'file-directory-p
+                                           (file-expand-wildcards (expand-file-name "*/*" root))))))))
     (sort (append live read)
           (lambda (a b)
             (let ((over-a (memq (agent-workflow-run-state a) agent-workflow--ended))
