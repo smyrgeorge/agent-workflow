@@ -28,10 +28,10 @@ agent running it should start it with `--detach` (the reply only, at once) and r
 question, spend, where its work is: worktree, branch, base, what it merges into; without ISSUE, every run not over).
 
 Started from Emacs (`M-x agent-workflow-run-ticket` on tickets, `M-x agent-workflow-run-task` on a task,
-`M-x agent-workflow-run` a workflow with no ticket), each run opens its pane, an Agent UI canvas drawn by Emacs: the
-run, what needs the user (answered there), a section per agent (its own canvas), its log. In a project no tracker
-serves, `M-x agent-workflow-run-ticket` asks for a task. `M-x agent-workflow-list` lists every run, `RET` opening its
-pane.
+`M-x agent-workflow-run` a workflow with no ticket), each run opens its pane, in the user's window: an Agent UI canvas
+drawn by Emacs: the run, what needs the user (answered there), a section per agent (its own canvas), its log. In a
+project no tracker serves, `M-x agent-workflow-run-ticket` asks for a task. `M-x agent-workflow-list` lists every run,
+`RET` opening its pane there.
 
 ## A run
 

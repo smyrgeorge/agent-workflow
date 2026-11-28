@@ -146,19 +146,21 @@ read back, the same lines, a wait's hint from its question."
 ;; ====== A RUN IN ITS PANE ======
 
 (ert-deftest agent-workflow-pane/a-run-in-its-pane ()
-  "Started from Emacs: its pane opens, ISSUE · WORKFLOW, the run above its
-sections Run and Log; each job running its live box in Run (its agent at
-work, Show session showing its session); what its agent shows on its
-canvas stays with its session (no pane, nor in the run's); its job over,
-its box gone. Its log, log.txt and the pane's. Done: it stays, nothing
-counting down, until closed (q)."
+  "Started from Emacs: its pane opens where you are, ISSUE · WORKFLOW, the
+run above its sections Run and Log; each job running its live box in Run
+\(its agent at work, Show session showing its session); what its agent
+shows on its canvas stays with its session (no pane, nor in the run's);
+its job over, its box gone. Its log, log.txt and the pane's. Done: it
+stays, nothing counting down, until closed (q)."
   (agent-workflow-test-awp "pane"
     (let* ((issue (agent-workflow-test-awr--issue project "A pane"))
            (run (car (car (agent-workflow-run-ticket (list issue) nil project))))
            (pane (agent-workflow-run-pane run)))
       (should (buffer-live-p pane))
       (should (equal (buffer-name pane) (format "Agent UI: %s · feature" issue)))
-      (should (equal shown (list pane)))
+      ;; In the window you're in (opened-where-you-are), not as Agent UI shows.
+      (should (eq (window-buffer (selected-window)) pane))
+      (should-not shown)
       (should (equal (agent-workflow-test-awp--sections pane) '("run" "log")))
       ;; Build's agent: its live box at Run's bottom, under Rounds; no section.
       (let* ((agent (agent-workflow-test-awr--agent run "build"))
@@ -493,7 +495,7 @@ pane). From the shell: made when you look."
               ;; Agent UI's parts not loaded yet: its canvas not defined.
               ((symbol-function 'agent-ui-canvas) nil))
       (agent-workflow--pane-started 'a-run nil)
-      (should (equal opened '((a-run . t))))
+      (should (equal opened '((a-run . here))))
       (setq opened nil)
       (agent-workflow--pane-started 'a-run t)
       (should-not opened))))
@@ -1504,7 +1506,8 @@ status has the same; kept in its state.json. Done: its worktree removed
 
 (ert-deftest agent-workflow-pane/the-runs-listed ()
   "M-x agent-workflow-list: every run of the project, those over read from
-their folders; RET opens a run's pane, selected."
+their folders; RET opens a run's pane in the list's window, no other
+window made."
   (agent-workflow-test-awp "list"
     (let* ((one (agent-workflow-test-awr--issue project "One"))
            (run (car (car (let ((agent-workflow-from-shell t)) (agent-workflow-run-ticket (list one) nil project))))))
@@ -1519,9 +1522,39 @@ their folders; RET opens a run's pane, selected."
             (should (equal (aref (cadr (car tabulated-list-entries)) 0) one))
             (should (equal (substring-no-properties (aref (cadr (car tabulated-list-entries)) 3)) "cancelled"))
             (goto-char (point-min))
-            (let ((agent-ui-display-function (lambda (buffer) (set-window-buffer (selected-window) buffer))))
-              (agent-workflow-list-open))
+            (let ((list (selected-window))
+                  (windows (length (window-list))))
+              (should (eq (window-buffer list) (current-buffer)))
+              (agent-workflow-list-open)
+              (should (eq (selected-window) list))
+              (should (= (length (window-list)) windows)))
             (should (equal (buffer-name (window-buffer (selected-window))) (format "Agent UI: %s · feature" one)))))))))
+
+(ert-deftest agent-workflow-pane/opened-where-you-are ()
+  "Started from Emacs, a run's pane opens in the selected window, the
+others as they were; opened again while a window shows it: that one
+selected, nothing else changed."
+  (agent-workflow-test-awp "here"
+    (save-window-excursion
+      (delete-other-windows)
+      (let* ((mine (selected-window))
+             (other (split-window))
+             (before (window-buffer other))
+             (issue (agent-workflow-test-awr--issue project "Here"))
+             (run (car (car (agent-workflow-run-ticket (list issue) nil project))))
+             (pane (agent-workflow-run-pane run)))
+        (should (eq (selected-window) mine))
+        (should (eq (window-buffer mine) pane))
+        (should (eq (window-buffer other) before))
+        (should (= (length (window-list)) 2))
+        (should-not shown)
+        ;; From elsewhere, opened again: the window showing it selected.
+        (select-window other)
+        (agent-workflow-pane run 'here)
+        (should (eq (selected-window) mine))
+        (should (eq (window-buffer mine) pane))
+        (should (eq (window-buffer other) before))
+        (agent-workflow--cancel run)))))
 
 ;; ====== FROM THE SHELL ======
 

@@ -224,7 +224,7 @@ In a git repository your issue tracker serves ([Issue trackers](trackers.md)), m
 3. The project's own workflows run as you, so the first time you're asked: run it this once, trust the project, or no
    ([Trust](running.md#trust)).
 
-The run's pane opens: `demo-a1b · quick`. The issue goes in progress, and a worktree is made for it, on its branch
+The run's pane opens in the window you're in: `demo-a1b · quick`. The issue goes in progress, and a worktree is made for it, on its branch
 (`.agent-shell/agent-workflow/worktrees/demo-a1b`, on `chore/demo-a1b-read-string-escapes`). The build agent's
 session starts there, and its box in the pane shows what it does. When it ends its step, the tests run, then the review,
 then the merge. The issue is closed, the worktree removed, and the branch deleted once merged.

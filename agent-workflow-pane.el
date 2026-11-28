@@ -53,9 +53,9 @@
 ;; you and its buttons; pane-boxes.el, the live boxes.
 ;;
 ;; Started from Emacs (M-x agent-workflow-run-ticket, agent-workflow-run),
-;; its pane opens; from the shell, it's made when you look (M-x
-;; agent-workflow-list, RET), and opens
-;; by itself only once you did.  Done, failed, cancelled, waiting: it stays,
+;; its pane opens, in the window you're in; from the shell, it's made when
+;; you look (M-x agent-workflow-list, RET: there too), and opens by itself
+;; only once you did (in another window: you're elsewhere).  Done, failed, cancelled, waiting: it stays,
 ;; until you close it (q); nothing counts down to close it (what it showed
 ;; went with it).  Closing it stops nothing.
 
@@ -220,18 +220,28 @@ question waits in it: only that opens it again, its window closed)."
 
 (defun agent-workflow-pane (run &optional show)
   "RUN's pane: made (drawn from its state, journal and log) if it has none.
-SHOW: shown if it's in no window, opening by itself from now on; `select':
-its window selected too."
+SHOW: shown if it's in no window, in another, opening by itself from now
+on; `select': its window selected too; `here': in the selected window
+\(you opened it), unless one of its frame shows it already: that one
+selected."
   (let ((pane (or (agent-workflow--pane-live run) (agent-workflow--pane-make run))))
     (when show
       (with-current-buffer pane (setq agent-workflow--pane-open t))
-      (unless (get-buffer-window pane t)
-        (let ((agent-workflow--pane-showing t))
-          (funcall agent-ui-display-function pane)))
-      (when-let* (((eq show 'select))
-                  (window (get-buffer-window pane t)))
-        (select-frame-set-input-focus (window-frame window))
-        (select-window window)))
+      (if (eq show 'here)
+          (let ((agent-workflow--pane-showing t))
+            (save-current-buffer
+              (if-let* ((window (get-buffer-window pane)))
+                  (select-window window)
+                ;; Not as display-buffer would (its rules may pick another
+                ;; window): where you are; a dedicated one, as it can.
+                (switch-to-buffer pane))))
+        (unless (get-buffer-window pane t)
+          (let ((agent-workflow--pane-showing t))
+            (funcall agent-ui-display-function pane)))
+        (when-let* (((eq show 'select))
+                    (window (get-buffer-window pane t)))
+          (select-frame-set-input-focus (window-frame window))
+          (select-window window))))
     pane))
 
 (defun agent-workflow--pane-name (run)
@@ -1173,13 +1183,14 @@ One of `agent-workflow--run-handlers'."
 
 
 (defun agent-workflow--pane-started (run shell)
-  "RUN started: its pane opened, unless from the SHELL or Agent UI is off.
-One of `agent-workflow--started-handlers'."
+  "RUN started: its pane opened, in the window you're in.
+Unless from the SHELL, or Agent UI is off.  One of
+`agent-workflow--started-handlers'."
   ;; Agent UI on (config/agent-ui.el), not its parts loaded: they come with
   ;; agent-shell, and a run may start before any session (its pane loads
   ;; them, `agent-workflow--pane-make').
   (unless (or shell (not (featurep 'agent-ui)))
-    (agent-workflow-pane run t)))
+    (agent-workflow-pane run 'here)))
 
 
 (provide 'agent-workflow-pane)

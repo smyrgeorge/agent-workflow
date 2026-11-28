@@ -139,9 +139,9 @@ A workflow with `runs-in: checkout` runs in your checkout, with no worktree and 
 
 ## A run's pane
 
-A run started from Emacs opens its **pane**: an [Agent UI](https://github.com/smyrgeorge/agent-ui) canvas named
-`ISSUE · WORKFLOW`, with `· run N` added for the issue's later runs. Each run gets its own. Emacs draws it from the
-run's state, journal and log; no agent writes it.
+A run started from Emacs opens its **pane**, in the window you're in: an [Agent
+UI](https://github.com/smyrgeorge/agent-ui) canvas named `ISSUE · WORKFLOW`, with `· run N` added for the issue's later
+runs. Each run gets its own. Emacs draws it from the run's state, journal and log; no agent writes it.
 
 ![A run's pane as it runs](images/pane.png)
 
@@ -283,7 +283,7 @@ shows ✓ done.
 
 - Closing the pane stops nothing. It's made again when you look (`M-x agent-workflow-list`, `RET`).
 - A pane that's open (its run started from Emacs, or you looked) comes back into a window by itself when its run needs
-  you, if its window was closed.
+  you, if its window was closed: another window, not the one you're in.
 - A run started from the shell gets its pane when you look.
 
 ### The runs' list
@@ -295,7 +295,7 @@ runs as they change.
 
 | Key | Action |
 |---|---|
-| `RET` | Open the run's pane |
+| `RET` | Open the run's pane, in the list's window (a window already showing it is selected instead) |
 | `g` | Read the runs again |
 | `q` | Close the list |
 

@@ -147,10 +147,10 @@ RET opens a run's pane."
     (pop-to-buffer buffer)))
 
 (defun agent-workflow-list-open ()
-  "Open the pane of the run on this line, selected."
+  "Open the pane of the run on this line, in this window."
   (interactive)
   (let ((run (or (tabulated-list-get-id) (user-error "No run on this line"))))
-    (agent-workflow-pane run 'select)))
+    (agent-workflow-pane run 'here)))
 
 (defvar agent-workflow--list-timer nil "The runs' lists read again, soon.")
 
