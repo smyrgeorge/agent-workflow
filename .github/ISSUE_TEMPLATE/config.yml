@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://github.com/smyrgeorge/agent-workflow/tree/main/docs
+    about: Read Agent workflow's documentation before opening an issue.
+  - name: Questions & discussions
+    url: https://github.com/smyrgeorge/agent-workflow/discussions
+    about: Ask questions or discuss ideas with the community.

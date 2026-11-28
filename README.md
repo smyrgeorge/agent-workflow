@@ -1,0 +1,244 @@
+# Agent workflow
+
+**The work on an issue in jobs and steps, some of them an LLM, run by Emacs.**
+
+Agent workflow describes the work on an issue the way GitHub Actions does: jobs, the order they run in (`needs`), which
+run in parallel, and their steps. A step is a script (`run:`), Lisp in your Emacs (`elisp:`), a built-in merge
+(`uses: merge`), or an **agent**: an LLM in an [agent-shell](https://github.com/xenodium/agent-shell) session, its
+tools, rules and instructions a Markdown file. Emacs is the engine. Each run has a pane, an
+[Agent UI](https://github.com/smyrgeorge/agent-ui) canvas, where you follow it and answer what it asks.
+
+![A run's pane as it runs: its state, its branch, its flow and jobs, a live box per job at work, its agents' notes, its log](docs/images/pane.png)
+
+> [!NOTE]
+> Agent workflow is young and under active development. A run starts only when you start it: there are no other
+> triggers yet. Expect rough edges, and please [report what you find](https://github.com/smyrgeorge/agent-workflow/issues).
+
+## Features
+
+- **Workflows as GitHub Actions writes them**: jobs, `needs`, jobs in parallel, steps in order, `if:` conditions,
+  retries, approvals, outcomes that send the work back to an earlier job.
+- **Four kinds of step**: a script in any interpreter, Lisp, the built-in merge, or an agent.
+- **Agents as Markdown files**: what each may do without asking, what it may never do, its model, effort, permission
+  mode and instructions. Claude Code by default; Codex, Gemini CLI, OpenCode, Qwen Code, Copilot, Goose and Cursor
+  through agent-shell.
+- **A pool of agent sessions** across all your projects (3 at once by default). An agent has no role or name of its own:
+  it does one job of a run (`demo-a1b · review`).
+- **A worktree and a branch per issue.** Jobs that edit take it one at a time; jobs that only read work on a snapshot,
+  beside them.
+- **A pane per run**: its state, time and cost, its branch and commits, its jobs as a graph and a checklist, a live box
+  per job at work, what it needs from you (answered there), its agents' notes, its log.
+- **Guards**: loops counted, a round that changed nothing caught, budgets of cost, tokens and time, a reset branch
+  noticed.
+- **Runs come back** after Emacs restarts. Continue them, pause, cancel, or send a run back to a job with a note.
+- **Beads**: runs on [Beads](https://github.com/gastownhall/beads) issues and epics, in priority order, waiting for
+  their blockers. A run moves its issue and writes what each job said on it. Workflows that take no ticket run without
+  Beads.
+- **Driven from the shell** with one command, `bin/agent-workflow` (JSON replies): for you, your scripts, and the agents.
+- **Safe by default**: a project's own workflows run only once you trust the project, and agents are denied editing
+  what runs them.
+- **Checked before they run**: `M-x agent-workflow-check` lists every problem with its file and line, and
+  `M-x agent-workflow-dry-run` walks a workflow without spending a token.
+- **Guides for agents**: a skill to write, check and run workflows, and one for the agent doing a job.
+
+## A workflow
+
+A YAML file in the project's `.agent-workflow/workflows/`:
+
+```yaml
+name: feature
+description: A feature, built with its tests, documented, reviewed, merged.
+for: [feature, task]
+budget: {cost: 15, time: 3h}
+
+jobs:
+  build:
+    steps:
+      - agent: build
+        prompt: |
+          Build {issue}: {issue.title}.
+          {issue.acceptance}
+      - run: make test
+        timeout: 15m
+        retries: 3
+
+  docs:
+    needs: build
+    agent: docs
+
+  review:
+    needs: [build, docs]
+    agent: review
+    outcomes:
+      approved: continue
+      changes: rerun build
+
+  merge:
+    needs: review
+    concurrency: 1
+    uses: merge
+    on-fail: build
+```
+
+`agent: build` is an agent file, `agents/build.md`: its front matter says what it may do, the text after it is its
+instructions. The package ships starters of both: the workflows `feature`, `bugfix` and `quick`, and the agents
+`build`, `test`, `docs`, `review`, `investigate` and `security`. Every key: [Workflows](docs/workflows.md).
+
+## Screenshots
+
+A run's pane as it runs: its jobs, a live box per job at work, its agents' notes, its log:
+
+![A run's pane: its tiles, its branch, its flow and checklist, live boxes, notes and log](docs/images/pane.png)
+
+| Waiting for you | A dry run |
+|---|---|
+| ![A run waiting for your approval, answered in its pane](docs/images/needs-you.png) | ![A dry run's buffer: wave by wave, what would run, what would be sent back, how it ends](docs/images/dry-run.png) |
+
+## Requirements
+
+- Emacs 29.1 or later, running as a server (`M-x server-start`): the command reaches Emacs through `emacsclient`.
+- [agent-shell](https://github.com/xenodium/agent-shell) and [yaml.el](https://github.com/zkry/yaml.el), installed as
+  dependencies.
+- [Agent UI](https://github.com/smyrgeorge/agent-ui), not on MELPA yet: install it from GitHub first.
+- `git`.
+- [Beads](https://github.com/gastownhall/beads)' `bd`, for runs on issues.
+- An agent agent-shell runs: Claude Code by default.
+
+## Install
+
+Agent workflow and Agent UI aren't on MELPA yet. Install both from GitHub.
+
+With `package-vc` (Emacs 29+):
+
+```elisp
+(package-vc-install "https://github.com/smyrgeorge/agent-ui")
+(package-vc-install "https://github.com/smyrgeorge/agent-workflow")
+```
+
+With `use-package` (Emacs 30+):
+
+```elisp
+(use-package agent-ui
+  :vc (:url "https://github.com/smyrgeorge/agent-ui" :rev :newest)
+  :config (agent-ui-mode 1))
+
+(use-package agent-workflow
+  :vc (:url "https://github.com/smyrgeorge/agent-workflow" :rev :newest)
+  :config
+  (server-start)
+  (agent-workflow-mode 1))
+```
+
+With [straight.el](https://github.com/radian-software/straight.el):
+
+```elisp
+(straight-use-package
+ '(agent-ui :host github :repo "smyrgeorge/agent-ui"
+            :files (:defaults "bin" "skills" "assets")))
+(straight-use-package
+ '(agent-workflow :host github :repo "smyrgeorge/agent-workflow"
+                  :files (:defaults "bin" "skills" "starters")))
+```
+
+With Doom Emacs, in `packages.el`:
+
+```elisp
+(package! agent-ui
+  :recipe (:host github :repo "smyrgeorge/agent-ui"
+           :files (:defaults "bin" "skills" "assets")))
+(package! agent-workflow
+  :recipe (:host github :repo "smyrgeorge/agent-workflow"
+           :files (:defaults "bin" "skills" "starters")))
+```
+
+The package needs its `bin/`, `skills/` and `starters/` folders, not only its Lisp files: keep them in your recipe's
+`:files`.
+
+## Setup
+
+```elisp
+(require 'agent-workflow)
+(server-start)            ; bin/agent-workflow reaches Emacs through it
+(agent-workflow-mode 1)
+```
+
+`agent-workflow-mode` ties Agent workflow to Emacs. Runs not over come back once Emacs has started and been idle a
+second, the pool's sessions end with Emacs, and every session is told where the agent-workflow skill is (in its system
+prompt, for the agents that take one). Only `agent-workflow.el` loads with Emacs: the rest loads the first time you use
+it. Turn on Agent UI too
+(`(agent-ui-mode 1)`, see [its setup](https://github.com/smyrgeorge/agent-ui#setup)), so the agents of a run get their
+canvases.
+
+Then, in a project with Beads, `M-x agent-workflow-run-ticket` picks issues and a workflow for each, and opens each
+run's pane. [Getting started](docs/getting-started.md) goes through a first workflow and a first run.
+
+## Try it from a shell
+
+The command is `bin/agent-workflow` in the package's folder (its full path is in `agent-workflow-command`). Any shell
+in a project can use it while Emacs runs its server:
+
+```sh
+alias agent-workflow="$(emacsclient --eval 'agent-workflow-command' | tr -d '"')"
+
+agent-workflow check                                            # the project's workflows and agents, checked
+agent-workflow dry-run feature --outcome review=changes,approved # what a run would do, nothing run
+agent-workflow run demo-a1b --detach                            # a run started on the issue demo-a1b
+agent-workflow status demo-a1b                                  # how it stands: its jobs, what it asks
+```
+
+Every reply is JSON: `{"ok":true,...}`, or `{"ok":false,"error":"..."}` saying what's wrong. Without `--detach`, `run`
+prints its runs' logs as they go, until they end. [The command line](docs/command-line.md) has every operation.
+
+## How it works
+
+```mermaid
+flowchart TD
+    you["You: M-x agent-workflow-run-ticket, or agent-workflow run"] --> engine
+    engine["Emacs, the engine: the queue, each job once its needs are done, the run's journal"]
+    engine -->|"an agent step"| pool["The pool: agent-shell sessions, in the issue's worktree"]
+    engine -->|"run:, elisp:, uses: merge"| steps["Scripts, Lisp, the merge"]
+    pool -->|"agent-workflow done OUTCOME notes"| engine
+    steps -->|"an exit code"| engine
+    engine --> pane["The run's pane: an Agent UI canvas"]
+    engine --> issue["The issue in Beads: in progress, its notes, closed once merged"]
+    pane -->|"your answers"| engine
+```
+
+Emacs reads the workflow, starts each job once its `needs` are done, gives agent steps to sessions of the pool, runs
+scripts, merges the branch, and moves the issue. Every event goes into the run's journal
+(`.agent-shell/agent-workflow/runs/ISSUE/N/journal.jsonl`), and the pane is drawn from it: no agent writes it. An agent
+never hands work on. It ends its step with `agent-workflow done OUTCOME "notes"`, and the workflow says what follows.
+
+## Documentation
+
+- [Getting started](docs/getting-started.md)
+- [Workflows](docs/workflows.md): every key, jobs, steps, conditions, outcomes, variables
+- [Agents](docs/agents.md): agent files, the pool, what an agent is told
+- [Running workflows](docs/running.md): starting, the pane, what a run asks, going back, budgets, stopping, trust
+- [The command line](docs/command-line.md)
+- [Customization](docs/customization.md), [the Emacs Lisp interface](docs/lisp.md)
+- The agents' guides: [writing and running workflows](skills/agent-workflow/SKILL.md),
+  [doing a job of a run](skills/agent-workflow-step/SKILL.md)
+
+## Development
+
+```sh
+make deps        # clone the dependencies into .deps/
+make compile     # byte-compile, warnings as errors
+make lint        # package-lint and checkdoc
+make test        # the unit tests, in emacs -Q (bd and git on PATH; without bd, the runs' tests are skipped)
+make AGENT_UI=~/dev/agent-ui test   # against a working copy of Agent UI
+make melpazoid   # the checks MELPA's reviewers run (scripts/melpazoid.sh: Docker; Agent UI installed first)
+scripts/release.sh   # a release: agent-workflow.el's version tagged (vX.Y.Z) and pushed, checked first
+```
+
+The screenshots in this README are made by a script, `scripts/media.sh` (macOS: it uses `screencapture`):
+
+```sh
+make media-deps   # the dependencies, and doom-themes for the look
+make media        # every screenshot, into docs/images/
+```
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).

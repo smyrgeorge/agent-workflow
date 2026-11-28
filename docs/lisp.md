@@ -1,0 +1,157 @@
+# Emacs Lisp interface
+
+The commands and `bin/agent-workflow` are built on functions your own code can call too: a command of yours, a hook, a
+script run by `emacsclient`. A run is an `agent-workflow-run` structure, and an agent of the pool an
+`agent-workflow-agent` structure.
+
+## Loading
+
+Only `agent-workflow.el` is loaded with Emacs. These functions are autoloaded from it, so calling one loads the rest:
+`agent-workflow-project`, `agent-workflow-workflows`, `agent-workflow-runs-of`, `agent-workflow-run-of`,
+`agent-workflow-start-run`, `agent-workflow-start-workflow-run`, `agent-workflow-pane` and
+`agent-workflow-agent-context`, and every command. `agent-workflow-skill-context` is in `agent-workflow.el` itself.
+For the others, `(require 'agent-workflow-parts)` first.
+
+## Projects, workflows, agents
+
+| Function | What it does |
+|---|---|
+| `(agent-workflow-project &optional DIRECTORY)` | The project of DIRECTORY (default: `default-directory`): its git repository's main checkout, from one of its worktrees too, or nil. Every PROJECT below is one. |
+| `(agent-workflow-workflows &optional PROJECT)` | The project's workflows (default: the current project's): an alist of a name and its workflow, the starters, the project's and yours, a later one replacing an earlier one's. A workflow is a plist: `:name`, `:file`, `:origin` (`starter`, `project` or `local`), `:description`, `:for`, `:ticketless`, `:checkout`, `:concurrency`, `:budget`, `:max-rounds`, `:branch`, `:jobs`. |
+| `(agent-workflow-agent-definitions &optional PROJECT)` | The project's agents, the same way: an alist of a name and its definition, a plist (`:description`, `:kind`, `:tools`, `:deny`, `:model`, `:effort`, `:mode`, `:icon`, `:glyph`, `:verb`, `:colour`, `:instructions`, `:origin`). |
+| `(agent-workflow-check-problems &optional PROJECT FILE)` | The problems of the project's workflows and agents, all read anew, or of FILE alone: each `(LEVEL "FILE:LINE: what" FILE LINE "what")`, LEVEL `error` or `warning`. |
+
+## Runs
+
+| Function | What it does |
+|---|---|
+| `(agent-workflow-runs-of &optional PROJECT)` | This Emacs's runs (PROJECT: only its), in the order they were started. |
+| `(agent-workflow-run-of PROJECT ISSUE)` | ISSUE's run in PROJECT not over yet, or nil. |
+| `(agent-workflow-project-runs PROJECT)` | The project's runs as its list shows them: this Emacs's, and those over read from their folders, those not over first. |
+| `(agent-workflow-run-name RUN)` | How RUN is known: `"demo-a1b · feature"`; a run with no ticket, `"release · run 3"`. |
+| `(agent-workflow-run-ticket-p RUN)` | Whether RUN is on a ticket. |
+| `(agent-workflow-run-checkout-p RUN)` | Whether RUN works in your checkout (`runs-in: checkout`). |
+| `(agent-workflow-asking RUN)` | What RUN asks you: `(JOB . ASK)`, ASK a plist whose `:kind` says which question (nil: the loop guard), or nil. |
+| `(agent-workflow-agent-asking RUN)` | RUN's job whose agent asks you in its session: `(JOB . ASKS)`, ASKS `(:kind permission\|question :what WORDS :why WHY)`, or nil. |
+| `(agent-workflow-run-where RUN &optional FRESH)` | Where RUN's work is: a plist with `:worktree`, `:branch`, `:base`, `:into`, its commits and files changed. FRESH: read from git again. |
+| `(agent-workflow-run-spent-now RUN)` | What RUN spent so far: `(:cost DOLLARS :tokens N :time SECONDS :cost-unknown BOOL)`. |
+| `(agent-workflow-run-budget RUN)` | Its budget, with what you added: `(:cost :tokens :time)`, each nil without a cap. |
+| `(agent-workflow-log-file RUN)` | Its `log.txt`, made from its journal if it isn't there. |
+| `(agent-workflow-log-lines RUN &optional COUNT)` | Its log's lines, its last COUNT of them (nil: all). |
+
+A run's fields are read with `agent-workflow-run-` and the field's name: `project`, `issue` (its issue's id; a run
+with no ticket, its workflow's name), `n` (which run of the issue), `dir` (its folder), `workflow` (as it started, a
+plist), `info` (its issue as it started), `state` (`queued`, `running`, `waiting`, `done`, `cancelled`, `failed`),
+`why` (what it waits for, in words), `jobs` (each job's state, `((NAME . PLIST)...)`, its `:status`, `:outcome`,
+`:round`...) and `pane`.
+
+```elisp
+;; Every run of this project waiting for you, and why.
+(seq-keep (lambda (run)
+            (and (eq (agent-workflow-run-state run) 'waiting)
+                 (cons (agent-workflow-run-name run) (agent-workflow-run-why run))))
+          (agent-workflow-runs-of (agent-workflow-project)))
+```
+
+### Starting them
+
+| Function | What it does |
+|---|---|
+| `(agent-workflow-start-run PROJECT ISSUE &key workflow by ask)` | Starts a run on ISSUE with the workflow WORKFLOW (a name; default: its label's, else the one for its type), started BY (`"you"` by default): returns the run. A user error, nothing started, if it can't: closed, an epic, a run already, no workflow or several, a project's workflow you don't trust. ASK: ask you about the trust instead of refusing. A blocked issue's run is queued. |
+| `(agent-workflow-start-workflow-run PROJECT WORKFLOW &key by ask)` | Starts the run of WORKFLOW, a workflow that takes no ticket: returns the run, or a user error as above. |
+| `(agent-workflow-run-ticket ISSUES &optional WORKFLOW PROJECT)` | The command: runs on ISSUES (ids), each with WORKFLOW, else its own. Returns `(STARTED . REFUSED)`: runs, and `(ISSUE . WHY)` each. Runs `agent-workflow-started-functions`, so their panes open. |
+| `(agent-workflow-run WORKFLOW &optional PROJECT)` | The command: the run of WORKFLOW, no ticket. Returns `(STARTED . REFUSED)`. |
+
+`agent-workflow-start-run` and `agent-workflow-start-workflow-run` start the run and nothing more: no pane opens, and
+`agent-workflow-started-functions` isn't run. To open a run's pane, `(agent-workflow-pane RUN t)`.
+
+### Answering them
+
+The commands take a run, so they can be called from Lisp too: `(agent-workflow-approve RUN)`,
+`(agent-workflow-reject RUN NOTE)`, `(agent-workflow-confirm RUN CHOICE &optional NOTES MORE)` (NOTES
+`((JOB . NOTE)...)`, MORE `(:cost N :tokens N :time SECONDS)`), `(agent-workflow-back RUN JOB STEP NOTE &optional
+DISCARD)` (STEP from 0). `(agent-workflow-cancel RUN)` and `(agent-workflow-remove-worktree RUN)` ask you first, as
+the commands do.
+
+### Its pane
+
+| Function | What it does |
+|---|---|
+| `(agent-workflow-pane RUN &optional SHOW)` | RUN's pane, made (drawn from its state, journal and log) if it has none: an Agent UI canvas buffer. SHOW: shown if it's in no window, and opening by itself from now on when its run needs you; `select`: its window selected too. |
+
+## Agents of the pool
+
+| Function | What it does |
+|---|---|
+| `(agent-workflow-agents &optional PROJECT)` | The pool's agents (PROJECT: only its), as they started. |
+| `(agent-workflow-buffer-agent &optional BUFFER)` | The agent whose session BUFFER (default: the current buffer) is, or nil. |
+| `(agent-workflow-agent-name AGENT)` | How it's known: `"demo-a1b · review"`. |
+| `(agent-workflow-pool-used)` | How many of the pool's agents work. |
+| `(agent-workflow-permission-buttons BUFFER)` | The permission buttons waiting in agent-shell's session BUFFER, its latest row: `((LABEL POSITION . ACTION)...)`, ACTION its own command, run with point at POSITION. |
+| `(agent-workflow-press-permission BUFFER LABEL)` | Presses the permission button LABEL waiting in BUFFER (`"Allow"`, `"Reject"`...), as `RET` on it does. nil if there's none of that label. |
+
+An agent's fields are read with `agent-workflow-agent-` and the field's name: `project`, `issue`, `job`, `definition`
+(its agent's name), `kind`, `model`, `effort`, `worktree`, `branch`, `buffer` (its session) and `tokens`.
+
+```elisp
+;; Allow what the agent of demo-a1b's review asks, from anywhere.
+(when-let* ((agent (seq-find (lambda (agent) (equal (agent-workflow-agent-name agent) "demo-a1b · review"))
+                             (agent-workflow-agents))))
+  (agent-workflow-press-permission (agent-workflow-agent-buffer agent) "Allow"))
+```
+
+## What agents are told
+
+With `agent-workflow-system-prompt` set to nil, sessions are told nothing of agent workflows. These give the text to
+tell them yourself:
+
+| Function | What it does |
+|---|---|
+| `(agent-workflow-skill-context)` | The line every session is told: where the agent-workflow skill is, and the command. nil while Emacs runs no server. |
+| `(agent-workflow-agent-context)` | What an agent of the pool is told, while its session starts (its config is being made): the job it does and where, how it ends a step, what it never does, then its agent's instructions. nil for any other session. |
+
+`agent-workflow-agent-context` knows its agent only while the pool starts its session: call it from code that runs
+then, such as the config function of its kind (`agent-workflow-kinds`), not later.
+
+## Hooks
+
+These hooks are yours: Agent workflow's own handlers aren't on them, and run before them.
+
+| Hook | Called |
+|---|---|
+| `agent-workflow-started-functions` | With each run started by `agent-workflow-run-ticket` or `agent-workflow-run`, from Emacs or the shell, and whether it was started from the shell (`agent-workflow-from-shell`). |
+| `agent-workflow-run-functions` | With a run, whenever it changes (its state, a job's). |
+| `agent-workflow-journal-functions` | With a run, an event's name (a string: `"job-started"`, `"waiting"`, `"merged"`...) and its data (a plist), once the event is in the run's journal. |
+| `agent-workflow-log-functions` | With a run and a line of its log, once it's in its `log.txt`. |
+| `agent-workflow-needs-you-functions` | With a run and what it waits for you on (words), once it starts waiting for you, or for something else; or once it failed (`"failed: WHY"`). |
+| `agent-workflow-agent-event-functions` | With an agent of the pool and an event of its session (agent-shell's: an alist, its `:event` `turn-complete`, `permission-request`, `clean-up`...), as they come. |
+| `agent-workflow-agent-stop-functions` | With an agent about to be stopped, its session still there. |
+| `agent-workflow-quit-hook` | As Emacs quits, before the pool's agents are stopped (`agent-workflow-mode`). |
+| `agent-workflow-project-busy-functions` | With a project's folder. The first to return text (why) keeps runs from starting there, and the pool's agents from starting for them: another tool's agents work on its issues. |
+
+For example, a message when a run needs you (swap in your notification tool of choice), and its pane shown:
+
+```elisp
+(add-hook 'agent-workflow-needs-you-functions
+          (lambda (run why)
+            (message "%s: %s" (agent-workflow-run-name run) why)
+            (agent-workflow-pane run t)))
+```
+
+A project where another tool's agents work, known by a file of theirs:
+
+```elisp
+(add-hook 'agent-workflow-project-busy-functions
+          (lambda (project)
+            (when (file-exists-p (expand-file-name ".other-agents.lock" project))
+              "another tool's agents work on its issues here")))
+```
+
+## Errors
+
+An `elisp:` step signals these to end with a script's exit code ([Scripts, Lisp and the merge](workflows.md#scripts-lisp-and-the-merge)):
+
+| Error | Is |
+|---|---|
+| `agent-workflow-fail` | Exit 1: the work is wrong, its message the output the job's agent is told. |
+| `agent-workflow-abort` | Exit 3: the run can't go on, and fails. |

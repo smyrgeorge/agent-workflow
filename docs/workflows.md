@@ -1,0 +1,468 @@
+# Workflows
+
+A workflow describes the work on an issue the way GitHub Actions does: its **jobs**, the order they run in, which run
+in parallel, and their **steps**. A step is a script, Lisp, a built-in, or an **agent**: an LLM in agent-shell with
+its own tools, permissions and instructions ([Agents](agents.md)).
+
+## Where they are
+
+A workflow is a YAML file, `NAME.yml` (or `.yaml`). An agent is a Markdown file, `NAME.md`. `NAME` is a lowercase
+letter, then lowercase letters, digits or `-`. Both come from three places, each in its folder's `workflows/` and
+`agents/`:
+
+| Place | Committed | What |
+|---|---|---|
+| `starters/` in the package (`agent-workflow-starters-directory`) | with the package | The starters ([below](#the-starters)) |
+| `.agent-workflow/` (`agent-workflow-directory`) | yes | The project's, read from your checkout, never from an agent's worktree |
+| `.agent-shell/agent-workflow/` (`agent-workflow-local-directory`) | no | Yours |
+
+A file replaces one of the same name from a place above it: the project's replace the starters, and yours replace
+both. A file under `.agent-shell/agent-workflow/` that the repository tracks (someone committed it) counts as the
+project's, not yours. The project's workflows run only once you trust the project ([Trust](running.md#trust)).
+
+## A workflow
+
+A workflow lists its jobs, and each job its steps. This one builds a feature with its tests, checks the coverage,
+writes the docs, reviews the work and merges it:
+
+```yaml
+name: feature
+description: A feature built with its tests, reviewed, merged.
+for: [feature, task]
+concurrency: 3
+budget:
+  cost: 15
+  time: 3h
+
+jobs:
+  build:
+    steps:
+      - agent: build
+        prompt: |
+          Build {issue}: {issue.title}.
+          {issue.acceptance}
+      - run: .agent-workflow/scripts/check.sh
+        timeout: 15m
+        retries: 3
+
+  coverage:
+    needs: build
+    steps:
+      - run: make coverage
+      - shell: python3
+        run: |
+          import json, sys
+          sys.exit(0 if json.load(open("coverage.json"))["percent"] >= 80 else 1)
+        on-fail: build
+
+  docs:
+    needs: build
+    if: (not (eq (issue-type) 'task))
+    agent: docs
+
+  review:
+    needs: [build, docs]
+    agent: review
+    prompt: "The builder said: {jobs.build.notes}"
+    approve: true
+    outcomes:
+      approved: continue
+      changes: rerun build
+    max-rounds: 10
+
+  merge:
+    needs: [review, coverage]
+    concurrency: 1
+    steps:
+      - uses: merge
+        on-fail: build
+```
+
+- `build` runs first: the `build` agent, then a check script. A check that fails (exit 1) goes back to the agent with
+  its output, three times at most.
+- `coverage` and `docs` both need `build`, so they're ready once it's done. Both may edit the branch (the `docs` agent,
+  and `build`, the agent that fixes `coverage`'s check), so they take it one at a time. `docs` is skipped for a task.
+- `review` waits for its OK from you once its agent is done. Its outcome `changes` sends the work back to `build`.
+- `merge` runs once `review` and `coverage` are both done, one merge at a time across the workflow's runs.
+
+## Every key
+
+A workflow's keys:
+
+| Key | What | Check |
+|---|---|---|
+| `name` | Its file's name | Another name: an error |
+| `description` | What it's for, shown where it's picked | None: a warning |
+| `ticket` | `false`: it runs only without a ticket ([below](#without-a-ticket)). `true` by default | Neither: an error |
+| `runs-in` | Where its jobs work: `worktree` (the default: a worktree and branch of its own) or `checkout` (yours, on its branch: [below](#in-your-checkout)) | Another value: an error |
+| `for` | The issue types it's offered for: a type, or a list (`[feature, task]`) | Not one of Beads' types: a warning |
+| `concurrency` | How many of the pool's agents work on its runs at once | A whole number above 0 |
+| `budget` | What a run may spend: `cost` (dollars), `tokens`, `time` (`3h`, `90m`, `1h30m`) | Numbers above 0, a duration |
+| `max-rounds` | How many times a job may send the work back before the run asks you | A whole number above 0 |
+| `branch` | The issue's branch once a run is done: `delete` (the default, once its work is in the main branch) or `keep` | Another value: an error |
+| `jobs` | Its jobs, each its name, then its keys | None: an error |
+
+Beads' types are `bug`, `feature`, `task`, `epic`, `chore`, `decision`, `spike`, `story` and `milestone`.
+
+A job's name is a lowercase letter, then lowercase letters, digits or `-`. A job's keys:
+
+| Key | What |
+|---|---|
+| `needs` | The job it runs after, or a list of them. Jobs that don't need each other run in parallel |
+| `if` | One Lisp form: the job runs only if it holds as it's about to start ([below](#if)) |
+| `steps` | Its steps, in order. Or one step's keys on the job itself (`agent: docs`) |
+| `approve` | `true`: its last step's result waits for your OK ([below](#approval)) |
+| `outcomes` | What an agent's outcome does: `continue`, or `rerun JOB` ([below](#outcomes)) |
+| `max-rounds` | How many times this job may send the work back. The workflow's otherwise |
+| `concurrency` | How many of it run at once, across the workflow's runs (`merge: 1`) |
+
+A step does one thing, and only one:
+
+| Key | Does | With |
+|---|---|---|
+| `agent` | An LLM in agent-shell, with that agent | `prompt`: its first message, its variables filled in; none: its job on the issue. `kind`, `model`, `effort`: over its agent's, for this step's session |
+| `run` | A program, or a script (`run: \|`) | `shell`: its interpreter, bash by default (`python3`, `node`...) |
+| `elisp` | Lisp in your Emacs. Keep it quick: it blocks Emacs | Lisp containing `: ` goes under `elisp: \|` |
+| `uses` | A built-in: `merge` | `with`: `{suite: make test}` |
+
+Any step can also have:
+
+| Key | What |
+|---|---|
+| `name` | Its name, unique in its job. The pane, the log and `retry-from` use it |
+| `timeout` | How long its script may run: `45s`, `10m`, `1h30m`. Default: `agent-workflow-script-timeout` (30 minutes) |
+| `retries` | How many times a script failing with 1 is fixed and run again. 0 by default |
+| `retry-from` | Where a retry starts again: an earlier step of its job, by name or number from 1 |
+| `on-fail` | The agent a failing step goes to, in a job with no agent of its own; or a script tried first ([below](#retries-and-on-fail)) |
+| `approve` | `true`: its result waits for your OK |
+
+## Jobs, in order and in parallel
+
+A job starts once the jobs it `needs` are done (or skipped). Jobs that don't need each other start at once, as the
+pool and the limits allow ([Limits](running.md#limits)). They all share the issue's branch:
+
+- **A job that edits** works in the issue's worktree, one at a time. A job edits when one of its agents (its agent
+  steps', its steps' `on-fail` agents) may edit: an agent may, unless its file denies both `Edit` and `Write`. The next
+  one waits, saying so: `tests: waiting for docs, which edits the branch`.
+- **A job that only reads** (none of its agents may edit, or it has none: scripts, Lisp) works on a snapshot of the
+  branch: a worktree of its own, detached at the branch's commit when the job starts, removed when it's over. It runs
+  beside the others.
+
+A job's steps run in order. A job with an agent step keeps that agent to its last step: a later agent step continues in
+the same session, and a script after it that fails goes back to it.
+
+## if:
+
+One Lisp form, evaluated in your Emacs as the job is about to start (its needs done). If it holds, the job runs;
+otherwise it's skipped, and counts as done for those that need it. An error in it makes the run wait for you. The check
+only reads it, and a dry run of a project you don't trust takes it as true.
+
+| Helper | Is |
+|---|---|
+| `(issue-id)` | The issue's id: `"demo-a1b"` |
+| `(issue-type)` | Its type, a symbol: `'bug`, `'feature` |
+| `(issue-labels)` | Its labels, a list of strings |
+| `(issue-priority)` | 0 to 4 |
+| `(issue-title)` | Its title |
+| `(job-outcome 'review)` | What a job said: `"approved"`, `"changes"`, `"done"`; nil before it |
+| `(job-status 'build)` | `done`, `skipped`, `running`, `pending`... |
+
+```yaml
+if: (member "security" (issue-labels))
+if: (and (eq (issue-type) 'bug) (<= (issue-priority) 1))
+if: (not (equal (job-outcome 'review) "approved"))
+```
+
+In YAML, a form with `: ` in it goes in quotes, or under `if: |`. `elisp:` steps have the same helpers.
+
+## Agent steps
+
+`agent: NAME` starts a session of the pool with the agent `agents/NAME.md`, in the job's place (the issue's worktree,
+or a reading job's snapshot). It's told its job and how to end it, then its agent's instructions, then the step's
+`prompt` as its first message ([Agents](agents.md)). Without a `prompt`, its first message is its job on the issue:
+`Do your job, review, on demo-a1b:` and the issue's title and description.
+
+```yaml
+- agent: review
+  prompt: |
+    Review {branch}, for {issue}: {issue.title}.
+    The builder said: {jobs.build.notes}
+  model: sonnet
+  effort: low
+```
+
+`kind`, `model` and `effort` replace its agent's for this step's session, so the same agent can run on another model
+in another workflow. A job keeps the session of its first agent step to its end: on a later agent step of the same job,
+they're only warned about.
+
+The agent ends its step itself, with `agent-workflow done OUTCOME "notes"` ([Ending its step](agents.md#ending-its-step)).
+A turn that ends without it leaves the run waiting for you.
+
+## Scripts, Lisp and the merge
+
+A `run:` step's text is a script, run by its `shell` (bash by default, or `python3`, `node`, any interpreter), in the
+job's place. One line naming a file of `.agent-workflow/` runs your checkout's copy of it, never the branch's: an agent
+can't change the check it's run against. A file elsewhere (`tests/run.sh`) is warned about by the check, for that
+reason.
+
+What it returns decides what comes next:
+
+| It returns | Then |
+|---|---|
+| 0 | The next step |
+| 1 | The work is wrong: its output goes to the job's agent, which fixes it; then the step runs again, up to its `retries` |
+| 3 | It can't go on: the run fails, its last line saying why |
+| Another code, or past its `timeout` | It broke: no agent is sent, and the run asks you |
+
+An `elisp:` step runs in your Emacs, with the same helpers as `if:`. Returning normally is 0,
+`(signal 'agent-workflow-fail '("why"))` is 1, and `(signal 'agent-workflow-abort '("why"))` is 3. Any other error
+means it broke.
+
+`uses: merge` merges the issue's branch into the main branch, never pushing. Its `suite` runs on the merge first:
+
+```yaml
+merge:
+  needs: review
+  concurrency: 1
+  uses: merge
+  with: {suite: make test}
+  on-fail: build
+```
+
+Their environment, their output, and the merge step by step: [Steps that aren't an agent's](running.md#steps-that-arent-an-agents).
+
+## Retries and on-fail
+
+A script that exits 1 goes to the job's agent, told its output. In a job with no agent, it goes to the step's `on-fail`
+agent. The agent fixes the work and says done; the step runs again, up to its `retries`.
+
+`retry-from` makes the retry start at an earlier step, those between running again too. For a check of what an earlier
+step made, a push, then its CI watched:
+
+```yaml
+steps:
+  - name: push
+    run: .agent-workflow/scripts/push.sh
+  - name: watch
+    run: .agent-workflow/scripts/watch.sh
+    retries: 5
+    retry-from: push        # fixed: pushed again, then watched
+    on-fail: ci
+```
+
+`on-fail` takes an agent, a script, or both:
+
+```yaml
+on-fail: ci                    # the ci agent
+
+on-fail:                       # a script alone
+  run: .agent-workflow/scripts/rerun-flaky.sh
+
+on-fail:                       # the script first, then the agent if it couldn't
+  run: .agent-workflow/scripts/rerun-flaky.sh
+  agent: ci
+```
+
+An `on-fail` script runs on an exit 1, first, where the step ran. Its environment is a step's, plus `FAILED_STEP` (the
+step's name, else its number) and `FAILED_OUTPUT` (the last 200 lines of its output). Its output goes to a log of its
+own, and the step's box in the pane shows it as it comes. It's for a fix with no judgement in it: running a flaky CI
+job again, making a file again, clearing a cache.
+
+| It returns | Then |
+|---|---|
+| 0 | It fixed it. The step runs again (from its `retry-from` step) without an agent, and the try counts |
+| 1 | It couldn't. The step goes to the job's agent, else the `on-fail` one, told the step's output and the script's. With no agent, the run asks you |
+| Another code, or past the step's `timeout` | It broke. The run asks you: run the step again, skip it, or stop |
+
+When the retries are used up, the run asks you: go on (with a note for the agent fixing it), skip the step, or stop.
+
+## Outcomes
+
+An agent ends its step with an outcome: `done`, or one of its job's `outcomes`. Each says what follows:
+
+| Outcome's value | Then |
+|---|---|
+| `continue` | The job is done, and the jobs that need it start |
+| `rerun JOB` | JOB and every job after it run again, one round more. The outcome's notes are JOB's note |
+
+```yaml
+review:
+  needs: build
+  agent: review
+  outcomes:
+    approved: continue
+    changes: rerun build
+```
+
+`done` is always an outcome, and goes on. An outcome the job doesn't have is refused, and the agent is told which it
+has.
+
+## Loops
+
+`rerun` makes loops, so they're counted, for each edge (`review` to `build`) and in all. Past `max-rounds` (the
+job's, else the workflow's, else `agent-workflow-max-rounds`: 10), or past 3 times that in all, the run asks you. A
+round that changed nothing on the branch (no commit, no uncommitted change) asks you at once
+([Loops](running.md#loops)).
+
+## Approval
+
+Every step's result is taken as it is, and the run goes on by itself. A step with `approve: true` waits for your OK
+once it's done; on a job, its last step waits. Rejected, an agent step goes back to its agent with your note, and a
+script step stops the run for you ([Approval](running.md#approval)).
+
+## Variables
+
+Prompts and agent files use these, written `{issue}`. In an agent's `tools` and `deny`, they're filled in
+shell-quoted.
+
+| Variable | Is |
+|---|---|
+| `{issue}`, `{issue.title}`, `{issue.description}`, `{issue.acceptance}`, `{issue.notes}` | The issue |
+| `{branch}`, `{worktree}` | The issue's branch, and where the step's agent works |
+| `{main}`, `{main-branch}`, `{project}` | Your checkout, its main branch, its folder's name |
+| `{diff.stat}` | The branch's changes against the main branch |
+| `{jobs.JOB.outcome}`, `{jobs.JOB.notes}` | What an earlier job said (JOB one of the workflow's) |
+| `{output}` | A failing script's output |
+| `{note}` | Your note, when you send the work back or answer |
+| `{round}`, `{try}` | Which round, which try |
+
+Anything else in braces that looks like a variable (`{word}`, `{a.b}`) is an error; `{ "a": 1 }` isn't one.
+`{jobs.X.notes}` of a job that doesn't come before is only warned about: it's empty then.
+
+## Concurrency
+
+Two keys limit how much works at once, within the pool (`agent-workflow-pool`):
+
+- **A workflow's `concurrency`** is how many of the pool's agents work on its runs at once. Every agent counts: a
+  later step's, and an `on-fail` agent fixing a step.
+- **A job's `concurrency`** is how many of it run at once across the workflow's runs, its scripts too. `merge: 1`
+  keeps merges from overlapping.
+
+## Budgets
+
+```yaml
+budget:
+  cost: 15          # dollars
+  tokens: 2000000
+  time: 3h
+```
+
+A workflow's `budget` caps each of its runs, and `agent-workflow-budget` is the budget of a workflow without one. At
+80% of any of them, it's said once. At the budget, the run's running steps stop, their work kept, and the run asks
+you: go on with more, or stop ([Budget](running.md#budget)).
+
+## The branch, once it's done
+
+The run is done when every job is done or skipped. Its worktree is removed, unless it has uncommitted changes. With
+`branch: delete` (the default), its branch is deleted too, once its work is in the main branch: merged by the run's
+merge, or before. If it isn't merged, it stays, and the run's log says why. `branch: keep` always keeps it.
+
+## Without a ticket
+
+A workflow with `ticket: false` runs on no issue: `M-x agent-workflow-run`, or `agent-workflow run --workflow NAME`.
+
+- Its run is named by the workflow and its number: `release · run 3`. The workflow's name stands where an issue's id
+  would: in its folder, its worktree, its log, and `{issue}`.
+- Its branch is its own, `run/release-3`, cut from your checkout's HEAD.
+- It uses no Beads: no status, notes or labels, and its merge closes nothing. It runs in a project without Beads too.
+- A workflow has one run at a time ([Without a ticket](running.md#without-a-ticket)).
+- `{issue.title}` and the other issue variables are empty: a prompt naming them is warned about.
+
+## In your checkout
+
+A workflow about your branch itself (push it, keep its CI green) runs in your checkout: `runs-in: checkout`. It has no
+worktree and no branch of its own.
+
+- Its jobs that edit work in your checkout, on the branch it's on, and commit there. A job that only reads works on a
+  snapshot of its HEAD.
+- There's nothing to merge: the check refuses `uses: merge` there, and warns that `branch:` is ignored.
+- A job that edits starts only while your checkout has no uncommitted changes: its agent would commit them.
+- Its agents run Claude Code only: another kind is an error, since nothing would keep it from editing `.agent-workflow/`
+  there.
+- A project's checkout has one such run at a time.
+
+More: [In your checkout](running.md#in-your-checkout).
+
+## A pattern
+
+Reviews in parallel, an approval gate, a suite on the merge:
+
+```yaml
+name: careful
+description: Built and checked, reviewed and audited at once, approved by you, merged after its suite.
+for: [feature]
+budget: {cost: 20}
+jobs:
+  build:
+    steps:
+      - agent: build
+      - run: make test
+        timeout: 20m
+        retries: 2
+  review:
+    needs: build
+    agent: review
+    outcomes:
+      approved: continue
+      changes: rerun build
+  security:
+    needs: build
+    agent: security
+  approve:
+    needs: [review, security]
+    elisp: |
+      (message "Ready for your OK: %s" (issue-title))
+    approve: true
+  merge:
+    needs: approve
+    concurrency: 1
+    uses: merge
+    with: {suite: make test}
+    on-fail: build
+```
+
+`review` and `security` only read (their agents deny `Edit` and `Write`), so they run at once, each on a snapshot of
+the branch. More patterns are in the skill's [patterns.md](../skills/agent-workflow/references/patterns.md).
+
+## The starters
+
+These workflows and agents ship with the package, in `starters/`. A project's or yours with the same name replaces
+one.
+
+| Workflow | For | Jobs |
+|---|---|---|
+| `feature` | feature, task | build; security (only labelled `security`) and docs, after it; review (changes: build again); merge |
+| `bugfix` | bug | reproduce (a failing test); fix; review (changes: fix again); merge |
+| `quick` | chore | build; review (changes: build again); merge |
+
+Their merges run no test suite: a project's own copy can add its tests with `with: {suite: make test}`. The starter
+agents: [Agents](agents.md#the-starters).
+
+## What the check refuses
+
+`M-x agent-workflow-check` (or `agent-workflow check`) reads every workflow and agent again ([Checking
+them](running.md#checking-them)). An error leaves the workflow out; a warning keeps it.
+
+Errors:
+
+- YAML that doesn't parse; no jobs; a job's name that isn't one; `name:` that isn't the file's.
+- `needs` naming no job, or its own; needs going round (`a → b → a`).
+- A step with no kind, or two; `agent` or `on-fail` naming no agent; `uses` naming no built-in; `shell` without `run`.
+- A step's `name` that isn't one, or another's of its job; `retry-from` naming no step of its job, or one after it.
+- `prompt`, `kind`, `model` or `effort` on a step that isn't an agent's; a `kind` that isn't one of
+  `agent-workflow-kinds`.
+- An agent other than Claude Code in a workflow that runs in your checkout; `uses: merge` there.
+- An `if` that isn't one Lisp form; `elisp` that isn't Lisp.
+- A variable that isn't one; `jobs.X...` of no job; an outcome's `rerun` naming no job.
+- A number, duration or `true`/`false` that isn't one; `branch` neither `delete` nor `keep`; `ticket` neither `true`
+  nor `false`; `runs-in` neither `worktree` nor `checkout`.
+
+Warnings:
+
+- An unknown key; a `for` type Beads doesn't have; no description.
+- `{jobs.X...}` of a job not before it; `{issue.title}`... in a workflow with no ticket.
+- `retries`, `retry-from` or `on-fail` on an agent step.
+- A `model` or `effort` that isn't one there is; `kind`, `model` or `effort` on an agent step after its job's first.
+- A `run:` of a file outside `.agent-workflow/`; `branch:` in a workflow that runs in your checkout.
+
+Neither `if` nor `elisp` is run to check them.

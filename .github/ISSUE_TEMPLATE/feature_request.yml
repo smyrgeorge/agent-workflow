@@ -1,0 +1,81 @@
+name: Feature request
+description: Suggest a new feature or an improvement for Agent workflow.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement. Please describe the problem you are trying to solve
+        as well as the solution you have in mind.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What problem are you trying to solve? Why is the current behavior insufficient?
+      placeholder: I want my review job to ..., but currently ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe the feature or change you would like to see. For a workflow key, sketch its YAML.
+      placeholder: |
+        ```yaml
+        jobs:
+          review:
+            ...
+        ```
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any alternative solutions or workarounds you have considered or are using (a script step, Lisp, an agent's instructions).
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of Agent workflow would this touch?
+      multiple: true
+      options:
+        - The workflow format (a new key)
+        - Agents (their files, what they're told)
+        - Steps (scripts, Lisp, merge)
+        - Running (the queue, the pool, budgets, approvals)
+        - A run's pane, the runs' list
+        - The command line (bin/agent-workflow)
+        - Beads
+        - Integration with agent-shell or Agent UI
+        - Documentation
+        - Other / not sure
+
+  - type: dropdown
+    id: breaking
+    attributes:
+      label: Is this a breaking change?
+      description: Would it change how existing workflows are read or run?
+      options:
+        - "No"
+        - "Yes"
+        - Not sure
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Links to related issues, screenshots, mockups, or anything else that helps.
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to open a pull request for this feature.
+          required: false

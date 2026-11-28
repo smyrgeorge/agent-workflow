@@ -1,0 +1,159 @@
+name: Bug report
+description: Report a bug or unexpected behavior in Agent workflow.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please fill in as much of the form as you can.
+        Before opening a new issue, please search the existing issues to avoid duplicates.
+
+        Tip: `agent-workflow check` prints every problem of a project's workflows and agents, and
+        `agent-workflow status ISSUE` a run's state as JSON: paste them under "Additional context".
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear and concise description of what the bug is.
+      placeholder: When a run's review sends the work back, ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps that reproduce the problem, ideally a workflow anyone can run and the commands that start it.
+      placeholder: |
+        1. `agent-workflow run demo-1 --workflow quick --detach`
+        2. `agent-workflow status demo-1`
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: workflow
+    attributes:
+      label: The workflow
+      description: The workflow's YAML (and its agents' Markdown), if the bug is in how one is read, checked or run.
+      render: yaml
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What actually happened? Include the command's reply, the run's log, or the backtrace (`M-x toggle-debug-on-error`) if there is one.
+      render: shell
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Where does the problem occur?
+      multiple: true
+      options:
+        - Reading or checking workflows and agents
+        - A run's jobs, their order, conditions
+        - Agent steps (the pool, sessions, what an agent is told)
+        - Script, Lisp or merge steps
+        - Approvals, outcomes, going back, loops
+        - Budgets
+        - Worktrees and branches
+        - Runs coming back after a restart
+        - A run's pane, the runs' list
+        - The command line (bin/agent-workflow)
+        - Beads (issues, their status)
+        - Documentation
+        - Other / not sure
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Agent workflow version
+      description: Its version (`M-x describe-package agent-workflow`) or commit.
+      placeholder: 0.1.0, or a commit like 8c01863
+    validations:
+      required: true
+
+  - type: input
+    id: emacs-version
+    attributes:
+      label: Emacs version
+      description: "`M-x emacs-version`"
+      placeholder: GNU Emacs 30.1
+    validations:
+      required: true
+
+  - type: input
+    id: dependencies
+    attributes:
+      label: agent-shell, Agent UI and bd versions
+      placeholder: e.g. agent-shell 0.99.4, agent-ui 0.1.0, bd 1.2.0
+
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      description: Which agents ran the run's steps?
+      multiple: true
+      options:
+        - Claude Code
+        - Codex
+        - Gemini CLI
+        - OpenCode
+        - Cursor
+        - Goose
+        - Another agent
+        - None (script steps only)
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      multiple: true
+      options:
+        - macOS
+        - Linux
+        - Windows
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Your Emacs setup and anything else relevant (Doom, Spacemacs or vanilla; evil; git's version).
+      placeholder: |
+        - Setup: Doom Emacs, evil
+        - git: 2.47
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: "`agent-workflow check`'s or `status`'s reply, the run's journal, screenshots, or anything else that may help."
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I have searched the existing issues and this is not a duplicate.
+          required: true
+        - label: I am using the latest version of Agent workflow, or I have confirmed the bug still exists there.
+          required: false

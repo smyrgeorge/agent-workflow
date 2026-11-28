@@ -1,0 +1,51 @@
+name: Tests
+
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Emacs ${{ matrix.emacs }}
+    runs-on: ubuntu-latest
+    # The development snapshot can break on its own: said, not failing the run.
+    continue-on-error: ${{ matrix.emacs == 'snapshot' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # 29.1: the oldest Emacs it supports (Package-Requires); 31.1: the
+        # newest release.
+        emacs: ['29.1', '30.2', '31.1', 'snapshot']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: purcell/setup-emacs@master
+        with:
+          version: ${{ matrix.emacs }}
+
+      # Its runs' tests make throwaway Beads projects: bd, Beads' command.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Beads (bd)
+        run: npm install -g @beads/bd && bd --version
+
+      - name: Dependencies (Agent UI and agent-shell at their latest commits)
+        run: make deps
+
+      - name: Byte-compile every file (warnings are errors)
+        run: make compile && make clean
+
+      - name: package-lint
+        run: make package-lint
+
+      - name: checkdoc
+        run: make checkdoc
+
+      - name: Unit tests
+        run: make test
