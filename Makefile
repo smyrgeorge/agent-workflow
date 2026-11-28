@@ -4,8 +4,9 @@ DEPS_DIR ?= .deps
 AGENT_UI ?= $(DEPS_DIR)/agent-ui
 DEPS ?= $(AGENT_UI) $(DEPS_DIR)/agent-shell $(DEPS_DIR)/acp $(DEPS_DIR)/shell-maker \
         $(DEPS_DIR)/vui $(DEPS_DIR)/yaml
-# Optional: its tests use them when they're there (the issue picker with vertico, as in Doom).
-TEST_DEPS ?= $(DEPS_DIR)/vertico $(DEPS_DIR)/orderless
+# Optional: its tests use them when they're there (the issue picker with vertico, as in Doom;
+# compat: vertico's, on Emacs 29).
+TEST_DEPS ?= $(DEPS_DIR)/compat $(DEPS_DIR)/vertico $(DEPS_DIR)/orderless
 LOAD_PATH = -L . $(addprefix -L ,$(DEPS))
 
 ELS = $(filter-out agent-workflow-autoloads.el,$(sort $(wildcard agent-workflow*.el)))
@@ -27,6 +28,7 @@ deps:
 	@test -d $(DEPS_DIR)/vui || git clone --depth 1 https://github.com/d12frosted/vui.el $(DEPS_DIR)/vui
 	@test -d $(DEPS_DIR)/yaml || git clone --depth 1 https://github.com/zkry/yaml.el $(DEPS_DIR)/yaml
 	@test -d $(DEPS_DIR)/package-lint || git clone --depth 1 https://github.com/purcell/package-lint $(DEPS_DIR)/package-lint
+	@test -d $(DEPS_DIR)/compat || git clone --depth 1 https://github.com/emacs-compat/compat $(DEPS_DIR)/compat
 	@test -d $(DEPS_DIR)/vertico || git clone --depth 1 https://github.com/minad/vertico $(DEPS_DIR)/vertico
 	@test -d $(DEPS_DIR)/orderless || git clone --depth 1 https://github.com/oantolin/orderless $(DEPS_DIR)/orderless
 
