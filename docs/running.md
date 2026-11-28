@@ -65,7 +65,7 @@ those for `task` first. From the shell: `agent-workflow run --task TEXT`, `-` re
 
 ### Without a ticket
 
-`M-x agent-workflow-run` starts a workflow that takes no ticket (`ticket: false`). It asks which, in rows as an
+`M-x agent-workflow-run` starts a workflow that takes no ticket (one that doesn't say `ticket: true`). It asks which, in rows as an
 issue's workflow is asked, each marked ▶. From the shell: `agent-workflow run --workflow NAME`.
 
 - The run is named by its workflow and its number: `release · run 3`. The workflow's name stands where an issue's id

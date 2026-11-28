@@ -41,6 +41,7 @@
 step runs again, passes; its output logged and journaled."
   (agent-workflow-test-awr "fixed"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   build:
@@ -79,6 +80,7 @@ tries counted on it; journaled, logged, the steps' names with them."
   (let ((pushes (make-temp-file "pushes")))
     (agent-workflow-test-awr "retryfrom"
       (agent-workflow-test-aws--workflow project (format "description: x
+ticket: true
 for: [feature]
 jobs:
   green:
@@ -128,6 +130,7 @@ run needing you is; logged; read back failed, not restored; not sent back.
 An elisp: step's agent-workflow-abort: the same."
   (agent-workflow-test-awr "fails"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -163,6 +166,7 @@ jobs:
       (should (memq 'failed agent-workflow--ended))))
   (agent-workflow-test-awr "aborts"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -175,6 +179,7 @@ jobs:
   ;; other not started after (it never came back to life, running).
   (agent-workflow-test-awr "aborts-beside"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   a:
@@ -198,6 +203,7 @@ jobs:
 timeout: broke too; stop waits, skip after."
   (agent-workflow-test-awr "broke"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -225,6 +231,7 @@ an agent with its on-fail agent started, told the output and your note;
 fixed, run again."
   (agent-workflow-test-awr "onfail"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -256,6 +263,7 @@ merge kept for its next round (doom-38o.72)."
     ;; Its first round fails, its next passes: a file outside its
     ;; worktree (a job's own, made again for its next round).
     (agent-workflow-test-aws--workflow project (format "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -279,6 +287,7 @@ jobs:
 journal and state written, the bytes as U+FFFD (doom-38o.71)."
   (agent-workflow-test-awr "raw-bytes"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -307,6 +316,7 @@ before anything changes, the run as it was; sent back after, without
 discarding, it runs again (doom-38o.81)."
   (agent-workflow-test-awr "discard-refused"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -333,6 +343,7 @@ branch's changes against the main branch: filled for the agent fixing it
 \(doom-38o.80)."
   (agent-workflow-test-awr "variables"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -356,6 +367,7 @@ left running, ending): refused, the script's step going on to its end
 \(doom-38o.78)."
   (agent-workflow-test-awr "done-during-script"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   build:
@@ -380,6 +392,7 @@ if: read anew, its round kept; the dry run the same (doom-38o.84)."
   (let ((marker (agent-workflow-test-tmp-file (format "skipped-marker-%d" (random 100000)))))
     (agent-workflow-test-awr "skipped-back"
       (agent-workflow-test-aws--workflow project (format "description: x
+ticket: true
 for: [feature]
 jobs:
   build:
@@ -408,6 +421,7 @@ asks you. Other, it broke: the run asks you."
   ;; It fixes it: no agent; the step run again, passing.
   (agent-workflow-test-awr "onfail-run"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -430,6 +444,7 @@ jobs:
   ;; It can't: its agent, told both.
   (agent-workflow-test-awr "onfail-both"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -455,6 +470,7 @@ jobs:
   ;; It can't, no agent: it asks you; it broke: it asks you.
   (agent-workflow-test-awr "onfail-alone"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -486,6 +502,7 @@ not committed lost, its branch deleted with no commit of its own, else
 kept; journaled. Not over, or nothing left: refused."
   (agent-workflow-test-awr "remove-worktree"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   build:
@@ -534,6 +551,7 @@ buttons gone with it. Keep worktree: it stays. Changes not committed: never
 by itself."
   (agent-workflow-test-awr "auto-remove"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   build:
@@ -599,6 +617,7 @@ jobs:
 it (its job before rerun, it with it) from its first step again."
   (agent-workflow-test-awr "back-step"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   build:
@@ -641,6 +660,7 @@ A rerun of a job it needs, directly or not, passes the check."
                  '("build" "security")))
   (agent-workflow-test-awr "rerun-skipped"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   security:
@@ -667,6 +687,7 @@ jobs:
 asking (not its job left running)."
   (agent-workflow-test-awr "cant-start"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -687,6 +708,7 @@ once (not the step again)."
   (dolist (answer '(continue skip))
     (agent-workflow-test-awr (format "fix-interrupted-%s" answer)
       (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -725,6 +747,7 @@ jobs:
     (write-region "echo from your checkout\n" nil (expand-file-name ".agent-workflow/scripts/check.sh" project))
     (set-file-modes (expand-file-name ".agent-workflow/scripts/check.sh" project) #o755)
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   check:
@@ -749,6 +772,7 @@ jobs:
 agent-workflow-fail is exit 1 (asked, no retries); another error broke."
   (agent-workflow-test-awr "elisp"
     (agent-workflow-test-aws--workflow project "description: x
+ticket: true
 for: [feature]
 jobs:
   lisp:
@@ -771,6 +795,7 @@ jobs:
 ;; ====== MERGE ======
 
 (defconst agent-workflow-test-aws--merge "description: x
+ticket: true
 for: [feature]
 jobs:
   build:
@@ -982,7 +1007,7 @@ once it's done."
     (dolist (name '("here" "there"))
       (write-region "description: x\nticket: false\nruns-in: checkout\njobs:\n  build:\n    agent: build\n    prompt: Build {issue}.\n"
                     nil (expand-file-name (format ".agent-workflow/workflows/%s.yml" name) project)))
-    (write-region "description: x\nfor: [task]\nruns-in: checkout\njobs:\n  build:\n    agent: build\n    prompt: Build {issue}.\n"
+    (write-region "description: x\nticket: true\nfor: [task]\nruns-in: checkout\njobs:\n  build:\n    agent: build\n    prompt: Build {issue}.\n"
                   nil (expand-file-name ".agent-workflow/workflows/fix.yml" project))
     ;; Its files committed: your checkout clean but for what the test adds.
     (let ((default-directory project))
@@ -1090,7 +1115,7 @@ not committed, counted, not listed. Kept in its state.json."
   "A run done, its branch not merged (no merge in its workflow): kept,
 saying why. branch: keep: kept, merged or not."
   (agent-workflow-test-awr "branch-kept"
-    (agent-workflow-test-aws--workflow project "description: x\nfor: [feature]\njobs:\n  build:\n    agent: build\n")
+    (agent-workflow-test-aws--workflow project "description: x\nticket: true\nfor: [feature]\njobs:\n  build:\n    agent: build\n")
     (let* ((issue (agent-workflow-test-awr--issue project "Not merged"))
            (main (agent-workflow-main-branch project))
            (run (agent-workflow-start-run project issue))

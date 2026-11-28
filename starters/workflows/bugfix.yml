@@ -1,5 +1,6 @@
 name: bugfix
 description: A bug, reproduced as a failing test first, fixed, reviewed, merged.
+ticket: true
 for: [bug]
 concurrency: 3
 

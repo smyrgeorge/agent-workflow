@@ -15,7 +15,7 @@ its description, its type `task`, its id `task-N` (the project's next: `logs tas
 `task/task-N-WORDS`; with `--workflow NAME`, else the one whose `for` has `task`. Kept in its run (`state.json`):
 nothing written in a tracker, its merge closes nothing.
 
-`agent-workflow run --workflow NAME`, no issue: a workflow that takes no ticket (`ticket: false`), its own run (`NAME ·
+`agent-workflow run --workflow NAME`, no issue: a workflow that takes no ticket (no `ticket: true`), its own run (`NAME ·
 run N`; `NAME` where an issue's id goes: `logs NAME`, `status NAME`). One at a time; no issue; its branch
 `run/NAME-N`, cut from the user's HEAD; one with `runs-in: checkout`, no branch: in the user's checkout, on its branch,
 starting once it has no changes not committed; one run in a checkout at a time. Blocked: queued until its blockers close. The

@@ -32,8 +32,8 @@
 ;; for its type).  A blocked one is queued until its blockers close.  Or on
 ;; a task you type (M-x agent-workflow-run-task, run --task TEXT): its
 ;; text the issue's, kept in its run, its id task-N, nothing written
-;; elsewhere.  A workflow that takes no ticket (ticket: false) has its own
-;; run (M-x agent-workflow-run, bin/agent-workflow run --workflow NAME):
+;; elsewhere.  A workflow that takes no ticket (no ticket: true, the
+;; default) has its own run (M-x agent-workflow-run, bin/agent-workflow run --workflow NAME):
 ;; its name where an issue's id goes (its folder, worktree, log), its
 ;; branch run/NAME-N, no issue; one at a time.  A workflow with runs-in:
 ;; checkout works in your checkout instead, on its branch: no worktree or
@@ -114,7 +114,7 @@
 (cl-defstruct (agent-workflow-run (:constructor agent-workflow-run--make)
                                   (:copier nil))
   project                ; its project's main checkout
-  issue                  ; its issue's id; a workflow's own run (ticket: false): its workflow's name
+  issue                  ; its issue's id; a workflow's own run (no ticket): its workflow's name
   n                      ; which run of the issue (or workflow): 1, 2...
   dir                    ; its folder: its journal, state, workflow
   workflow               ; its workflow, as it started (a plist)
@@ -221,7 +221,7 @@ it's run; :back: how it was sent back (:step :note :by :session);
 
 (defun agent-workflow-run-ticket-p (run)
   "Non-nil if RUN is on a ticket: an issue of its tracker's, or a task;
-nil for a workflow's own run (ticket: false): its workflow's name stands
+nil for a workflow's own run (no ticket: true): its workflow's name stands
 for the issue's id (its folder, worktree, log), its branch run/NAME-N,
 no issue."
   (not (plist-get (agent-workflow-run-workflow run) :ticketless)))
@@ -336,6 +336,7 @@ what the views read, and all it needs to come back after Emacs stops
                 (list :issue (agent-workflow-run-issue run)
                       :run (agent-workflow-run-n run)
                       :workflow (plist-get (agent-workflow-run-workflow run) :name)
+                      :ticket (if (agent-workflow-run-ticket-p run) t :false)
                       :state (symbol-name (agent-workflow-run-state run))
                       :why (agent-workflow-run-why run)
                       :order (agent-workflow-run-order run)

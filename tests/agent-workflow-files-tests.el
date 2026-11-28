@@ -79,6 +79,7 @@ Build it.
 
 (defconst agent-workflow-test-awf--feature "name: feature
 description: A feature built with its tests, reviewed, merged.
+ticket: true
 for: [feature, task]
 concurrency: 3
 budget:
@@ -145,6 +146,7 @@ itself too), its steps' kinds; durations in seconds; outcomes; nothing run."
     (should (equal (plist-get workflow :name) "feature"))
     (should (equal (plist-get workflow :description) "A feature built with its tests, reviewed, merged."))
     (should (equal (plist-get workflow :for) '("feature" "task")))
+    (should-not (plist-get workflow :ticketless))
     (should (eql (plist-get workflow :concurrency) 3))
     (should (equal (plist-get workflow :budget) '(:cost 15 :tokens 2000000 :time 10800)))
     (let ((jobs (plist-get workflow :jobs)))
@@ -306,6 +308,7 @@ jobs:
     colour: red
   b:
     run: x
+ticket: true
 "))))
     (should workflow)
     (should (equal (agent-workflow-test-awf--said problems)
@@ -587,14 +590,20 @@ the project's other workflows still read."
           (should (equal (agent-workflow-test-awf--said (agent-workflow-workflow-problems project))
                          '((error 1 "it can't be read: Wrong type argument: listp, \"make\"")))))))))
 
-(ert-deftest agent-workflow-files/ticket-false ()
-  "ticket: false read (:ticketless); true, or none: on tickets; another
-value an error. Its prompts' {issue.title}... warned (empty without a
-ticket), {issue} not."
-  (should-not (plist-get (car (agent-workflow-test-awf--workflow "description: x\njobs:\n  a:\n    run: x\n")) :ticketless))
-  (should-not (plist-get (car (agent-workflow-test-awf--workflow "description: x\nticket: true\njobs:\n  a:\n    run: x\n")) :ticketless))
+(ert-deftest agent-workflow-files/ticket-default ()
+  "No ticket by default (:ticketless), ticket: false too; ticket: true: on
+tickets; another value an error. With no ticket, its prompts'
+{issue.title}... warned (empty), {issue} not, and its for: (ignored)."
+  (should (plist-get (car (agent-workflow-test-awf--workflow "description: x\njobs:\n  a:\n    run: x\n")) :ticketless))
+  (should (plist-get (car (agent-workflow-test-awf--workflow "description: x\nticket: false\njobs:\n  a:\n    run: x\n")) :ticketless))
+  (pcase-let ((`(,workflow . ,problems)
+               (agent-workflow-test-awf--workflow "description: x\nticket: true\nfor: [bug]\njobs:\n  a:\n    agent: build\n    prompt: '{issue.title}'\n" '("build"))))
+    (should workflow)
+    (should-not (plist-member workflow :ticketless))
+    (should (equal (plist-get workflow :for) '("bug")))
+    (should-not problems))
   (pcase-let ((`(,workflow . ,problems) (agent-workflow-test-awf--workflow "description: x
-ticket: false
+for: [bug, chore]
 jobs:
   a:
     agent: build
@@ -607,8 +616,9 @@ jobs:
 " '("build"))))
     (should (plist-get workflow :ticketless))
     (should (equal (agent-workflow-test-awf--said problems)
-                   '((warning 6 "prompt: {issue.title}: empty, its workflow has no ticket (ticket: false)")
-                     (warning 11 "prompt: {issue.description}: empty, its workflow has no ticket (ticket: false)")))))
+                   '((warning 2 "for: ignored: it runs on no ticket (ticket: true, to run on one)")
+                     (warning 6 "prompt: {issue.title}: empty, its workflow has no ticket (ticket: true, for one)")
+                     (warning 11 "prompt: {issue.description}: empty, its workflow has no ticket (ticket: true, for one)")))))
   (pcase-let ((`(,workflow . ,problems) (agent-workflow-test-awf--workflow "description: x\nticket: maybe\njobs:\n  a:\n    run: x\n")))
     (should-not workflow)
     (should (equal (agent-workflow-test-awf--said problems) '((error 2 "ticket maybe: true or false"))))))
@@ -1036,6 +1046,7 @@ with; a file of its folder alone; wrong uses: 2, without Emacs."
 ;; ====== A DRY RUN ======
 
 (defconst agent-workflow-test-awf--dry "description: x
+ticket: true
 for: [feature]
 jobs:
   build:

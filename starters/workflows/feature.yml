@@ -1,5 +1,6 @@
 name: feature
 description: A feature, built with its tests, documented, reviewed (and audited, labelled security), merged.
+ticket: true
 for: [feature, task]
 concurrency: 3
 

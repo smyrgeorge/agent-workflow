@@ -1,5 +1,6 @@
 name: quick
 description: Something small, built, reviewed, merged.
+ticket: true
 for: [chore]
 
 jobs:

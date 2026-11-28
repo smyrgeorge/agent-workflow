@@ -175,8 +175,8 @@ its name for an id, its description for a title; no type, no labels."
         :description "" :acceptance "" :notes "" :type nil :priority 2 :status "open" :labels nil :blockers nil))
 
 (cl-defun agent-workflow-start-workflow-run (project workflow &key (by "you") ask)
-  "Start a run of WORKFLOW (a name) in PROJECT, on no ticket (its ticket:
-false), started BY (you, shell): the run.  Its workflow's name stands for an
+  "Start a run of WORKFLOW (a name) in PROJECT, on no ticket (no ticket:
+true), started BY (you, shell): the run.  Its workflow's name stands for an
 issue's id (its folder, worktree, log), its branch run/NAME-N made from your
 checkout's HEAD; no issue.  A user error, nothing started, if it can't: no
 such workflow, one on tickets, a run of it already, its last run's worktree
@@ -880,7 +880,7 @@ where it comes from: its name."
   (let ((workflows (seq-filter (lambda (workflow) (plist-get (cdr workflow) :ticketless))
                                (agent-workflow-workflows project))))
     (unless workflows
-      (user-error "No workflow of %s runs without a ticket (ticket: false); on a ticket: M-x agent-workflow-run-ticket"
+      (user-error "No workflow of %s runs without a ticket (each says ticket: true); on a ticket: M-x agent-workflow-run-ticket"
                   (file-name-nondirectory (directory-file-name project))))
     (agent-workflow--read-from-rows "Run the workflow: "
                                     (lambda (width) (agent-workflow--rows workflows width)))))
@@ -888,7 +888,7 @@ where it comes from: its name."
 (defun agent-workflow-run (workflow &optional project)
   "Start a run of WORKFLOW (a name)
 of PROJECT (default: the current one's), on no ticket: a workflow that
-says ticket: false (see `agent-workflow-start-workflow-run').
+doesn't say ticket: true (see `agent-workflow-start-workflow-run').
 Interactively, picked among them.  Return (STARTED . REFUSED), as
 `agent-workflow-run-ticket' does.  On a ticket:
 \[agent-workflow-run-ticket]."

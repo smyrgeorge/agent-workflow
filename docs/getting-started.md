@@ -26,7 +26,8 @@ and answer what it asks. From a shell, one command does the same: `bin/agent-wor
 
 Issues come from your issue tracker: a few functions of yours, in `agent-workflow-trackers`, that read and write its
 issues ([Issue trackers](trackers.md)). None comes with the package. Without one, a run takes a **task** you type, its
-first line its title, kept in the run. A workflow can also take no ticket at all (`ticket: false`): it runs on its own.
+first line its title, kept in the run. A workflow takes a ticket only when it says `ticket: true` (the starters do);
+without it, it runs on its own.
 
 ## Requirements
 
@@ -139,6 +140,7 @@ one replaces `quick` with a version that runs the tests after the build:
 # .agent-workflow/workflows/quick.yml
 name: quick
 description: Something small, built and tested, reviewed, merged.
+ticket: true
 for: [chore]
 
 jobs:

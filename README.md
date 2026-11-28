@@ -49,6 +49,7 @@ A YAML file in the project's `.agent-workflow/workflows/`:
 ```yaml
 name: feature
 description: A feature, built with its tests, documented, reviewed, merged.
+ticket: true
 for: [feature, task]
 budget: {cost: 15, time: 3h}
 

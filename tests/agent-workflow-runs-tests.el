@@ -102,7 +102,7 @@ several do; a workflow named that isn't one."
         (should (equal (why one :workflow "nope") "No workflow nope (feature)"))
         (agent-workflow-start-run project one)
         (should (equal (why one) (format "%s has a run already (%s · feature)" one one)))
-        (write-region "description: x\nfor: [feature]\njobs:\n  a:\n    agent: build\n" nil
+        (write-region "description: x\nticket: true\nfor: [feature]\njobs:\n  a:\n    agent: build\n" nil
                       (expand-file-name ".agent-workflow/workflows/quick.yml" project))
         (let ((two (agent-workflow-test-awr--issue project "Two")))
           (should (equal (why two) (format "Several workflows fit %s, a feature: feature, quick (--workflow NAME)" two)))
@@ -252,6 +252,7 @@ saw."
     (write-region "---\ndescription: reads\ndeny: Edit, Write\n---\nRead it.\n" nil
                   (expand-file-name ".agent-workflow/agents/reader.md" project))
     (write-region "description: x
+ticket: true
 for: [feature]
 jobs:
   build:
@@ -322,6 +323,7 @@ hasn't, from an agent's session."
     (write-region "---\ndescription: reads\ndeny: Edit, Write\n---\nRead it.\n" nil
                   (expand-file-name ".agent-workflow/agents/reader.md" project))
     (write-region "description: x
+ticket: true
 for: [feature]
 jobs:
   build:
@@ -409,6 +411,7 @@ nothing asks at once; accept: the run goes on as if continue."
     (write-region "---\ndescription: reads\ndeny: Edit, Write\n---\nRead it.\n" nil
                   (expand-file-name ".agent-workflow/agents/reader.md" project))
     (write-region "description: x
+ticket: true
 for: [feature]
 jobs:
   build:
@@ -474,6 +477,7 @@ once across issues, a script's too; waiting, saying why; another
 workflow's runs beside them."
   (agent-workflow-test-awr "limits"
     (write-region "description: x
+ticket: true
 for: [feature]
 concurrency: 1
 jobs:
@@ -481,6 +485,7 @@ jobs:
     agent: build
 " nil (expand-file-name ".agent-workflow/workflows/feature.yml" project))
     (write-region "description: x
+ticket: true
 for: [chore]
 jobs:
   check:
@@ -511,6 +516,7 @@ said; rejected with a note: back to its agent, asked again once it's done;
 approved: on. A script's result rejected: the run stops for you."
   (agent-workflow-test-awr "approval"
     (write-region "description: x
+ticket: true
 for: [feature]
 jobs:
   build:
@@ -590,6 +596,45 @@ again; its project noted; continued with the workflow as it is now."
                                         (agent-workflow-test-awr--prompts "restore"))))))
         (should (= (seq-count (lambda (ev) (equal ev "job-started")) (agent-workflow-test-awr--journal run)) 2))))))
 
+(ert-deftest agent-workflow-runs/back-on-its-ticket ()
+  "A run read back is on a ticket or not as it started (its state.json's
+ticket), whatever its workflow's copy says; one from before it said, on
+one unless its workflow's name stood for its issue's id. Continued with
+the workflow as it is now: refused if that one changed its ticket."
+  (should-not (agent-workflow--saved-ticket-p '(:issue "solo" :workflow "solo")))
+  (should (agent-workflow--saved-ticket-p '(:issue "demo-1" :workflow "solo")))
+  (should-not (agent-workflow--saved-ticket-p '(:ticket nil :issue "demo-1" :workflow "solo")))
+  (should (agent-workflow--saved-ticket-p '(:ticket t :issue "solo" :workflow "solo")))
+  (agent-workflow-test-awr "ticketback"
+    (let* ((issue (agent-workflow-test-awr--issue project "Ticket"))
+           (run (agent-workflow-start-run project issue))
+           (state (expand-file-name "state.json" (agent-workflow-run-dir run)))
+           (copy (expand-file-name "workflow.yml" (agent-workflow-run-dir run))))
+      (agent-workflow--quit-h)
+      (setq agent-workflow--runs nil)
+      (should (eq (plist-get (with-temp-buffer (insert-file-contents state) (json-parse-buffer :object-type 'plist))
+                             :ticket)
+                  t))
+      ;; As a run from before: its state without ticket, its workflow's
+      ;; copy without ticket: true (a ticket's by default then).
+      (cl-flet ((drop (file text)
+                  (with-temp-file file
+                    (insert-file-contents file)
+                    (should (search-forward text nil t))
+                    (replace-match ""))))
+        (drop state "\"ticket\":true,")
+        (drop copy "ticket: true\n"))
+      (setq run (car (agent-workflow-restore project)))
+      (should (agent-workflow-run-ticket-p run))
+      (should (equal (agent-workflow-run-name run) (format "%s · feature" issue)))
+      ;; The project's workflow, now on no ticket: not taken.
+      (write-region (replace-regexp-in-string "^ticket: true\n" "" agent-workflow-test-awr--feature) nil
+                    (expand-file-name ".agent-workflow/workflows/feature.yml" project))
+      (should (equal (cadr (should-error (agent-workflow--continue run :current t) :type 'user-error))
+                     "feature runs on no ticket now, this run on one (ticket: true, to go on with it)"))
+      (should (agent-workflow-run-ticket-p run))
+      (agent-workflow--cancel run))))
+
 (ert-deftest agent-workflow-runs/back-after-emacs-stopped-its-agent-asking ()
   "Emacs stops while a job's agent asks for your permission: read back, it's
 interrupted as a running one (its agent and question gone with Emacs),
@@ -620,6 +665,7 @@ goes on by itself, to its end; one interrupted waits for you, nothing new
 of it started."
   (agent-workflow-test-awr "restore-queued"
     (write-region "description: x
+ticket: true
 for: [chore]
 jobs:
   a:
@@ -639,6 +685,7 @@ jobs:
       (setq agent-workflow--paused nil))
     ;; Interrupted: a's script was running; b, which could start, doesn't.
     (write-region "description: x
+ticket: true
 for: [chore]
 jobs:
   a:
@@ -677,6 +724,7 @@ meanwhile (doom-djc.35)."
                  '(nil t nil)))
   (agent-workflow-test-awr "over"
     (write-region "description: x
+ticket: true
 for: [chore]
 jobs:
   a:
@@ -700,6 +748,7 @@ interrupted (its budget used up, paused now): it waits for you, not for an
 agent; one freed starts nothing for it. Cancelled: the same."
   (agent-workflow-test-awr "pool-interrupted"
     (write-region "description: x
+ticket: true
 for: [chore]
 jobs:
   a:
@@ -731,6 +780,7 @@ too: one past it waits for an agent, saying why, and starts once one of its
 workflow stops."
   (agent-workflow-test-awr "concurrency-fix"
     (write-region "description: x
+ticket: true
 for: [chore]
 concurrency: 1
 jobs:
@@ -779,6 +829,7 @@ interrupted, continued after: run again. Cancelled: its agents stopped, the
 run over, its issue open again."
   (agent-workflow-test-awr "pause"
     (write-region "description: x
+ticket: true
 for: [chore]
 jobs:
   check:

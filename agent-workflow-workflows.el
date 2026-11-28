@@ -30,8 +30,9 @@
 ;;
 ;;   name: feature                  its file's name, if given
 ;;   description: ...
-;;   ticket: false                  it runs without a ticket (an issue),
-;;                                  and only without one; default true
+;;   ticket: true                   it runs on a ticket (an issue, or a
+;;                                  task), and only on one; default false:
+;;                                  its own run, on none
 ;;   runs-in: checkout              its jobs work in your checkout, on its
 ;;                                  branch; default worktree (its own)
 ;;   for: [feature, task]           the issue types it's offered for
@@ -66,8 +67,8 @@
 ;;   or number), on-fail: (an agent, or {run: a script, agent: an agent}:
 ;;   the script first), approve:.
 ;;
-;; WORKFLOW, read: a plist (:name :file :description :ticketless (ticket:
-;; false) :checkout (runs-in: checkout) :for :concurrency
+;; WORKFLOW, read: a plist (:name :file :description :ticketless (no ticket:
+;; true) :checkout (runs-in: checkout) :for :concurrency
 ;; :budget (:cost :tokens :time) :max-rounds :branch (delete|keep; nil:
 ;; delete) :jobs ((NAME . JOB)...)), JOB (:name :needs
 ;; :if :concurrency :approve :outcomes ((OUTCOME . continue|(rerun JOB))...)
@@ -92,8 +93,8 @@
 ;; true/false that isn't one, a branch: neither delete nor keep, a ticket:
 ;; neither true nor false, a runs-in: neither worktree nor checkout, uses:
 ;; merge in one that runs in your checkout.  Warnings: an unknown key, a for:
-;; type the project's tracker doesn't have (if it says its types), a
-;; {jobs.X...} of a job not before it, retries:,
+;; type the project's tracker doesn't have (if it says its types), a for:
+;; in a workflow with no ticket, a {jobs.X...} of a job not before it, retries:,
 ;; retry-from: or on-fail: on an agent step, a model: or effort: not one there
 ;; is, a kind:, model: or effort: on an agent step after its job's first (its
 ;; agent's session goes on, as it started), no description, {issue.title}... in
@@ -235,7 +236,8 @@ project's workflows."
                  (buffer-string)))
          (case-fold-search nil)
          (problems nil)
-         (workflow (list :name name :file file))
+         ;; No ticket, unless it says ticket: true.
+         (workflow (list :name name :file file :ticketless t))
          (data nil))
     (cl-flet* ((problem (level path format &rest args)
                  (push (apply #'agent-workflow--problem level file
@@ -314,10 +316,11 @@ project's workflows."
                      (_ (problem 'warning (list "budget" k) "unknown key %s: ignored (cost, tokens, time)" k))))
                  (setq workflow (plist-put workflow :budget budget)))))
             ("ticket"
-             ;; false: it runs without a ticket (runs.el: a workflow's own run).
+             ;; true: it runs on a ticket; false, the default: its own run
+             ;; (runs.el).
              (pcase value
-               ('t nil)
-               (:false (setq workflow (plist-put workflow :ticketless t)))
+               ('t (setq workflow (agent-workflow--with-ticket workflow t)))
+               (:false nil)
                (_ (bool '("ticket") value "ticket"))))
             ("runs-in"
              ;; checkout: its jobs work in your checkout (runs.el).
@@ -336,6 +339,9 @@ project's workflows."
         (unless (plist-get workflow :description)
           (unless (assoc "description" data)
             (problem 'warning 1 "no description: say what it's for (description: ...)")))
+        ;; Its for: offers it for issues of those types: on a ticket.
+        (when (and (plist-get workflow :ticketless) (plist-get workflow :for))
+          (problem 'warning '("for") "for: ignored: it runs on no ticket (ticket: true, to run on one)"))
         (let ((jobs (cdr (assoc "jobs" data))))
           (cond
            ((not (assoc "jobs" data))
@@ -382,10 +388,16 @@ project's workflows."
                         (when (stringp prompt)
                           (dolist (found (agent-workflow-variables-in prompt))
                             (when (string-prefix-p "issue." (car found))
-                              (problem 'warning path "prompt: {%s}: empty, its workflow has no ticket (ticket: false)"
+                              (problem 'warning path "prompt: {%s}: empty, its workflow has no ticket (ticket: true, for one)"
                                        (car found)))))))))))))))))
     (setq problems (agent-workflow--by-line (nreverse problems)))
     (cons (unless (agent-workflow--errors-p problems) workflow) problems)))
+
+(defun agent-workflow--with-ticket (workflow ticket)
+  "WORKFLOW (a plist, read) on a ticket if TICKET, else on none."
+  (if ticket
+      (progn (cl-remf workflow :ticketless) workflow)
+    (plist-put workflow :ticketless t)))
 
 (defun agent-workflow--shown (value)
   "VALUE as a problem shows it."

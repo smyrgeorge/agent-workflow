@@ -113,6 +113,17 @@
                            (_ value))))))
     state))
 
+(defun agent-workflow--saved-ticket-p (saved)
+  "Non-nil if the run SAVED (its state.json, read) is on a ticket.
+
+As it started, whatever its workflow's copy says today: its state.json's
+ticket; one from before it said (when a workflow took a ticket unless it
+said ticket: false), on one unless its workflow's name stood for its
+issue's id."
+  (if (plist-member saved :ticket)
+      (plist-get saved :ticket)
+    (not (equal (plist-get saved :issue) (plist-get saved :workflow)))))
+
 (defun agent-workflow--read-run (dir &optional not-over)
   "The run in DIR (a run's folder).
 
@@ -133,7 +144,8 @@ Emacs starting, every run of every project is looked at)."
              (project (file-name-as-directory
                        (expand-file-name "../../../../../" (file-name-as-directory dir)))))
         (when workflow
-          (setq workflow (plist-put workflow :file workflow-file))
+          (setq workflow (agent-workflow--with-ticket (plist-put workflow :file workflow-file)
+                                                      (agent-workflow--saved-ticket-p saved)))
           (agent-workflow-run--make
            :project project :issue (plist-get saved :issue) :n (plist-get saved :run)
            :dir (file-name-as-directory dir) :workflow workflow
@@ -229,6 +241,12 @@ names, new ones pending, gone ones dropped), its copy replaced."
   (let* ((name (plist-get (agent-workflow-run-workflow run) :name))
          (now (or (alist-get name (agent-workflow-workflows (agent-workflow-run-project run)) nil nil #'equal)
                   (user-error "No workflow %s in the project now" name))))
+    ;; A run on a ticket stays on it, one on none on none.
+    (unless (eq (agent-workflow-run-ticket-p run) (not (plist-get now :ticketless)))
+      (user-error (if (agent-workflow-run-ticket-p run)
+                      "%s runs on no ticket now, this run on one (ticket: true, to go on with it)"
+                    "%s runs on a ticket now, this run on none")
+                  name))
     (copy-file (plist-get now :file) (expand-file-name "workflow.yml" (agent-workflow-run-dir run)) t)
     (setf (agent-workflow-run-workflow run) now
           (agent-workflow-run-jobs run)

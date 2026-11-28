@@ -266,6 +266,7 @@ ISSUES, plists (:id :title :description :type :priority :status :labels
 (defconst agent-workflow-test-awr--definition "---\ndescription: does a job\n---\nDo it.\n")
 
 (defconst agent-workflow-test-awr--feature "description: build, then review
+ticket: true
 for: [feature]
 jobs:
   build:

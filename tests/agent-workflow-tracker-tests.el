@@ -82,7 +82,7 @@ non-nil once each says its writes are written."
   "A workflow's for: naming a type its project's tracker doesn't have:
 warned; a tracker saying no types, or none: not."
   (agent-workflow-test-awr "types"
-    (write-region "description: x\nfor: [saga]\njobs:\n  build:\n    agent: build\n" nil
+    (write-region "description: x\nticket: true\nfor: [saga]\njobs:\n  build:\n    agent: build\n" nil
                   (expand-file-name ".agent-workflow/workflows/saga.yml" project))
     (let ((said (lambda () (mapcar (lambda (problem) (nth 4 problem))
                                    (agent-workflow-workflow-problems project)))))

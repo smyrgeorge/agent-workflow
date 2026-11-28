@@ -10,7 +10,7 @@ job said, closed once merged. A tracker is a plist of functions, yours: none com
   the issue, lists the open ones for the picker, and takes what the run writes.
 - **A task** needs none: `M-x agent-workflow-run-task`, `agent-workflow run --task TEXT`. Its text is its issue, kept in
   its run ([On a task](running.md#on-a-task)).
-- **A workflow with no ticket** (`ticket: false`) needs none ([Without a ticket](running.md#without-a-ticket)).
+- **A workflow with no ticket** (one that doesn't say `ticket: true`) needs none ([Without a ticket](running.md#without-a-ticket)).
 
 In a project no tracker serves, `M-x agent-workflow-run-ticket` asks for a task instead, and `agent-workflow run ISSUE`
 is refused, saying so.

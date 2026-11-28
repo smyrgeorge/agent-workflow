@@ -55,6 +55,7 @@ an agent of a run. Do them when the user asks you to. Without `--detach`, `run` 
 ```yaml
 name: feature
 description: A feature, built with its tests, checked, reviewed, merged.
+ticket: true                      # on an issue (or a task); none by default
 for: [feature, task]              # the issue types it's offered for
 concurrency: 3                    # agents on its runs at once
 budget: {cost: 15, time: 3h}      # then the run asks
@@ -90,7 +91,7 @@ jobs:
     on-fail: build                # a conflict: the build agent rebases
 ```
 
-Its keys, in a line each: `name` (its file's), `description`, `ticket` (`false`: it runs on no ticket), `runs-in` (`checkout`: in the user's), `for`, `concurrency`, `budget` (`cost`, `tokens`,
+Its keys, in a line each: `name` (its file's), `description`, `ticket` (`true`: it runs on an issue or a task; without it, on none), `runs-in` (`checkout`: in the user's), `for`, `concurrency`, `budget` (`cost`, `tokens`,
 `time`), `max-rounds`, `branch` (`delete` once merged, the default, or `keep`), `jobs`. A job: `needs`, `if`, `steps` (or one step's keys on the job itself), `approve`,
 `outcomes`, `max-rounds`, `concurrency`. A step: one of `agent` (with `prompt`), `run` (with `shell`), `elisp`, `uses`
 (with `with`); and `name`, `timeout`, `retries`, `retry-from`, `on-fail`, `approve`.

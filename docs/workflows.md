@@ -28,6 +28,7 @@ writes the docs, reviews the work and merges it:
 ```yaml
 name: feature
 description: A feature built with its tests, reviewed, merged.
+ticket: true
 for: [feature, task]
 concurrency: 3
 budget:
@@ -93,9 +94,9 @@ A workflow's keys:
 |---|---|---|
 | `name` | Its file's name | Another name: an error |
 | `description` | What it's for, shown where it's picked | None: a warning |
-| `ticket` | `false`: it runs only without a ticket ([below](#without-a-ticket)). `true` by default | Neither: an error |
+| `ticket` | `true`: it runs on a ticket, an issue or a task, and only on one. `false` by default: it runs only without a ticket ([below](#without-a-ticket)) | Neither: an error |
 | `runs-in` | Where its jobs work: `worktree` (the default: a worktree and branch of its own) or `checkout` (yours, on its branch: [below](#in-your-checkout)) | Another value: an error |
-| `for` | The issue types it's offered for: a type, or a list (`[feature, task]`) | Not one of its tracker's types: a warning |
+| `for` | The issue types it's offered for: a type, or a list (`[feature, task]`), in a workflow on a ticket | Not one of its tracker's types, or in a workflow with no ticket: a warning |
 | `concurrency` | How many of the pool's agents work on its runs at once | A whole number above 0 |
 | `budget` | What a run may spend: `cost` (dollars), `tokens`, `time` (`3h`, `90m`, `1h30m`) | Numbers above 0, a duration |
 | `max-rounds` | How many times a job may send the work back before the run asks you | A whole number above 0 |
@@ -360,7 +361,8 @@ merge, or before. If it isn't merged, it stays, and the run's log says why. `bra
 
 ## Without a ticket
 
-A workflow with `ticket: false` runs on no issue: `M-x agent-workflow-run`, or `agent-workflow run --workflow NAME`.
+A workflow runs on no issue unless it says `ticket: true`: `M-x agent-workflow-run`, or `agent-workflow run --workflow
+NAME`.
 
 - Its run is named by the workflow and its number: `release · run 3`. The workflow's name stands where an issue's id
   would: in its folder, its worktree, its log, and `{issue}`.
@@ -392,6 +394,7 @@ Reviews in parallel, an approval gate, a suite on the merge:
 ```yaml
 name: careful
 description: Built and checked, reviewed and audited at once, approved by you, merged after its suite.
+ticket: true
 for: [feature]
 budget: {cost: 20}
 jobs:
@@ -461,7 +464,8 @@ Errors:
 
 Warnings:
 
-- An unknown key; a `for` type its tracker doesn't list (when it lists its types); no description.
+- An unknown key; a `for` type its tracker doesn't list (when it lists its types); a `for` in a workflow with no
+  ticket; no description.
 - `{jobs.X...}` of a job not before it; `{issue.title}`... in a workflow with no ticket.
 - `retries`, `retry-from` or `on-fail` on an agent step.
 - A `model` or `effort` that isn't one there is; `kind`, `model` or `effort` on an agent step after its job's first.

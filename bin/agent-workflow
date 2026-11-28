@@ -12,8 +12,8 @@
 #                                a task (--task: its text, - from stdin; its
 #                                first line its title, the rest its
 #                                description; its id task-N); no issue:
-#                                NAME's own run (a workflow with no ticket,
-#                                ticket: false); their logs printed as they go (a
+#                                NAME's own run (a workflow that doesn't
+#                                say ticket: true); their logs printed as they go (a
 #                                line an event: time, issue, job, what
 #                                happened; what needs you says how to answer),
 #                                until they all end. Ctrl-C stops following,

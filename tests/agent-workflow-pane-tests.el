@@ -18,6 +18,7 @@
 ;; ====== HELPERS ======
 
 (defconst agent-workflow-test-awp--gate "description: build, its result approved by you
+ticket: true
 for: [task]
 jobs:
   build:
@@ -349,6 +350,7 @@ fixing it (failed, who fixes it), at once. Its header's time drawn again
 on its tick."
   (agent-workflow-test-awp "steps"
     (write-region "description: x
+ticket: true
 for: [chore]
 jobs:
   check:

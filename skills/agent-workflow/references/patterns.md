@@ -8,6 +8,7 @@ agents).
 ```yaml
 name: quick
 description: Something small, built, reviewed, merged.
+ticket: true
 for: [chore]
 jobs:
   build:
@@ -30,6 +31,7 @@ jobs:
 ```yaml
 name: bugfix
 description: A bug, reproduced as a failing test first, fixed, reviewed, merged.
+ticket: true
 for: [bug]
 jobs:
   reproduce:
@@ -58,6 +60,7 @@ jobs:
 ```yaml
 name: careful
 description: Built and checked, reviewed and audited at once, approved by the user, merged after its suite.
+ticket: true
 for: [feature]
 budget: {cost: 20}
 jobs:

@@ -79,7 +79,7 @@ agent-workflow run --workflow NAME [--detach] [--json]
 
 Starts a run on each issue of the project's tracker: an epic's id stands for its open issues. Each runs with
 `--workflow NAME`, else its `workflow:NAME` label's workflow, else the one whose `for` has its type. With no issue,
-`--workflow NAME` starts the run of a workflow that takes no ticket (`ticket: false`). An issue that can't start is
+`--workflow NAME` starts the run of a workflow that takes no ticket (one that doesn't say `ticket: true`). An issue that can't start is
 refused, and the others started: closed, a run already, no workflow fits or several do, a workflow that takes no ticket,
 a project's workflow you don't trust yet ([Starting runs](running.md#starting-runs)). In a project no tracker serves,
 every issue is refused, saying to run on a task.
