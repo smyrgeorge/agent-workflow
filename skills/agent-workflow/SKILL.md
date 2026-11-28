@@ -45,9 +45,9 @@ agent-workflow approve demo-a1b         # the result waiting for the user's OK (
 agent-workflow continue                 # interrupted runs on again (cancel ISSUE, pause, unpause)
 ```
 
-`run`, `back`, `confirm`, `approve`, `reject`, `continue`, `cancel` and `pause` are the user's: refused from an agent of
-a run. Do them when the user asks you to. Without `--detach`, `run` prints its runs' logs until they end (hours):
-from your shell, detach, then read `status` or `logs`.
+`run`, `back`, `confirm`, `approve`, `reject`, `continue`, `cancel`, `pause` and `unpause` are the user's: refused from
+an agent of a run. Do them when the user asks you to. Without `--detach`, `run` prints its runs' logs until they end
+(hours): from your shell, detach, then read `status` or `logs`.
 
 ## A workflow
 

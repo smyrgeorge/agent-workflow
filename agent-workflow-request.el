@@ -34,7 +34,8 @@
 ;;        (workflow: optional; an epic's id: its open issues; no issues: the
 ;;        workflow's own run, one with no ticket) -> {"ok":
 ;;        true when one started, "started": [{"issue", "workflow", "run",
-;;        "state", "why"}...], "refused": [{"issue", "error"}...]}
+;;        "state", "why"}...], "refused": [{"issue", "error"}...]}; yours,
+;;        refused from an agent's session
 ;;   done {"outcome": "changes", "notes": "..."} (outcome: optional, done)
 ;;        -> {"ok": true, "issue", "job", "outcome"}: the step of the agent
 ;;        that ran it ended (runs.el); refused from anywhere else
@@ -130,11 +131,14 @@ the reply, a plist."
                                 (list :level (symbol-name level) :file file :line line :message what))
                               problems))))))
 
-(defun agent-workflow--request-run (directory payload)
+(defun agent-workflow--request-run (directory payload pid)
   "Start runs on PAYLOAD's issues in DIRECTORY's project.
 
 Start runs on PAYLOAD's issues in DIRECTORY's project, or its workflow's
-own run (no issues, a workflow with no ticket): the reply."
+own run (no issues, a workflow with no ticket): the reply.  Not from an
+agent's session (PID, the command's, in one)."
+  (when (agent-workflow--request-caller pid)
+    (agent-workflow--refuse "run: yours to do, not an agent's"))
   (let* ((default-directory (file-name-as-directory directory))
          (project (or (agent-workflow-project) (user-error "Not in a git repository")))
          (issues (append (plist-get payload :issues) nil))
@@ -432,7 +436,7 @@ its reply written to DIR/reply.  Return t."
                 (pcase op
                   ("check" (agent-workflow--request-check directory payload))
                   ("dry-run" (agent-workflow--request-dry-run directory payload))
-                  ("run" (agent-workflow--request-run directory payload))
+                  ("run" (agent-workflow--request-run directory payload pid))
                   ("status" (agent-workflow--request-status directory payload))
                   ("logs"
                    (let* ((default-directory (file-name-as-directory directory))

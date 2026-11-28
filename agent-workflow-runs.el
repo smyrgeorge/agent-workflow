@@ -521,9 +521,11 @@ branch), the commit it sees there; its first step."
         (agent-workflow--wait run job (format "%s: its %s step can't run yet" job kind))))))
 
 (defun agent-workflow--wait (run job why)
-  "JOB of RUN waits for you, as does RUN: WHY, in words."
+  "JOB of RUN waits for you, as does RUN: WHY, in words.
+Its journal's line names the step it's at (its log's hint, `back' to it)."
   (agent-workflow--job-set run job :status 'waiting :why why)
-  (agent-workflow--journal run "waiting" :job job :why why)
+  (agent-workflow--journal run "waiting" :job job :step (or (plist-get (agent-workflow--job run job) :step) 0)
+                           :why why)
   (agent-workflow--refresh run))
 
 (defun agent-workflow--run-values (run)

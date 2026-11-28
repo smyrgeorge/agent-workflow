@@ -104,8 +104,11 @@ read back, the same lines, a wait's hint from its question."
                    "10:42:07  demo-1  build  waits for you: build: its result waits for your OK → agent-workflow approve demo-1, or reject demo-1 NOTE"))
     (should (string-suffix-p "→ agent-workflow confirm demo-1 go|accept|stop [--note-to JOB NOTE]"
                              (agent-workflow--log-line "demo-1" "waiting" '(:job "review" :why "x") time nil)))
-    (should (string-suffix-p "→ agent-workflow continue demo-1, back demo-1 JOB NOTE, or cancel demo-1"
-                             (agent-workflow--log-line "demo-1" "waiting" '(:job "review" :why "x") time 'none)))
+    ;; A wait with no question: its job's step again (from 1), or cancel.
+    (should (string-suffix-p "→ agent-workflow back demo-1 review NOTE (its step again), or cancel demo-1"
+                             (agent-workflow--log-line "demo-1" "waiting" '(:job "review" :step 0 :why "x") time 'none)))
+    (should (string-suffix-p "→ agent-workflow back demo-1 review.3 NOTE (its step again), or cancel demo-1"
+                             (agent-workflow--log-line "demo-1" "waiting" '(:job "review" :step 2 :why "x") time 'none)))
     (should (equal (agent-workflow--log-line "demo-1" "answered"
                                              (list :job "review" :choice "go" :by "you"
                                                    :notes (vector '(:job "build" :note "shorter")))
@@ -130,11 +133,12 @@ read back, the same lines, a wait's hint from its question."
                   '((:t "2026-11-23T09:42:07+0000" :ev "asked" :job "build" :kind "approve")
                     (:t "2026-11-23T09:42:07+0000" :ev "waiting" :job "build" :why "OK?")
                     (:t "2026-11-23T09:42:09+0000" :ev "answered" :job "build" :choice "approve" :by "you")
-                    (:t "2026-11-23T09:43:00+0000" :ev "waiting" :job "build" :why "again")))))
+                    (:t "2026-11-23T09:43:00+0000" :ev "waiting" :job "build" :step 1 :why "again")))))
       (should (= (length lines) 3))
       (should (string-suffix-p "→ agent-workflow approve demo-1, or reject demo-1 NOTE" (nth 0 lines)))
       (should (string-match-p "  demo-1  build  approve, by you\\'" (nth 1 lines)))
-      (should (string-suffix-p "or cancel demo-1" (nth 2 lines)))
+      (should (string-suffix-p "→ agent-workflow back demo-1 build.2 NOTE (its step again), or cancel demo-1"
+                               (nth 2 lines)))
       (should (string-prefix-p (format-time-string "%H:%M:%S" (date-to-time "2026-11-23T09:42:07+0000"))
                                (car lines))))))
 

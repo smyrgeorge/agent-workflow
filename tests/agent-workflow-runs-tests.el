@@ -39,6 +39,11 @@ job's label, its metadata, its notes."
         ;; The stand-in answers and ends its turn, without done: it waits.
         (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'waiting))))
         (should (equal (agent-workflow-run-why run) "build: its agent ended its turn without saying it's done"))
+        ;; Its log's hint: what answers it (not continue: nothing was interrupted).
+        (should (string-suffix-p (format "waits for you: build: its agent ended its turn without saying it's done → agent-workflow back %s build NOTE (its step again), or cancel %s"
+                                         issue issue)
+                                 (seq-find (lambda (line) (string-match-p "waits for you" line))
+                                           (agent-workflow-log-lines run))))
         ;; Done now: build's over, its agent stopped; docs skipped; review starts.
         (should (equal (cdr (agent-workflow-done build nil "Built it, with its tests."))
                        (list "build" "done")))
@@ -375,7 +380,22 @@ jobs:
                                     (insert-file-contents (expand-file-name "reply" dir))
                                     (json-parse-buffer :object-type 'plist))
                                   :error)
-                       "back: yours to do, not an agent's"))))))
+                       "back: yours to do, not an agent's"))
+        ;; Nor run: refused before anything starts.
+        (let ((dir (make-temp-file (agent-workflow-test-tmp-file "awr-run-") t))
+              (other (agent-workflow-test-awr--issue project "Parser numbers"))
+              (runs (length agent-workflow--runs)))
+          (with-temp-file (expand-file-name "request" dir) (insert "run\n" project "\n1\n"))
+          (with-temp-file (expand-file-name "payload" dir)
+            (insert (json-serialize (list :issues (vector other)))))
+          (cl-letf (((symbol-function 'agent-workflow--request-caller) (lambda (_pid) someone)))
+            (agent-workflow-request dir))
+          (should (equal (plist-get (with-temp-buffer
+                                      (insert-file-contents (expand-file-name "reply" dir))
+                                      (json-parse-buffer :object-type 'plist))
+                                    :error)
+                         "run: yours to do, not an agent's"))
+          (should (= (length agent-workflow--runs) runs)))))))
 
 ;; ====== LOOPS ======
 

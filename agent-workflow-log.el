@@ -64,10 +64,12 @@ waiting for you, or for something else; or once it failed (\"failed: WHY\",
 
 ;; ====== AN EVENT AS A LINE ======
 
-(defun agent-workflow--log-hint (issue kind)
+(defun agent-workflow--log-hint (issue kind &optional job step)
   "How to answer, from the shell, a run of ISSUE asking KIND:
 a job's :ask's (a symbol; nil: the loop guard), `agent' for its agent
-asking in its session, `none' for a wait with no question."
+asking in its session, `none' for a wait with no question (its agent's
+turn ended without done, its session gone...): JOB's STEP (an index)
+again, or the run cancelled; `continue' takes only an interrupted job on."
   (pcase kind
     ('approve (format "agent-workflow approve %s, or reject %s NOTE" issue issue))
     ('nil (format "agent-workflow confirm %s go|accept|stop [--note-to JOB NOTE]" issue))
@@ -75,7 +77,11 @@ asking in its session, `none' for a wait with no question."
                      issue))
     ((or 'merge 'moved 'protected) (format "agent-workflow confirm %s go|stop" issue))
     ('closed (format "agent-workflow confirm %s go|cancel" issue))
-    ('none (format "agent-workflow continue %s, back %s JOB NOTE, or cancel %s" issue issue issue))
+    ('none (format "agent-workflow back %s %s NOTE (its step again), or cancel %s" issue
+                   (cond ((null job) "JOB[.STEP]")
+                         ((and (natnump step) (> step 0)) (format "%s.%d" job (1+ step)))
+                         (t job))
+                   issue))
     ('agent "answer it in its agent's session, or in the run's pane")
     (_ (format "agent-workflow confirm %s go|skip|stop" issue))))
 
@@ -113,7 +119,8 @@ nil for one the log leaves out.  KIND: what a wait asks
       ("fix-script" (format "%s failed: its on-fail script fixes it" (step)))
       ("fix-script-ended" (format "%s: its on-fail script exited %s%s" (step) (get :exit)
                                   (pcase (get :exit) (0 ", fixed") (1 ", not fixed") (_ ""))))
-      ("waiting" (format "waits for you: %s → %s" (get :why) (agent-workflow--log-hint issue kind)))
+      ("waiting" (format "waits for you: %s → %s" (get :why)
+                         (agent-workflow--log-hint issue kind (get :job) (get :step))))
       ("answered" (concat (format "%s, by %s" (get :choice) (or (get :by) "you"))
                           (if (get :note) (format ": %s" (get :note)) "")
                           (mapconcat (lambda (note)

@@ -288,8 +288,8 @@ and the exit status 1, when there's an error; warnings don't count. With FILE, `
 Emacs knows a request from an agent of a run by its processes: the agent whose session ran the command. Such an agent:
 
 - ends its step with `done`, which nothing else may run;
-- is refused `back`, `confirm`, `approve`, `reject`, `continue`, `cancel`, `pause` and `unpause`: they're yours
-  (`back: yours to do, not an agent's`).
+- is refused `run`, `back`, `confirm`, `approve`, `reject`, `continue`, `cancel`, `pause` and `unpause`: they're
+  yours (`run: yours to do, not an agent's`).
 
 `check`, `dry-run`, `logs` and `status` are any shell's. An agent you ask in a session of your own, not the pool's, may
 do everything you may.

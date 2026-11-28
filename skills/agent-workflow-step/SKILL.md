@@ -43,8 +43,8 @@ start without it.
 - Switch, make or rename branches; push; rebase (unless told to, to resolve a merge's conflicts).
 - Change the issue: its status, labels, assignee. Emacs does. `bd` reads are fine.
 - Edit `.agent-workflow/`: you can't (what runs you never changes by you).
-- Run `agent-workflow run`, `back`, `confirm`, `approve`, `continue`, `cancel`, `pause`: they're the user's, and
-  refused from your session.
+- Run `agent-workflow run`, `back`, `confirm`, `approve`, `reject`, `continue`, `cancel`, `pause`, `unpause`: they're
+  the user's, and refused from your session.
 
 ## Your canvas
 

@@ -962,7 +962,7 @@ jobs:
           (should-not (plist-get (agent-workflow--pane-header run) :title))
           ;; The next run, from the shell (no issue, --workflow): a branch of
           ;; its own.
-          (let* ((reply (agent-workflow--request-run project (list :issues [] :workflow "solo")))
+          (let* ((reply (agent-workflow--request-run project (list :issues [] :workflow "solo") nil))
                  (next (car (last (agent-workflow-runs-of project)))))
             (should (eq (plist-get reply :ok) t))
             (should (equal (plist-get (aref (plist-get reply :started) 0) :issue) "solo"))
