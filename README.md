@@ -191,18 +191,10 @@ prints its runs' logs as they go, until they end. [The command line](docs/comman
 
 ## How it works
 
-```mermaid
-flowchart TD
-    you["You: M-x agent-workflow-run-ticket, or agent-workflow run"] --> engine
-    engine["Emacs, the engine: the queue, each job once its needs are done, the run's journal"]
-    engine -->|"an agent step"| pool["The pool: agent-shell sessions, in the issue's worktree"]
-    engine -->|"run:, elisp:, uses: merge"| steps["Scripts, Lisp, the merge"]
-    pool -->|"agent-workflow done OUTCOME notes"| engine
-    steps -->|"an exit code"| engine
-    engine --> pane["The run's pane: an Agent UI canvas"]
-    engine --> issue["The issue in Beads: in progress, its notes, closed once merged"]
-    pane -->|"your answers"| engine
-```
+![You start a run, in Emacs or with agent-workflow run; Emacs, the engine, starts each job once its needs are done:
+it gives agent steps to the pool's agent-shell sessions, which end them with agent-workflow done OUTCOME, and runs
+scripts, Lisp and the merge itself; the run's pane is drawn from its journal, your answers there go back to the
+engine, and the issue in Beads is kept up to date](docs/images/how-it-works.svg)
 
 Emacs reads the workflow, starts each job once its `needs` are done, gives agent steps to sessions of the pool, runs
 scripts, merges the branch, and moves the issue. Every event goes into the run's journal
