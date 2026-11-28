@@ -1,0 +1,62 @@
+name: docs-sweep
+description: >-
+  No ticket: the docs (README.md, docs/, the skills) checked against the code, what disagrees fixed,
+  docs only, reviewed, merged.
+ticket: false
+concurrency: 2
+budget: {cost: 10, time: 2h}
+max-rounds: 3
+
+jobs:
+  survey:
+    agent: investigate
+    prompt: |
+      Check {project}'s documentation against its code: README.md, docs/*.md and skills/*/ (SKILL.md,
+      references/) against the *.el files, bin/ and starters/.
+
+      List every place they disagree: a key, a command, an option, a default, a variable or a behaviour
+      the docs describe otherwise than the code does; and what a user would need that no doc mentions.
+      Each: the doc's file:line, what it says, what the code does (its file:line). Change nothing.
+
+      End with `drift` and the list, or `clean` if they agree.
+    outcomes:
+      drift: continue
+      clean: continue
+
+  fix:
+    needs: survey
+    if: (equal (job-outcome 'survey) "drift")
+    steps:
+      - agent: docs
+        prompt: |
+          Fix {project}'s documentation where it disagrees with the code. The survey found:
+
+          {jobs.survey.notes}
+
+          The code is right: change the docs only, as they're written (their style, their place).
+          Check each finding in the code first; one that's wrong, leave out and say why.
+      - name: docs-only
+        run: .agent-workflow/scripts/docs-only.sh
+        retries: 2
+
+  review:
+    needs: fix
+    if: (equal (job-outcome 'survey) "drift")
+    agent: review
+    prompt: |
+      Review {branch}: documentation fixed to match the code, no ticket.
+
+      What the survey found: {jobs.survey.notes}
+      What was changed: {jobs.fix.notes}
+      {diff.stat}
+
+      Each change: is it what the code does (check it there)? Is it written as the rest of the docs are?
+    outcomes:
+      approved: continue
+      changes: rerun fix
+
+  merge:
+    needs: review
+    concurrency: 1
+    uses: merge
+    on-fail: docs
