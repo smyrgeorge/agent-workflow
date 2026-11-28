@@ -27,13 +27,16 @@ jobs:
         with:
           version: ${{ matrix.emacs }}
 
-      # Its runs' tests make throwaway Beads projects: bd, Beads' command.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
+      # Its runs' tests make throwaway Beads projects: bd, Beads' command,
+      # from its latest release (npm's @beads/bd leaves no binary there).
       - name: Beads (bd)
-        run: npm install -g @beads/bd && bd --version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          gh release download -R gastownhall/beads --pattern '*_linux_amd64.tar.gz' -O - | tar -xz -C "$HOME/.local/bin" bd
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/bd" --version
 
       - name: Dependencies (Agent UI and agent-shell at their latest commits)
         run: make deps
