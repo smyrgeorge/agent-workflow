@@ -161,7 +161,7 @@ counting down, until closed (q)."
       (should (equal (agent-workflow-test-awp--sections pane) '("run" "log")))
       ;; Build's agent: its live box at Run's bottom, under Rounds; no section.
       (let* ((agent (agent-workflow-test-awr--agent run "build"))
-             (name (agent-ui--session-name (agent-workflow-agent-buffer agent))))
+             (name (agent-ui-session-name (agent-workflow-agent-buffer agent))))
         (should (agent-workflow-test-awr--wait (lambda () (ignore-errors (agent-ui-get "now-build" :canvas pane :section "run")))))
         (should (equal (agent-workflow-test-awp--sections pane) '("run" "log")))
         (let ((box (agent-ui-get "now-build" :canvas pane :section "run")))

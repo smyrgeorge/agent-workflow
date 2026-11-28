@@ -59,6 +59,9 @@ done
 printf '(define-package "agent-ui" "%s" "A canvas where coding agents show their work" (quote %s))\n' \
   "$version" "$requires" >"$tmp/$pkg/agent-ui-pkg.el"
 (cd "$tmp" && tar -cf "$pkg.tar" "$pkg")
+# Its hash in the image's setup: Docker's cache keeps no Agent UI older than
+# the working copy's.
+hash=$(shasum -a 256 "$tmp/$pkg.tar" | cut -c1-12)
 
 (cd "$tmp" && exec python3 -m http.server "$PORT" --bind 0.0.0.0 >/dev/null 2>&1) &
 server=$!
@@ -76,7 +79,7 @@ def with_agent_ui(name, files):
     with open('_requirements.el', encoding='utf-8') as f:
         text = f.read()
     install = (
-        '\n(message "Installing agent-ui $version from its working copy")\n'
+        '\n(message "Installing agent-ui $version from its working copy ($hash)")\n'
         '(let ((tar (make-temp-file "agent-ui" nil ".tar")))\n'
         '  (url-copy-file "http://$AGENT_UI_HOST:$PORT/$pkg.tar" tar t)\n'
         '  (package-install-file tar))\n'

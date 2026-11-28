@@ -134,17 +134,16 @@ A project's issues come from its tracker, the first of `agent-workflow-trackers`
 | `(agent-workflow-buffer-agent &optional BUFFER)` | The agent whose session BUFFER (default: the current buffer) is, or nil. |
 | `(agent-workflow-agent-name AGENT)` | How it's known: `"demo-a1b · review"`. |
 | `(agent-workflow-pool-used)` | How many of the pool's agents work. |
-| `(agent-workflow-permission-buttons BUFFER)` | The permission buttons waiting in agent-shell's session BUFFER, its latest row: `((LABEL POSITION . ACTION)...)`, ACTION its own command, run with point at POSITION. |
-| `(agent-workflow-press-permission BUFFER LABEL)` | Presses the permission button LABEL waiting in BUFFER (`"Allow"`, `"Reject"`...), as `RET` on it does. nil if there's none of that label. |
 
 An agent's fields are read with `agent-workflow-agent-` and the field's name: `project`, `issue`, `job`, `definition`
-(its agent's name), `kind`, `model`, `effort`, `worktree`, `branch`, `buffer` (its session) and `tokens`.
+(its agent's name), `kind`, `model`, `effort`, `worktree`, `branch`, `buffer` (its session) and `tokens`. Its session's
+permission buttons are Agent UI's to read and press (`agent-ui-permission-buttons`, `agent-ui-press-permission`).
 
 ```elisp
 ;; Allow what the agent of demo-a1b's review asks, from anywhere.
 (when-let* ((agent (seq-find (lambda (agent) (equal (agent-workflow-agent-name agent) "demo-a1b · review"))
                              (agent-workflow-agents))))
-  (agent-workflow-press-permission (agent-workflow-agent-buffer agent) "Allow"))
+  (agent-ui-press-permission (agent-workflow-agent-buffer agent) "Allow"))
 ```
 
 ## What agents are told

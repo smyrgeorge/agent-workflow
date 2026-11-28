@@ -32,7 +32,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'map)
-(require 'text-property-search)
+(require 'agent-ui-agent)
 (require 'agent-workflow)
 (require 'agent-workflow-core)
 (require 'agent-workflow-pool)
@@ -266,7 +266,7 @@ own buttons, and Go to it."
            (what (plist-get asks :what))
            (buttons (and (eq (plist-get asks :kind) 'permission)
                          (buffer-live-p buffer)
-                         (mapcar #'car (agent-workflow-permission-buttons buffer)))))
+                         (mapcar #'car (agent-ui-permission-buttons buffer)))))
       (list (agent-workflow--pane-ask-line
              (concat job (if (eq (plist-get asks :kind) 'permission) " asks for your permission" " asks you")
                      (if what (concat ": " what) ""))
@@ -288,7 +288,7 @@ session shown at the question (asked again here: it still is)."
                 (agent-shell-jump-to-latest-permission-button-row)
               (agent-shell-elicitation-jump-to-latest-form)))
           (agent-workflow--pane-changed run))
-      (unless (agent-workflow-press-permission buffer picked)
+      (unless (agent-ui-press-permission buffer picked)
         (user-error "%s's agent no longer asks that" job)))))
 
 (defun agent-workflow--pane-needs (run pane)
@@ -472,39 +472,6 @@ rejection without a note)."
 ;; A session's permission request answered from its run's pane:
 ;; agent-shell's own buttons (Allow, Always allow, Reject...), read from
 ;; its buffer and pressed as they are.
-
-(defun agent-workflow-permission-buttons (buffer)
-  "The permission buttons waiting in agent-shell's session BUFFER.
-Its latest row: ((LABEL POSITION . ACTION)...), ACTION its own command,
-run with point at POSITION."
-  (with-current-buffer buffer
-    (save-excursion
-      (goto-char (point-max))
-      (when-let* ((last (text-property-search-backward 'button 'permission t)))
-        (let ((start (save-excursion (goto-char (prop-match-beginning last)) (line-beginning-position)))
-              (end (save-excursion (goto-char (prop-match-beginning last)) (line-end-position)))
-              buttons match)
-          (goto-char start)
-          (while (and (setq match (text-property-search-forward 'button 'permission t))
-                      (< (prop-match-beginning match) end))
-            (let* ((from (prop-match-beginning match))
-                   (label (string-trim (buffer-substring-no-properties from (prop-match-end match))
-                                       "[[ ]+" "[] ]+"))
-                   (map (get-text-property from 'keymap))
-                   (action (and (keymapp map) (lookup-key map (kbd "RET")))))
-              (when (functionp action)
-                (push (cons label (cons from action)) buttons))))
-          (nreverse buttons))))))
-
-(defun agent-workflow-press-permission (buffer label)
-  "Press the permission button LABEL waiting in agent-shell's session BUFFER.
-As RET on it does.  nil if there's none of that label."
-  (when-let* ((button (assoc label (agent-workflow-permission-buttons buffer))))
-    (with-current-buffer buffer
-      (save-excursion
-        (goto-char (cadr button))
-        (funcall-interactively (cddr button))))
-    t))
 
 (provide 'agent-workflow-pane-answer)
 
