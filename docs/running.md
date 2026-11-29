@@ -146,7 +146,8 @@ runs. Each run gets its own. Emacs draws it from the run's state, journal and lo
 
 ![A run's pane as it runs](images/pane.png)
 
-Under the issue's title come its tiles, then where its work is (git), then its sections, each under its divider:
+Under the issue's title come its tiles, then a box for its branch and one for its jobs, then Needs you while it asks
+you something, Notes and Log, each in a box titled with what it holds:
 
 ```text
 demo-a1b: Lexer escapes
@@ -154,47 +155,46 @@ demo-a1b: Lexer escapes
 │◆ needs you  ││15m 12s  of 3h 00m ││$1.24  of $15 ││182k    ││1 / 4  done │
 └─────────────┘└───────────────────┘└──────────────┘└────────┘└────────────┘
 ⏵ Cancel
-branch
-⎇ feat/demo-a1b-lexer-escapes   main@62651d7 → main
-⏵ Worktree   ⏵ Magit
-2 commits
-5f20fa9  Lexer: escapes tested
-2b437d2  Lexer: string escapes
-2 files changed · 1 not committed
-M lexer.el       +2 −0  not committed
-A test-lexer.el  +1 −0
-
-▾ Run ◆ ───────────────────────────────────────────────
-flow
-[build ✓ r2] → [docs ✓ r2] → [review ◆ r2] → [merge ○]     (a graph)
-4 jobs · 1 done
-✓ build      2m 34s  agent build · round 2
-– security           its if: (member "security" (issue-labels))
-◆ review    12m 56s  agent review · round 2 · needs you
-○ merge
-rounds
-build ▬▬ docs ▬ review → changes ▬ build · round 2 ▬ …     (a timeline)
+╭─ ⎇ feat/demo-a1b-lexer-escapes ──────────────────────────────────────────╮
+│ from main@62651d7 → into main                                            │
+│ ⏵ Worktree   ⏵ Magit                                                     │
+│                                                                          │
+│ 2 commits                        │ 2 files changed · 1 not committed     │
+│ 5f20fa9  Lexer: escapes tested   │ M lexer.el       +2 −0  not committed │
+│ 2b437d2  Lexer: string escapes   │ A test-lexer.el  +1 −0                │
+╰──────────────────────────────────────────────────────────────────────────╯
+╭─ Jobs · 1 of 4 done ─────────────────────────────────────────────────────╮
+│ ✓ build      2m 34s  agent bu…   │ [build ✓ r2] → [docs ✓ r2]            │
+│ – security           its if: …   │   → [review ◆ r2] → [merge ○]         │
+│ ◆ review    12m 56s  agent re…   │                     (a graph)         │
+│ ○ merge                          │                                       │
+│ ──────────────────────────────────────────────────────────────────────── │
+│ rounds                                                                   │
+│ build ▬▬ docs ▬ review → changes ▬ build · round 2 ▬ …     (a timeline)  │
+╰──────────────────────────────────────────────────────────────────────────╯
 ◆  review  agent review · Opus 5.5 · high effort · step 1 (agent: review)   asks you
    │ ≡ Read lexer.el
    │ ? Should the escape table also cover Unicode escapes?
    ╰ 2 actions in this turn · waiting for your answer
 ⏵ Go to it
-▾ Needs you ◆ review ──────────────────────────────────
+▾ Needs you ◆ review ─────────────────────────────────────────────────────
 Unicode
 review asks: Should the escape table also cover Unicode escapes?
  ( ) Yes, \u{…} and \U…  the table gets both forms
  ( ) No, not now         a ticket of its own for later
  ✎ Add a note
  ⏵ Answer   ⏵ Go to it
-▾ Notes ───────────────────────────────────────────────
-✓ build             13:04 · Escapes read; tests in test-lexer.el
-✓ review            13:07 · changes · \u isn't read (lexer.el:42)
-✓ build · round 2   13:10 · \u read too, with its test
-▾ Log ─────────────────────────────────────────────────
-◆ 1 warning · 12 events                  13:01 – 13:13 · 12m 05s
-13:10  ✓  build   done                     2m 34s
-       ┊  3m 00s
-13:13  ◆  review  waits for you: review: its agent asks you: Should the …
+╭─ Notes · 3 ──────────────────────────────────────────────────────────────╮
+│ ✓ build             13:04 · Escapes read; tests in test-lexer.el         │
+│ ✓ review            13:07 · changes · \u isn't read (lexer.el:42)        │
+│ ✓ build · round 2   13:10 · \u read too, with its test                   │
+╰──────────────────────────────────────────────────────────────────────────╯
+╭─ Log ────────────────────────────────────────────────────────────────────╮
+│ ◆ 1 warning · 12 events                   13:01 – 13:13 · 12m 05s        │
+│ 13:10  ✓  build   done                      2m 34s                       │
+│        ┊  3m 00s                                                         │
+│ 13:13  ◆  review  waits for you: review: its agent asks you: Should th…  │
+╰──────────────────────────────────────────────────────────────────────────╯
 ```
 
 From the top:
@@ -207,29 +207,34 @@ From the top:
   - **Jobs:** how many are done, of all.
 - **Cancel**, under the tiles while the run isn't over. It asks first, saying what it stops and what it keeps (its
   branch and worktree). It's the same as `M-x agent-workflow-cancel`.
-- **Git**, where its work is:
-  - Its first line shows ⎇ its branch, the branch and commit of your checkout it started from, and → the branch its
-    merge goes into. Once merged or deleted, it says so; `no commit · deleted` means there was nothing to merge. It also
-    says when its worktree is removed, and shows a reading job's snapshot.
+- **Close**, in its place once the run is over (done, failed or cancelled): it closes the pane, as `q` does. Nothing
+  stops, and its branch, worktree and folder stay.
+- **Its branch**, where its work is, in a box titled ⎇ its branch (`⎇ main · your checkout` for a run in your
+  checkout):
+  - Its first line says where it started, the branch and commit of your checkout (`from main@62651d7`), and → the
+    branch its merge goes into. Once merged or deleted, it says so; `no commit · deleted` means there was nothing to
+    merge. It also says when its worktree is removed, and shows a reading job's snapshot. A run in your checkout says
+    its commits and what isn't committed, else `no commit of its own, nothing changed`.
   - **Worktree** opens its worktree in Dired, and **Magit** in Magit. Once the run is over, **Remove worktree** removes
     a worktree it kept (asked first).
-  - Its latest commits: `RET` shows one. Then its files changed since it started: `RET` opens one, and uncommitted ones
-    are marked.
+  - Its latest commits and its files changed since it started, side by side (one under the other where the pane is
+    narrow): `RET` on a commit shows it, on a file opens it. Uncommitted files are marked.
   - Started from a branch other than the main branch, it says so: that branch's commits not in the main branch are
     merged with it.
   - A worktree about to be removed by itself counts down, with **Keep worktree** ([Cancelling](#cancelling)).
   - It's looked at again every 15 seconds while the pane is open (`agent-workflow-pane-where-every`).
-- **Run**, each part under a caption:
-  - `flow`: a graph of its jobs and their `needs`, each marked and coloured by its state, with its round past 1.
-  - `4 jobs · 1 done`: its checklist. Each job has its steps under it: status, agent, round, try, time.
+- **Its jobs**, in a box titled `Jobs · 1 of 4 done` (`Jobs · 4` before the first is done, `Jobs · 4 done` at the end):
+  - Its checklist and the graph of its jobs side by side, each half the box (one under the other where the pane is
+    narrow). In the graph, each job and its `needs`, marked and coloured by its state, with its round past 1.
+  - The checklist: each job with its steps under it: status, agent, round, try, time.
   - In the checklist, a job waiting for you is ◆, timed. A skipped job shows its `if`. A job that edits but committed
     nothing says `no commit`. The merge says `merged` or `nothing to merge`. A job waiting to start says why.
   - A failed step that an agent is fixing shows ✗, who and the try (`ci fixing it · try 1 of 6`), and its job says
     `fixing`.
   - A job stopped by the run's cancel or failure is grey and says `cancelled`; the graph shows it ⊘.
-  - `rounds`: its rounds as a timeline, each job's runs as bars. A job sent back is labelled (`review → changes`), and
-    the one running grows.
-- **A box per running job**, at the bottom of Run, redrawn every second. Its header shows ● running or ◆ waiting for
+  - Under a line, `rounds`: its rounds as a timeline, each job's runs as bars. A job sent back is labelled (`review →
+    changes`), and the one running grows.
+- **A box per running job**, under its jobs' box, redrawn every second. Its header shows ● running or ◆ waiting for
   you, the job in its Log colour, what it runs, and how long. Its last lines follow on a rail
   (`agent-workflow-pane-box-lines`, 5), and a footer closes them.
   - **A script's box:** its step, `step 2 of 3` and its try, then its command (muted) and the last lines of its output.
@@ -240,12 +245,13 @@ From the top:
   - Then the agent's last actions, each marked by its kind: ❯ a command, ≡ read, ◎ search, ↓ fetch, ± edit, ⊖ delete, →
     move, ∴ think. The latest is bright, the earlier ones muted.
   - Then what it asks you (?, `asks you`), `4 actions in this turn`, and **Show session** (**Go to it** while it asks).
-- **Needs you**, only while the run waits for you. A line says on what, and its answers are buttons
+- **Needs you**, only while the run waits for you, under its divider: a line says on what, and its answers are buttons
   ([What a run asks you](#what-a-run-asks-you)).
-- **Notes:** each agent's verdict when it ended its step, one line each, in order. A line shows its job (with its round
+- **Notes**, in a box titled with how many, once an agent wrote some: each agent's verdict when it ended its step, one
+  line each, in order. A line shows its job (with its round
   past 1), the time, its outcome (unless `done`) and its verdict. The verdict is the first line of its notes (agents are
   told to start with it, 80 characters at most), else their first sentence. `RET` shows a note whole.
-- **Log:** its last 12 events, shorter than its `log.txt`, one line each in columns:
+- **Log**, in a box: its last 12 events, shorter than its `log.txt`, one line each in columns:
   - Each line has the time (shown when it changes), a mark (below), the job in its own colour (none for the run's own
     events), what happened, and how long it took (a script, a fix, a job, the run).
   - A step's line starts with its name, muted except for what went wrong: `push exited 1`.
@@ -274,7 +280,7 @@ The pane is an Agent UI canvas: its keys are the canvas's ([Agent UI's canvas](h
 
 | Key | Action |
 |---|---|
-| `TAB` or a click (on a divider) | Fold or unfold its section |
+| `TAB` or a click (on Needs you's divider) | Fold or unfold it |
 | `RET` or a click (on a button) | Press it |
 | `RET` (on a commit, a file, a note) | Show the commit, open the file, show the note whole |
 | `q` | Close the pane; the run goes on |

@@ -162,7 +162,8 @@ stays, nothing counting down, until closed (q)."
       (should (eq (window-buffer (selected-window)) pane))
       (should-not shown)
       (should (equal (agent-workflow-test-awp--sections pane) '("run" "log")))
-      ;; Build's agent: its live box at Run's bottom, under Rounds; no section.
+      ;; Build's agent: its live box at Run's bottom, under its jobs' box; no
+      ;; section.
       (let* ((agent (agent-workflow-test-awr--agent run "build"))
              (name (agent-ui-session-name (agent-workflow-agent-buffer agent))))
         (should (agent-workflow-test-awr--wait (lambda () (ignore-errors (agent-ui-get "now-build" :canvas pane :section "run")))))
@@ -171,8 +172,7 @@ stays, nothing counting down, until closed (q)."
           (should (equal (plist-get box :type) "activity"))
           (should (equal (plist-get box :owner) "build"))
           (should (equal (agent-workflow-test-awp--labels box) '("Show session"))))
-        (should (equal (mapcar (lambda (e) (plist-get e :id)) (agent-ui-components :canvas pane :section "run"))
-                       '("graph" "jobs" "rounds" "now-build")))
+        (should (equal (agent-workflow--pane-ids pane "run") '("jobs-box" "now-build")))
         ;; What it shows on its canvas: there, no pane of its own, not in the run's.
         (agent-ui-show '(:id "plan" :type "steps" :steps ("Read" "Write")) :canvas name)
         (should (get-buffer (agent-ui-canvas-buffer-name name)))
@@ -203,10 +203,24 @@ stays, nothing counting down, until closed (q)."
         (should (equal (mapcar (lambda (task) (plist-get task :name))
                                (plist-get (agent-ui-get "rounds" :canvas pane :section "run") :tasks))
                        '("build")))
-        ;; Each under its caption, as the git's (branch, 3 commits).
-        (should (equal (mapcar (lambda (id) (plist-get (agent-ui-get id :canvas pane :section "run") :caption))
-                               '("graph" "jobs" "rounds"))
-                       '("flow" "3 jobs" "rounds"))))
+        ;; In one box, Jobs · how many its title: its checklist and its
+        ;; graph side by side (no caption: the box says it), a line, its
+        ;; rounds under their caption.
+        (let ((box (agent-ui-get "jobs-box" :canvas pane :section "run")))
+          (should (equal (plist-get box :title) "Jobs · 3"))
+          (should (eq (plist-get box :dividers) t))
+          (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children)) '("jobs-row" "rounds")))
+          (let ((row (car (plist-get box :children))))
+            (should (equal (plist-get row :layout) "row"))
+            (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get row :children)) '("jobs" "graph")))))
+        (should-not (plist-get jobs :caption))
+        (should-not (plist-get graph :caption))
+        (should (equal (plist-get (agent-ui-get "rounds" :canvas pane :section "run") :caption) "rounds"))
+        ;; Its sections draw no dividers (its boxes say what they are), but
+        ;; Needs you's while it asks.
+        (should (equal (mapcar (lambda (s) (plist-get s :name))
+                               (seq-filter (lambda (s) (plist-get s :divider)) (agent-ui-sections pane)))
+                       (and (member "needs-you" (agent-workflow-test-awp--sections pane t)) '("needs-you")))))
       (should (member "▸ build started" (agent-workflow-test-awp--log pane)))
       ;; Build done: its box gone. Its notes in Notes; no commit of its, said.
       (agent-workflow-test-awr--finish run "build" nil "Built it, with its tests.")
@@ -218,7 +232,9 @@ stays, nothing counting down, until closed (q)."
                      "Built it, with its tests."))
       (should (string-search "no commit" (plist-get (car (plist-get (agent-ui-get "jobs" :canvas pane :section "run") :steps))
                                                     :detail)))
-      (should (equal (plist-get (agent-ui-get "jobs" :canvas pane :section "run") :caption) "3 jobs · 1 done"))
+      (should (equal (plist-get (agent-ui-get "jobs-box" :canvas pane :section "run") :title) "Jobs · 1 of 3 done"))
+      (should (equal (plist-get (agent-ui-get "notes-box" :canvas pane :section "notes") :title) "Notes · 1"))
+      (should (equal (plist-get (agent-ui-get "log-box" :canvas pane :section "log") :title) "Log"))
       (with-current-buffer pane (agent-workflow--pane-show-boxes run pane))
       (should-not (ignore-errors (agent-ui-get "now-build" :canvas pane :section "run")))
       ;; Review's: its box.
@@ -310,7 +326,8 @@ again, approved: the run done."
 (ert-deftest agent-workflow-pane/cancelled-from-its-pane ()
   "Its header's Cancel, while the run isn't over: pressed, asked first (what
 it stops, what it keeps); no: nothing; yes: the run cancelled, by you in its
-pane, its header saying so, Cancel gone."
+pane, its header saying so, Cancel gone, Close in its place: pressed, its
+pane closed (as q), the run as it was."
   (agent-workflow-test-awp "cancel"
     (let* ((issue (agent-workflow-test-awr--issue project "Cancel me"))
            (run (car (car (agent-workflow-run-ticket (list issue) nil project))))
@@ -338,12 +355,30 @@ pane, its header saying so, Cancel gone."
         (should (eq (agent-workflow-test-awr--job run "build") 'cancelled))
         (let ((header (agent-ui-get "run" :canvas pane)))
           (should (equal (car (agent-workflow-test-awp--figure header "State")) "✗ cancelled"))
-          (should-not (plist-get header :actions)))
+          (should (equal (agent-workflow-test-awp--labels header) '("Close"))))
         (should (member "run cancelled, by you, in its pane"
                         (mapcar (lambda (line) (car (last (split-string line "  ")))) (agent-workflow-log-lines run))))
         (with-current-buffer pane
           (agent-ui--flush)
-          (should-not (string-search "⏵ Cancel" (buffer-string))))))))
+          (should-not (string-search "⏵ Cancel" (buffer-string)))
+          ;; Close: its pane gone, once its button's command is done; the run
+          ;; as it was.
+          (goto-char (point-min))
+          (search-forward "⏵ Close")
+          (should (equal (get-text-property (match-beginning 0) 'help-echo)
+                         "RET: close this pane, as q: the run's over, nothing stops"))
+          (goto-char (match-beginning 0))
+          (agent-ui-button-press))
+        (should (agent-workflow-test-awr--wait (lambda () (not (buffer-live-p pane)))))
+        (should-not (agent-workflow-run-pane run))
+        (should (eq (agent-workflow-run-state run) 'cancelled))
+        ;; Not over: refused, said.
+        (should (string-match-p "is not over"
+                                (cadr (should-error (agent-workflow--pane-close
+                                                     (agent-workflow-run--make :issue "x" :state 'running
+                                                                               :workflow '(:name "w"))
+                                                     nil)
+                                                    :type 'user-error))))))))
 
 (ert-deftest agent-workflow-pane/redrawn-as-its-steps-go ()
   "Its checklist redrawn as its job goes on, nothing else happening: the
@@ -1192,42 +1227,51 @@ shown before Rounds came (all shown again under it)."
         (with-current-buffer pane
           (setq-local agent-workflow--pane-run run
                       agent-workflow--pane-times (make-hash-table :test #'equal))
-          (agent-ui-section pane "run" :title "Run")
-          (agent-ui-show '(:id "jobs" :type "text" :text "jobs") :canvas pane :section "run")
+          (agent-ui-section pane "run" :title "Run" :divider nil)
           (agent-workflow--pane-show-boxes run pane)
           (should (equal (mapcar (lambda (e) (plist-get e :id)) (agent-ui-components :canvas pane :section "run"))
-                         '("jobs" "now-docs")))
-          ;; Rounds came after it: it under Rounds.
-          (agent-ui-show '(:id "rounds" :type "text" :text "rounds") :canvas pane :section "run")
+                         '("now-docs")))
+          ;; Its jobs' box came after it: it under the box.
+          (agent-ui-show '(:id "jobs-box" :type "text" :text "jobs") :canvas pane :section "run")
           (agent-workflow--pane-show-boxes run pane)
           (should (equal (mapcar (lambda (e) (plist-get e :id)) (agent-ui-components :canvas pane :section "run"))
-                         '("jobs" "rounds" "now-docs"))))
+                         '("jobs-box" "now-docs"))))
       (when (timerp agent-workflow--pane-boxes-timer) (cancel-timer agent-workflow--pane-boxes-timer))
       (kill-buffer pane)
       (kill-buffer session))))
 
-(ert-deftest agent-workflow-pane/its-commits-before-its-files ()
-  "Under its header: git, its commits, its files changed; a commit coming
-after its files were shown (a run's first commit): still above them."
+(ert-deftest agent-workflow-pane/its-branch-in-a-box ()
+  "Under its header, a box titled with its branch: its way and buttons,
+then its files changed; once it has commits, its commits and its files
+side by side, the commits first. A pane drawn before (its git's elements
+on their own): replaced by the box. No branch yet: none."
   (let* ((agent-ui-display-function #'ignore)
          (pane (agent-ui-canvas (make-temp-name "where-")))
          (where '(:branch "feature/x" :worktree "/w/" :into "main"
                   :files ((:path "a.el" :status changed :added 1 :removed 0 :uncommitted t))))
-         (ids (lambda () (with-current-buffer pane
-                           (seq-filter (lambda (key) (member key '("git" "commits" "changes" "where-note")))
-                                       agent-ui--order)))))
+         (children (lambda (component) (mapcar (lambda (c) (plist-get c :id)) (plist-get component :children)))))
     (unwind-protect
         (cl-letf (((symbol-function 'agent-workflow-run-where) (lambda (&rest _) where)))
           (with-current-buffer pane
+            ;; Drawn before: git and its commits on their own.
+            (agent-ui-show '(:id "git" :type "text" :text "old") :canvas pane)
+            (agent-ui-show '(:id "commits" :type "text" :text "old") :canvas pane)
             (agent-workflow--pane-show-where nil pane)
-            (should (equal (funcall ids) '("git" "changes")))
-            ;; Its first commit: above its files.
+            (should (equal (agent-workflow--pane-ids pane) '("branch")))
+            (let ((box (agent-ui-get "branch" :canvas pane)))
+              (should (equal (plist-get box :title) "⎇ feature/x"))
+              (should (equal (funcall children box) '("git" "changes")))
+              (should (equal (plist-get (car (plist-get box :children)) :text) "→ into main")))
+            ;; Its first commit: its commits and files side by side.
             (setq where (append where '(:commits (("abc1234" "A commit")))))
             (agent-workflow--pane-show-where nil pane)
-            (should (equal (funcall ids) '("git" "commits" "changes")))
-            ;; Shown again as it is: nothing moves.
+            (let ((box (agent-ui-get "branch" :canvas pane)))
+              (should (equal (funcall children box) '("git" "branch-row")))
+              (should (equal (funcall children (agent-ui-get "branch-row" :canvas pane)) '("commits" "changes"))))
+            ;; No branch: no box.
+            (setq where '(:into "main"))
             (agent-workflow--pane-show-where nil pane)
-            (should (equal (funcall ids) '("git" "commits" "changes")))))
+            (should-not (agent-workflow--pane-ids pane))))
       (kill-buffer pane))))
 
 (ert-deftest agent-workflow-pane/its-log-in-columns ()
@@ -1392,17 +1436,24 @@ said), its commits; started from another branch than the main one, said."
                      '("State" "Time" "Cost" "Jobs")))
       (should (equal (agent-workflow-test-awp--figure header "State") '("● running" nil "accent")))
       (should (equal (agent-workflow-test-awp--figure header "Time") '("15m 00s" nil nil)))))
-  (should (equal (agent-workflow--pane-git-line
+  ;; Its branch's box: titled with it, its way under it.
+  (should (equal (agent-workflow--pane-git-title '(:branch "feat/demo-1-x" :into "main")) "⎇ feat/demo-1-x"))
+  (should (equal (agent-workflow--pane-git-title '(:checkout t :branch "main" :into "main")) "⎇ main · your checkout"))
+  (should (equal (agent-workflow--pane-git-route
                   '(:branch "feat/demo-1-x" :into "main" :worktree "/p/w/" :base (:branch "main" :commit "abcdef1234")))
-                 "⎇ feat/demo-1-x   main@abcdef1 → main"))
-  (should (equal (agent-workflow--pane-git-line '(:branch "feat/demo-1-x" :into "main" :merged t))
-                 "⎇ feat/demo-1-x   merged into main · its worktree removed"))
-  (should (equal (agent-workflow--pane-git-line '(:branch "feat/demo-1-x" :into "main" :deleted t :merged t))
-                 "⎇ feat/demo-1-x   deleted, merged into main"))
-  (should (equal (agent-workflow--pane-git-line '(:branch "feat/demo-1-x" :into "main" :worktree "/p/w/"
-                                                  :snapshots (("review" "/p/w@review/" "1234567890"))))
-                 "⎇ feat/demo-1-x   → main\nreview reads its snapshot at 1234567"))
-  (should-not (agent-workflow--pane-git-line '(:into "main")))
+                 "from main@abcdef1 → into main"))
+  (should (equal (agent-workflow--pane-git-route '(:branch "feat/demo-1-x" :into "main" :merged t))
+                 "merged into main · its worktree removed"))
+  (should (equal (agent-workflow--pane-git-route '(:branch "feat/demo-1-x" :into "main" :deleted t :merged t))
+                 "deleted, merged into main"))
+  (should (equal (agent-workflow--pane-git-route '(:branch "feat/demo-1-x" :into "main" :worktree "/p/w/"
+                                                   :snapshots (("review" "/p/w@review/" "1234567890"))))
+                 "→ into main\nreview reads its snapshot at 1234567"))
+  (should (equal (agent-workflow--pane-git-route '(:checkout t :branch "main" :worktree "/p/" :into "main"
+                                                   :base (:branch "main" :commit "06156c2aa")))
+                 "from 06156c2 · no commit of its own, nothing changed"))
+  (should-not (agent-workflow--pane-git-title '(:into "main")))
+  (should-not (agent-workflow--pane-git-route '(:into "main")))
   (let ((run (agent-workflow-run--make :project "/p/" :issue "demo-1")))
     (pcase-let ((`(,git ,commits ,changes ,_removal ,note)
                  (agent-workflow--pane-git
@@ -1415,8 +1466,10 @@ said), its commits; started from another branch than the main one, said."
                                :dir "/p/w/" :tree :false
                                :files ((:path "a.el" :status "changed" :added 2 :removed 1 :note "not committed")
                                        (:path "b.el" :status "added" :added 3)))))
-      ;; Each its caption, as a log's counts.
-      (should (equal (plist-get git :caption) "branch"))
+      ;; Its lists each their caption, as a log's counts; its way, none
+      ;; (the box's title says its branch), muted.
+      (should-not (plist-get git :caption))
+      (should (equal (plist-get git :face) "muted"))
       (should (equal (plist-get commits :caption) "1 commit"))
       (should (equal (plist-get (nth 1 (agent-workflow--pane-git
                                        run '(:branch "b" :into "main" :own 9 :commits (("a" "x") ("b" "y")))))
@@ -1471,7 +1524,8 @@ status has the same; kept in its state.json. Done: its worktree removed
            (branch (agent-workflow-issue-branch issue "feature" "Where it is"))
            (git (lambda () (plist-get (agent-ui-get "git" :canvas pane) :text))))
       (should (equal (agent-workflow-run-base run) (list :branch "side" :commit base)))
-      (should (equal (funcall git) (format "⎇ %s   side@%s → %s" branch (substring base 0 7) main)))
+      (should (equal (plist-get (agent-ui-get "branch" :canvas pane) :title) (format "⎇ %s" branch)))
+      (should (equal (funcall git) (format "from side@%s → into %s" (substring base 0 7) main)))
       (should-not (ignore-errors (agent-ui-get "changes" :canvas pane)))
       (should (equal (plist-get (agent-ui-get "where-note" :canvas pane) :text)
                      (format "Started from side, not %s: its 1 commit not in %s is merged too." main main)))
@@ -1498,8 +1552,8 @@ status has the same; kept in its state.json. Done: its worktree removed
       (agent-workflow-test-awr--finish run "review" "approved")
       (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done))))
       (should-not (file-exists-p dir))
-      (should (equal (funcall git) (format "⎇ %s   side@%s → %s · its worktree removed"
-                                           branch (substring base 0 7) main)))
+      (should (equal (funcall git) (format "from side@%s → into %s · its worktree removed"
+                                           (substring base 0 7) main)))
       (should-not (ignore-errors (agent-ui-get "changes" :canvas pane))))))
 
 ;; ====== EVERY RUN ======

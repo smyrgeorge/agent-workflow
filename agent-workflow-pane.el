@@ -28,22 +28,28 @@
 ;; agent).
 ;;
 ;; Above its sections, the run: its issue, its state, its time, what it
-;; spent of its budget.  Then, each under its divider (Agent UI's sections):
+;; spent of its budget; its branch in a box titled with it (where it
+;; started, what it merges into, its buttons; its commits and its files
+;; changed side by side).  Then its sections (Agent UI's), each keeping its
+;; part in its place, all but Needs you with no divider: their boxes,
+;; titled, say what they are.
 ;;
-;; - Run: its jobs, a checklist, each job's steps under it (status, agent,
-;;   round, try, time); at its bottom a box for each job running, live: its
-;;   agent at work (what on, its turn's time, its actions as they come,
-;;   Show session: at its question if it asks), or its script (its command,
-;;   its output's last lines as it comes, Show output).
-;; - Needs you, only while it waits for you: what on, as a question you
-;;   answer there (an approval: approve, or reject with a note; the loop
-;;   guard: go on with notes, accept, stop; retries used up, a step that
-;;   broke, its budget used up...; its agent asking in its session: a
-;;   permission's own buttons, pressed from there, and Go to it, its session
-;;   shown at the question).
-;; - Notes, once an agent wrote some: every job's, a line each, each
-;;   unfolding to its whole.
-;; - Log: its last events (log.el).
+;; - Run: its jobs in a box, Jobs · how many done: its checklist (each
+;;   job's steps under it: status, agent, round, try, time) and its graph
+;;   side by side, a line, its rounds; under the box, a box for each job
+;;   running, live: its agent at work (what on, its turn's time, its
+;;   actions as they come, Show session: at its question if it asks), or
+;;   its script (its command, its output's last lines as it comes, Show
+;;   output).
+;; - Needs you, only while it waits for you, under its divider: what on, as
+;;   a question you answer there (an approval: approve, or reject with a
+;;   note; the loop guard: go on with notes, accept, stop; retries used up,
+;;   a step that broke, its budget used up...; its agent asking in its
+;;   session: a permission's own buttons, pressed from there, and Go to it,
+;;   its session shown at the question).
+;; - Notes, once an agent wrote some, in a box: every job's, a line each,
+;;   each unfolding to its whole.
+;; - Log, in a box: its last events (log.el).
 ;;
 ;; What an agent shows on its own canvas (its plan, its progress) stays with
 ;; its session: Show session.  Its canvas opens a pane of its own only while
@@ -334,14 +340,18 @@ run (ISSUE · WORKFLOW · run 2): two runs of an issue never share a pane
           (agent-workflow--pane-time (plist-get event :ev) event time)
           (dolist (line (agent-workflow--pane-log-lines run (plist-get event :ev) event time))
             (push line lines)))))
-    (agent-ui-section pane "run" :title "Run")
-    (agent-ui-section pane "log" :title "Log")
-    (agent-ui-show (append (list :id "log" :type "log" :show 12 :keep agent-workflow-pane-log-lines :unit "event"
-                                 ;; Each job its colour, by its place.
-                                 :sources (mapcar #'car (agent-workflow-run-jobs run))
-                                 :lines (last (nreverse lines) agent-workflow-pane-log-lines))
-                           (when-let* ((span (with-current-buffer pane (agent-workflow--pane-log-span))))
-                             (list :right span)))
+    ;; Its sections keep its parts in their order, each part drawing its
+    ;; own box: no dividers.
+    (agent-ui-section pane "run" :title "Run" :divider nil)
+    (agent-ui-section pane "log" :title "Log" :divider nil)
+    (agent-ui-show (agent-workflow--pane-boxed
+                    "log-box" "Log"
+                    (append (list :id "log" :type "log" :show 12 :keep agent-workflow-pane-log-lines :unit "event"
+                                  ;; Each job its colour, by its place.
+                                  :sources (mapcar #'car (agent-workflow-run-jobs run))
+                                  :lines (last (nreverse lines) agent-workflow-pane-log-lines))
+                            (when-let* ((span (with-current-buffer pane (agent-workflow--pane-log-span))))
+                              (list :right span))))
                    :canvas pane :section "log")
     (agent-workflow--pane-draw run t)
     pane))
@@ -786,30 +796,40 @@ until then (OPEN, the names of those unfolded)."
   "COMMIT (a hash) shortened, as git shows it."
   (substring commit 0 (min 7 (length commit))))
 
-(defun agent-workflow--pane-git-line (where)
-  "WHERE (`agent-workflow-run-where')'s branch, in a line:
-⎇ BRANCH, where it started → what it merges into (merged, deleted once
-it is); nil if it has none yet."
+(defun agent-workflow--pane-git-title (where)
+  "WHERE (`agent-workflow-run-where')'s branch, its box's title.
+⎇ BRANCH; in your checkout, ⎇ BRANCH · your checkout; nil if it has
+none yet."
   (when-let* ((branch (plist-get where :branch)))
+    (concat "⎇ " branch (if (plist-get where :checkout) " · your checkout" ""))))
+
+(defun agent-workflow--pane-git-route (where)
+  "WHERE (`agent-workflow-run-where')'s branch's way, under its title.
+Where it started → what it merges into (merged, deleted once it is), its
+worktree removed; in your checkout, where it started, its commits, what
+isn't committed; a reading job's snapshot a line each; nil if it has no
+branch yet."
+  (when (plist-get where :branch)
     (let ((base (plist-get where :base))
           (into (plist-get where :into)))
-      (concat "⎇ " branch "   "
-              (cond ((plist-get where :checkout)
+      (concat (cond ((plist-get where :checkout)
                      ;; Your checkout: no branch of its own, nothing merged.
-                     (concat "your checkout"
-                             (if base (format ", from %s" (agent-workflow--pane-short (plist-get base :commit))) "")
-                             (let ((own (or (plist-get where :own) 0)))
-                               (if (> own 0) (format " · %d commit%s of its" own (if (= own 1) "" "s")) ""))
-                             ;; Not committed: yours or its agent's at work,
-                             ;; not told apart: counted, not listed as its.
-                             (let ((loose (or (plist-get where :uncommitted) 0)))
-                               (if (> loose 0) (format " · %d not committed" loose) ""))))
+                     (let ((own (or (plist-get where :own) 0))
+                           ;; Not committed: yours or its agent's at work,
+                           ;; not told apart: counted, not listed as its.
+                           (loose (or (plist-get where :uncommitted) 0)))
+                       (string-join
+                        (delq nil (list (and base (format "from %s" (agent-workflow--pane-short (plist-get base :commit))))
+                                        (and (> own 0) (format "%d commit%s of its" own (if (= own 1) "" "s")))
+                                        (and (> loose 0) (format "%d not committed" loose))
+                                        (and (= own 0) (= loose 0) "no commit of its own, nothing changed")))
+                        " · ")))
                     ((and (plist-get where :deleted) (plist-get where :empty)) "no commit · deleted")
                     ((plist-get where :deleted) (format "deleted, merged into %s" into))
                     ((plist-get where :merged) (format "merged into %s" into))
-                    (base (format "%s@%s → %s" (or (plist-get base :branch) "HEAD")
+                    (base (format "from %s@%s → into %s" (or (plist-get base :branch) "HEAD")
                                   (agent-workflow--pane-short (plist-get base :commit)) into))
-                    (t (format "→ %s" into)))
+                    (t (format "→ into %s" into)))
               (if (or (plist-get where :worktree) (plist-get where :deleted) (plist-get where :checkout))
                   ""
                 " · its worktree removed")
@@ -818,24 +838,28 @@ it is); nil if it has none yet."
                                    (agent-workflow--pane-short (or (nth 2 snapshot) ""))))
                          (plist-get where :snapshots) "")))))
 
+(defun agent-workflow--pane-boxed (id title &rest children)
+  "A box: a panel ID, TITLE in its border, CHILDREN (nil left out) in it."
+  (list :id id :type "panel" :title title :children (delq nil children)))
+
 (defun agent-workflow--pane-git (run where)
   "RUN's WHERE (`agent-workflow-run-where')
-as the elements under its header, each nil if it isn't shown, each with
-a caption (branch, 3 commits, 12 files changed, as a log's counts), in
-this order: git (its branch, buttons opening its worktree, magit; in
-your checkout, magit alone: its worktree is your project), commits (its
-latest, a line each: RET shows one), changes (its files changed since it
-started: RET opens one), removal (its worktree removed by itself soon,
-counted down: Keep worktree), where-note (its base branch's commits its
-merge takes too)."
-  (let* ((line (agent-workflow--pane-git-line where))
+as the elements of its branch's box, each nil if it isn't shown, those
+listing something with a caption (3 commits, 12 files changed, as a log's
+counts), in this order: git (its branch's way, buttons opening its
+worktree, magit; in your checkout, magit alone: its worktree is your
+project), commits (its latest, a line each: RET shows one), changes (its
+files changed since it started: RET opens one), removal (its worktree
+removed by itself soon, counted down: Keep worktree), where-note (its base
+branch's commits its merge takes too)."
+  (let* ((line (agent-workflow--pane-git-route where))
          (worktree (plist-get where :worktree))
          (files (plist-get where :files))
          (commits (plist-get where :commits))
          (base (plist-get where :base))
          (with (or (plist-get where :with) 0)))
     (list (and line
-               (append (list :id "git" :type "text" :caption "branch" :text line)
+               (append (list :id "git" :type "text" :face "muted" :text line)
                        (when worktree
                          ;; Its own (`agent-workflow--pane-answer'): hovered, what they open.
                          (list :actions (if (plist-get where :checkout)
@@ -942,8 +966,9 @@ some), its jobs done."
   "RUN, above its sections:
 its issue's title (a ticket's run; its name, ISSUE · WORKFLOW, not: its
 tab and buffer say it), then its state, time, spending and jobs as tiles
-\(`agent-workflow--pane-figures'); while it isn't over, Cancel under them
-\(asked first: `agent-workflow-cancel-asked')."
+\(`agent-workflow--pane-figures'); under them, while it isn't over, Cancel
+\(asked first: `agent-workflow-cancel-asked'), once it's over, Close (its
+pane closed, as q: `agent-workflow--pane-close')."
   (append
    ;; At the pane's top, under its empty top line.
    (list :id "run" :type "stats")
@@ -954,9 +979,10 @@ tab and buffer say it), then its state, time, spending and jobs as tiles
                ((not (string-blank-p title))))
      (list :title title))
    (list :figures (agent-workflow--pane-figures run))
-   ;; Its own (`agent-workflow--pane-answer'); over, none.
-   (unless (memq (agent-workflow-run-state run) agent-workflow--ended)
-     (list :actions '((:label "Cancel" :prompt "cancel" :help "cancel the run (asked first)"))))))
+   ;; Its own (`agent-workflow--pane-answer').
+   (list :actions (if (memq (agent-workflow-run-state run) agent-workflow--ended)
+                      '((:label "Close" :prompt "close" :help "close this pane, as q: the run's over, nothing stops"))
+                    '((:label "Cancel" :prompt "cancel" :help "cancel the run (asked first)"))))))
 
 (defun agent-workflow--pane-step-name (step)
   "STEP of a job (a plist), as its checklist names it:
@@ -1084,11 +1110,11 @@ try 1 of 6: its try that failed, of all it may have)."
       (format "%s fixing it · try %d of %d" who tries (1+ (or (plist-get step :retries) 0))))))
 
 (defun agent-workflow--pane-graph (run)
-  "RUN's jobs as a graph, under its caption (flow, as the git's: branch):
+  "RUN's jobs as a graph, beside its checklist in its jobs' box:
 each a node, marked and coloured by its state (its round past 1 said), an
 arrow from each job to those needing it."
   (let ((specs (plist-get (agent-workflow-run-workflow run) :jobs)))
-    (list :id "graph" :type "graph" :caption "flow"
+    (list :id "graph" :type "graph"
           :nodes (mapcar (lambda (job)
                            (let* ((state (cdr job))
                                   (status (plist-get state :status))
@@ -1108,17 +1134,33 @@ arrow from each job to those needing it."
                           append (mapcar (lambda (need) (list need job)) (plist-get spec :needs))))))
 
 (defun agent-workflow--pane-jobs (run)
-  "RUN's checklist:
-its jobs, under their count (4 jobs · 1 done, as the git's: 3 commits).
+  "RUN's checklist: its jobs, in its jobs' box (its count its title's).
 Finished, it stays (its pane with it)."
   (list :id "jobs" :type "steps" :close :false
-        :caption (let ((all (length (agent-workflow-run-jobs run)))
-                       (done (cl-count-if (lambda (job) (eq (plist-get (cdr job) :status) 'done))
-                                          (agent-workflow-run-jobs run))))
-                   (concat (format "%d job%s" all (if (= all 1) "" "s"))
-                           (if (> done 0) (format " · %d done" done) "")))
         :steps (mapcar (lambda (job) (agent-workflow--pane-job run (car job) (cdr job)))
                        (agent-workflow-run-jobs run))))
+
+(defun agent-workflow--pane-jobs-title (run)
+  "RUN's jobs' box's title: Jobs, how many, how many done.
+Jobs · 3, none done; Jobs · 1 of 3 done; Jobs · 3 done."
+  (let ((all (length (agent-workflow-run-jobs run)))
+        (done (cl-count-if (lambda (job) (eq (plist-get (cdr job) :status) 'done))
+                           (agent-workflow-run-jobs run))))
+    (cond ((= done 0) (format "Jobs · %d" all))
+          ((= done all) (format "Jobs · %d done" all))
+          (t (format "Jobs · %d of %d done" done all)))))
+
+(defun agent-workflow--pane-jobs-box (run)
+  "RUN's jobs in a box (`agent-workflow--pane-jobs-title' its title):
+its checklist and its graph side by side, each half its width (one under
+the other where it's too narrow), then its rounds, if any, a line
+between."
+  (append (agent-workflow--pane-boxed
+           "jobs-box" (agent-workflow--pane-jobs-title run)
+           (list :id "jobs-row" :type "panel" :layout "row" :border :false :min-width 20
+                 :children (list (agent-workflow--pane-jobs run) (agent-workflow--pane-graph run)))
+           (agent-workflow--pane-rounds-element))
+          (list :dividers t)))
 
 ;; ====== DRAWING IT ======
 
@@ -1130,33 +1172,33 @@ made (not shown while it's drawn)."
     (with-current-buffer pane
       (agent-workflow--pane-draw-in run pane made))))
 
+(defun agent-workflow--pane-branch (run where)
+  "RUN's WHERE (`agent-workflow-run-where') as a box under its header.
+Titled with its branch (`agent-workflow--pane-git-title'): its way and its
+buttons, its commits and its files changed side by side (one under the
+other where it's too narrow), its worktree's removal, its base's note
+\(`agent-workflow--pane-git'); nil while it has no branch."
+  (when-let* ((title (agent-workflow--pane-git-title where)))
+    (pcase-let ((`(,git ,commits ,changes ,removal ,note) (agent-workflow--pane-git run where)))
+      (agent-workflow--pane-boxed
+       "branch" title git
+       (if (and commits changes)
+           (list :id "branch-row" :type "panel" :layout "row" :border :false :min-width 28
+                 :children (list commits changes))
+         (or commits changes))
+       removal note))))
+
 (defun agent-workflow--pane-show-where (run pane)
-  "RUN's git under its header in PANE (`agent-workflow--pane-git'):
-each element shown, or removed once it isn't, in their order (one coming
-after those after it, its commits after its files: those after it shown
-again)."
-  ;; A pane drawn before: its worktree's row, now git's buttons.
-  (when (agent-workflow--pane-has-p pane "where")
-    (agent-ui-remove "where" :canvas pane))
-  (let* ((ids '("git" "commits" "changes" "removal" "where-note"))
-         (elements (agent-workflow--pane-git run (agent-workflow-run-where run)))
-         ;; The canvas's own, shown, in the order they are.
-         (own (agent-workflow--pane-ids pane))
-         (shown (seq-filter (lambda (id) (member id ids)) own))
-         (wanted (cl-loop for id in ids for element in elements when element collect id))
-         ;; As they'd be: those shown staying in their places, new ones
-         ;; after them all.
-         (in-order (equal (append (seq-filter (lambda (key) (member key wanted)) shown)
-                                  (seq-remove (lambda (id) (member id shown)) wanted))
-                          wanted)))
-    (cl-loop for id in ids
-             for element in elements
-             do (cond (element
-                       ;; Out of order: those shown after its place again, after it.
-                       (when (and (not in-order) (member id own))
-                         (agent-ui-remove id :canvas pane))
-                       (agent-ui-show element :canvas pane))
-                      ((member id own) (agent-ui-remove id :canvas pane))))))
+  "RUN's branch's box under its header in PANE (`agent-workflow--pane-branch').
+Shown, or removed once it has none."
+  ;; A pane drawn before: its git's elements on their own, its worktree's row.
+  (dolist (id '("where" "git" "commits" "changes" "removal" "where-note"))
+    (when (agent-workflow--pane-has-p pane id)
+      (agent-ui-remove id :canvas pane)))
+  (if-let* ((box (agent-workflow--pane-branch run (agent-workflow-run-where run))))
+      (agent-ui-show box :canvas pane)
+    (when (agent-workflow--pane-has-p pane "branch")
+      (agent-ui-remove "branch" :canvas pane))))
 
 (defun agent-workflow--pane-where-tick ()
   "Where the work of each run not over with a pane is looked at again:
@@ -1200,13 +1242,11 @@ MADE: just made, nothing of it shown yet (see `agent-workflow--pane-draw')."
         (setq agent-workflow--pane-where-timer
               (run-at-time agent-workflow-pane-where-every agent-workflow-pane-where-every
                            #'agent-workflow--pane-where-tick)))
-      (agent-ui-show (agent-workflow--pane-graph run) :canvas pane :section "run")
-      (agent-ui-show (agent-workflow--pane-jobs run)
-                     :canvas pane :section "run")
-      (if-let* ((rounds (agent-workflow--pane-rounds-element)))
-          (agent-ui-show rounds :canvas pane :section "run")
-        (when (agent-workflow--pane-has-p pane "rounds" "run")
-          (agent-ui-remove "rounds" :canvas pane :section "run")))
+      ;; A pane drawn before: its graph, checklist and rounds on their own.
+      (dolist (id '("graph" "jobs" "rounds"))
+        (when (agent-workflow--pane-has-p pane id "run")
+          (agent-ui-remove id :canvas pane :section "run")))
+      (agent-ui-show (agent-workflow--pane-jobs-box run) :canvas pane :section "run")
       (agent-ui-section pane "run" :state (pcase (agent-workflow-run-state run)
                                             ('running 'running) ('waiting 'needs-you) ('queued 'waiting)
                                             ('done 'done) ((or 'cancelled 'failed) 'failed)))
@@ -1216,15 +1256,20 @@ MADE: just made, nothing of it shown yet (see `agent-workflow--pane-draw')."
 
 (defun agent-workflow--pane-show-notes (_run pane)
   "PANE's Notes (its agents' verdicts, a feed, each unfolding to its whole):
-its section once the first came, after Run and Needs you, before Log;
-those you unfolded kept so."
-  (let ((open (plist-get (and (agent-workflow--pane-has-p pane "notes" "notes")
+a box, Notes · how many, in its section once the first came, after Run
+and Needs you, before Log; those you unfolded kept so."
+  (let ((open (plist-get (and (agent-workflow--pane-has-p pane "notes-box" "notes")
                               (agent-ui-get "notes" :canvas pane :section "notes"))
                          :open)))
     (when-let* ((notes (agent-workflow--pane-notes-element open)))
       (unless (agent-workflow--pane-section-p pane "notes")
-        (agent-ui-section pane "notes" :title "Notes" :after (agent-workflow--pane-after-jobs)))
-      (agent-ui-show notes :canvas pane :section "notes"))))
+        (agent-ui-section pane "notes" :title "Notes" :divider nil :after (agent-workflow--pane-after-jobs)))
+      ;; A pane drawn before: its notes on their own.
+      (when (agent-workflow--pane-has-p pane "notes" "notes")
+        (agent-ui-remove "notes" :canvas pane :section "notes"))
+      (agent-ui-show (agent-workflow--pane-boxed "notes-box" (format "Notes · %d" (length (plist-get notes :steps)))
+                                               notes)
+                     :canvas pane :section "notes"))))
 
 (defun agent-workflow--pane-changed (run)
   "RUN changed: its pane drawn again, if it has one.

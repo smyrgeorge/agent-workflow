@@ -361,7 +361,7 @@ for a free agent, for you, or it's over)."
   "RUN's live boxes in PANE's Run section, a box each job running.
 
 RUN's live boxes in PANE's Run section, a box each job running
-\(`agent-workflow--pane-box'), at its bottom (under its jobs, Rounds), each
+\(`agent-workflow--pane-box'), at its bottom (under its jobs' box), each
 drawn again only once it changed; a job no longer running, its box gone.
 Its old sections of its jobs' agents (a pane drawn before): gone."
   (with-current-buffer pane
@@ -380,10 +380,10 @@ Its old sections of its jobs' agents (a pane drawn before): gone."
         (unless (assoc (car old) now)
           (when (agent-workflow--pane-has-p pane (plist-get (cdr old) :id) "run")
             (agent-ui-remove (plist-get (cdr old) :id) :canvas pane :section "run"))))
-      ;; At the Run section's bottom, under Rounds: one above it (Rounds
-      ;; came after it), they're all shown again, under it.
+      ;; At the Run section's bottom, under its jobs' box: one above it
+      ;; (the box came after it), they're all shown again, under it.
       (when-let* ((ids (agent-workflow--pane-ids pane "run"))
-                  (at (cl-position "rounds" ids :test #'equal))
+                  (at (cl-position "jobs-box" ids :test #'equal))
                   ((seq-some (lambda (box)
                                (when-let* ((place (cl-position (plist-get (cdr box) :id) ids :test #'equal)))
                                  (< place at)))

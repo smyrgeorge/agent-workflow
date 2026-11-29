@@ -45,6 +45,7 @@
 
 (declare-function agent-ui-key-id "agent-ui-canvas" (key))
 (declare-function agent-ui-key-section "agent-ui-canvas" (key))
+(declare-function agent-ui-quit "agent-ui-pane" ())
 
 (declare-function agent-shell-jump-to-latest-permission-button-row "agent-shell")
 (declare-function agent-shell-elicitation-jump-to-latest-form "agent-shell-elicitation")
@@ -335,7 +336,9 @@ can't be given: said, the question left as it was."
   (let* ((run agent-workflow--pane-run)
          (pane (current-buffer)))
     (cond ((equal key "git") (agent-workflow--pane-open-worktree run prompt))
-          ((equal key "run") (agent-workflow--pane-cancel run))
+          ((equal key "run") (if (equal prompt "close")
+                                 (agent-workflow--pane-close run pane)
+                               (agent-workflow--pane-cancel run)))
           ((equal key "commits") (agent-workflow--pane-show-commit run prompt))
           ((equal key "removal") (agent-workflow-keep-worktree run))
           ;; A job's live box: Show session, Show output (PROMPT: what, its job).
@@ -374,6 +377,18 @@ project)."
   (when (memq (agent-workflow-run-state run) agent-workflow--ended)
     (user-error "%s is over already" (agent-workflow-run-name run)))
   (agent-workflow-cancel-asked run :by "you, in its pane"))
+
+(defun agent-workflow--pane-close (run pane)
+  "RUN's PANE closed from its Close, RUN over: as q (`agent-ui-quit') does.
+Once the button's own command is done (it draws in its buffer still).
+Nothing stops; its branch, worktree and folder stay.  Not over: said."
+  (unless (memq (agent-workflow-run-state run) agent-workflow--ended)
+    (user-error "%s is not over: Cancel it first" (agent-workflow-run-name run)))
+  (run-at-time 0 nil (lambda ()
+                       (when (buffer-live-p pane)
+                         (if-let* ((window (get-buffer-window pane)))
+                             (with-selected-window window (agent-ui-quit))
+                           (kill-buffer pane))))))
 
 (defun agent-workflow--pane-open-worktree (run how)
   "RUN's worktree opened, HOW: worktree (Dired), magit (its status);

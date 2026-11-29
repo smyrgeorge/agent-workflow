@@ -924,7 +924,8 @@ deleted, its log saying so; its pane's where and status's too."
       (let ((where (agent-workflow-run-where run t)))
         (should (equal (plist-get where :branch) branch))
         (should (plist-get where :deleted))
-        (should (equal (agent-workflow--pane-git-line where) (format "⎇ %s   deleted, merged into %s" branch main)))
+        (should (equal (agent-workflow--pane-git-title where) (format "⎇ %s" branch)))
+        (should (equal (agent-workflow--pane-git-route where) (format "deleted, merged into %s" main)))
         ;; Its files and commits still: read up to its last commit, kept.
         (should (equal (mapcar (lambda (file) (plist-get file :path)) (plist-get where :files)) '("lexer.el")))
         (should (plist-get where :commits)))
@@ -1041,8 +1042,9 @@ once it's done."
         (let ((where (agent-workflow-run-where run t)))
           (should (plist-get where :checkout))
           (should (equal (plist-get where :own) 1))
-          (should (string-prefix-p (format "⎇ %s   your checkout, from " branch) (agent-workflow--pane-git-line where)))
-          (should (string-suffix-p " · 1 commit of its" (agent-workflow--pane-git-line where)))
+          (should (equal (agent-workflow--pane-git-title where) (format "⎇ %s · your checkout" branch)))
+          (should (string-prefix-p "from " (agent-workflow--pane-git-route where)))
+          (should (string-suffix-p " · 1 commit of its" (agent-workflow--pane-git-route where)))
           (should (equal (mapcar (lambda (file) (plist-get file :path)) (plist-get where :files)) '("here.txt")))
           (should (equal (mapcar #'cadr (plist-get where :commits)) '("here")))))
       ;; On a ticket: closed once done.
@@ -1098,7 +1100,7 @@ not committed, counted, not listed. Kept in its state.json."
             (should (equal (plist-get (car (plist-get where :files)) :status) 'added))
             (should (equal (mapcar #'cadr (plist-get where :commits)) '("fix-2.txt" "fix-1.txt")))
             (should (equal (plist-get where :uncommitted) 1))
-            (should (string-suffix-p " · 2 commits of its · 1 not committed" (agent-workflow--pane-git-line where))))
+            (should (string-suffix-p " · 2 commits of its · 1 not committed" (agent-workflow--pane-git-route where))))
           ;; Saved with its job, and read back.
           (agent-workflow--save-state run)
           (let* ((json (json-parse-string (with-temp-buffer
