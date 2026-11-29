@@ -1,0 +1,237 @@
+;;; agent-workflow-sidebar-tests.el --- Tests for Agent workflow: the runs under treemacs  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; agent-workflow-sidebar.el: the open runs of treemacs's projects under
+;; it, two lines a run; shown only while there are some and treemacs is
+;; (a run over: while its pane is open), gone after;
+;; RET or a click, a run's pane revealed (pane.el's `reveal': where it is,
+;; a window with it as a tab, else the frame's first window of your work).
+;; pane.el's `agent-workflow-pane-on-start': here, hidden, your own.
+
+;;; Code:
+
+(require 'agent-workflow-test-helper)
+(require 'tab-line)
+
+(defmacro agent-workflow-test-awt (name &rest body)
+  "BODY as `agent-workflow-test-awr''s, in one window of its own, treemacs
+standing in as `treemacs' (its window, when set; its projects the test's
+project, or `folders'); the runs under treemacs, their timer and hook,
+and every canvas gone after."
+  (declare (indent 1))
+  `(agent-workflow-test-awr ,name
+     (let ((treemacs nil)
+           (folders nil)
+           (agent-workflow-sidebar t))
+       (cl-letf (((symbol-function 'treemacs-get-local-window) (lambda () treemacs))
+                 ((symbol-function 'agent-workflow--sidebar-projects)
+                  (lambda (_frame) (and treemacs (or folders (list project))))))
+         (save-window-excursion
+           (delete-other-windows)
+           (unwind-protect (progn ,@body)
+             (agent-workflow--sidebar-cancel)
+             (remove-hook 'window-state-change-functions #'agent-workflow--sidebar-state-h)
+             (dolist (buffer (buffer-list))
+               (when (eq (buffer-local-value 'major-mode buffer) 'agent-workflow-sidebar-mode)
+                 (kill-buffer buffer)))
+             (dolist (buffer (agent-ui-canvases)) (kill-buffer buffer))))))))
+
+(defun agent-workflow-test-awt--treemacs ()
+  "A side window on the left standing in for treemacs's: its window."
+  (display-buffer-in-side-window (get-buffer-create " *treemacs stand-in*")
+                                 '((side . left) (slot . 0) (window-width . 30))))
+
+(defun agent-workflow-test-awt--shown ()
+  "The window showing the runs under treemacs in this frame, or nil."
+  (seq-find (lambda (window) (eq (window-frame window) (selected-frame)))
+            (agent-workflow--sidebar-windows)))
+
+;; ====== ITS LINES ======
+
+(ert-deftest agent-workflow-sidebar/a-run-in-two-lines ()
+  "A run in two lines, as wide as the window: its mark and name, its time
+at the right; a cell a job, how many done, what it's at. Waiting: ◆, what
+it waits for. The header line's tally."
+  (agent-workflow-test-awt "lines"
+    (let* ((issue (agent-workflow-test-awr--issue project "Lines"))
+           (run (agent-workflow-start-run project issue))
+           (lines (progn
+                    ;; Queued as it starts (○): its first job running.
+                    (should (string-prefix-p " ○" (car (agent-workflow--sidebar-run-lines run 34))))
+                    (should (agent-workflow-test-awr--wait
+                             (lambda () (eq (agent-workflow-test-awr--job run "build") 'running))))
+                    (mapcar #'substring-no-properties (agent-workflow--sidebar-run-lines run 34)))))
+      (should (= (length lines) 2))
+      (should (= (string-width (car lines)) 34))
+      (should (string-prefix-p (format " ● %s · feature" issue) (car lines)))
+      (should (string-match-p "[0-9]+s\\'" (car lines)))
+      (let ((jobs (length (agent-workflow-run-jobs run))))
+        (should (string-match-p (format "\\`   [■□]\\{%d\\} 0/%d · build\\'" jobs jobs) (cadr lines))))
+      (should (eq (get-text-property 0 'agent-workflow-run (car (agent-workflow--sidebar-run-lines run 34))) run))
+      (should (equal (substring-no-properties (agent-workflow--sidebar-tally (list run))) "● 1"))
+      (setq treemacs t)
+      (let ((agent-workflow--runs (list run)))
+        (should (string-match-p "\\` WORKFLOWS +● 1 \\'" (substring-no-properties (agent-workflow--sidebar-header)))))
+      (agent-workflow--set-state run 'waiting "build: its result waits for your OK")
+      (let ((lines (mapcar #'substring-no-properties (agent-workflow--sidebar-run-lines run 60))))
+        (should (string-prefix-p (format " ◆ %s · feature" issue) (car lines)))
+        (should (string-suffix-p "· build: its result waits for your OK" (cadr lines))))
+      (should (equal (substring-no-properties (agent-workflow--sidebar-tally (list run))) "◆ 1"))
+      (agent-workflow--cancel run)
+      (let ((lines (mapcar #'substring-no-properties (agent-workflow--sidebar-run-lines run 60))))
+        (should (string-prefix-p (format " ✗ %s · feature" issue) (car lines)))
+        (should (string-suffix-p "· cancelled" (cadr lines))))
+      (should (equal (substring-no-properties (agent-workflow--sidebar-tally (list run))) "✗ 1")))))
+
+;; ====== SHOWN, GONE ======
+
+(ert-deftest agent-workflow-sidebar/only-with-runs-and-treemacs ()
+  "Under treemacs only while there are runs not over and treemacs is shown:
+none before a run, its window as tall as its runs while one runs, gone
+once it's over (its windows' hook with it); none without treemacs, nor
+with the option off (M-x agent-workflow-toggle-sidebar: there and then)."
+  (agent-workflow-test-awt "shown"
+    (setq treemacs (agent-workflow-test-awt--treemacs))
+    (agent-workflow--sidebar-refresh)
+    (should-not (agent-workflow-test-awt--shown))
+    (let* ((issue (agent-workflow-test-awr--issue project "Shown"))
+           (run (agent-workflow-start-run project issue)))
+      (agent-workflow--sidebar-refresh)
+      (let ((window (agent-workflow-test-awt--shown)))
+        (should window)
+        (should (window-parameter window 'window-side))
+        (should (= (window-total-height window) (agent-workflow--sidebar-height 1)))
+        (should (string-match-p (regexp-quote (format "%s · feature" issue))
+                                (with-current-buffer (window-buffer window) (buffer-string))))
+        (should (memq #'agent-workflow--sidebar-state-h window-state-change-functions)))
+      ;; Treemacs hidden: gone; shown again: back.
+      (let ((saved treemacs))
+        (setq treemacs nil)
+        (agent-workflow--sidebar-refresh)
+        (should-not (agent-workflow-test-awt--shown))
+        (setq treemacs saved))
+      (agent-workflow--sidebar-refresh)
+      (should (agent-workflow-test-awt--shown))
+      (let ((agent-workflow-sidebar nil))
+        (agent-workflow--sidebar-refresh)
+        (should-not (agent-workflow-test-awt--shown)))
+      ;; Switched off there and then, back on.
+      (agent-workflow-toggle-sidebar)
+      (should-not agent-workflow-sidebar)
+      (should-not (agent-workflow-test-awt--shown))
+      (agent-workflow-toggle-sidebar)
+      (should agent-workflow-sidebar)
+      (should (agent-workflow-test-awt--shown))
+      ;; Over, its pane never opened: gone, no hook left.
+      (agent-workflow--cancel run)
+      (agent-workflow--sidebar-refresh)
+      (should-not (agent-workflow-test-awt--shown))
+      (should-not (memq #'agent-workflow--sidebar-state-h window-state-change-functions)))))
+
+(ert-deftest agent-workflow-sidebar/open-runs-of-its-project ()
+  "A run over stays under treemacs while its pane is open, its end shown
+(✗ cancelled); its pane closed (q), it goes, and with no run left the
+window with it. A run of a project treemacs doesn't show: not there."
+  (agent-workflow-test-awt "open"
+    (setq treemacs (agent-workflow-test-awt--treemacs))
+    (let* ((issue (agent-workflow-test-awr--issue project "Open"))
+           (run (agent-workflow-start-run project issue))
+           (pane (agent-workflow-pane run)))
+      ;; Another project's only, under treemacs: not there.
+      (setq folders (list (agent-workflow-test-tmp-file "elsewhere/")))
+      (agent-workflow--sidebar-refresh)
+      (should-not (agent-workflow-test-awt--shown))
+      (setq folders nil)
+      (agent-workflow--sidebar-refresh)
+      (should (agent-workflow-test-awt--shown))
+      ;; Over, its pane open: still there, as it ended.
+      (agent-workflow--cancel run)
+      (agent-workflow--sidebar-refresh)
+      (let ((window (agent-workflow-test-awt--shown)))
+        (should window)
+        (should (string-match-p (regexp-quote (format "✗ %s · feature" issue))
+                                (with-current-buffer (window-buffer window) (buffer-string)))))
+      ;; Its pane closed: soon gone, the window with it.
+      (kill-buffer pane)
+      (should (timerp agent-workflow--sidebar-timer))
+      (agent-workflow--sidebar-refresh)
+      (should-not (agent-workflow-test-awt--shown))
+      (should-not (memq #'agent-workflow--sidebar-state-h window-state-change-functions)))))
+
+;; ====== ITS PANE, REVEALED ======
+
+(ert-deftest agent-workflow-sidebar/its-pane-revealed ()
+  "RET or a click on a run: its pane where it's shown, that window
+selected; else the window with it as a tab, switched to it; else the
+first window of your work (not treemacs's, nor the runs')."
+  (agent-workflow-test-awt "reveal"
+    (let* ((issue (agent-workflow-test-awr--issue project "Reveal"))
+           (run (agent-workflow-start-run project issue))
+           (pane (agent-workflow-pane run))
+           (first (selected-window))
+           (second (split-window-right))
+           (other (get-buffer-create "*aws2 other*")))
+      (setq treemacs (agent-workflow-test-awt--treemacs))
+      (agent-workflow--sidebar-refresh)
+      (set-window-buffer first (get-buffer-create "*scratch*"))
+      (set-window-buffer second other)
+      ;; Hidden: in the first window of your work, selected; from the runs'.
+      (select-window (agent-workflow-test-awt--shown))
+      (agent-workflow--sidebar-go run)
+      (should (eq (selected-window) first))
+      (should (eq (window-buffer first) pane))
+      (should (eq (window-buffer second) other))
+      ;; Shown: that window selected.
+      (select-window second)
+      (agent-workflow--sidebar-go run)
+      (should (eq (selected-window) first))
+      ;; A tab of the second window's: there, switched to it.
+      (set-window-buffer first (get-buffer "*scratch*"))
+      (set-window-prev-buffers first nil)
+      (set-window-buffer second pane)
+      (set-window-buffer second other)
+      (with-current-buffer other (tab-line-mode 1))
+      (let ((tab-line-tabs-function #'tab-line-tabs-window-buffers))
+        (should (memq pane (agent-workflow--window-tabs second)))
+        (should-not (agent-workflow--window-tabs first))
+        (select-window first)
+        (agent-workflow--sidebar-go run))
+      (should (eq (selected-window) second))
+      (should (eq (window-buffer second) pane))
+      (should (eq (window-buffer first) (get-buffer "*scratch*")))
+      (kill-buffer other)
+      (agent-workflow--cancel run))))
+
+;; ====== A RUN'S PANE AS IT STARTS ======
+
+(ert-deftest agent-workflow-sidebar/its-pane-as-it-starts ()
+  "`agent-workflow-pane-on-start': hidden, its pane made in no window, not
+opening by itself (listed under treemacs); a function, called with the
+run; here (the default), in the window you're in."
+  (agent-workflow-test-awt "onstart"
+    (let* ((agent-workflow-pane-on-start 'hidden)
+           (mine (window-buffer (selected-window)))
+           (issue (agent-workflow-test-awr--issue project "Hidden"))
+           (run (car (car (agent-workflow-run-ticket (list issue) nil project))))
+           (pane (agent-workflow-run-pane run)))
+      (should (buffer-live-p pane))
+      (should-not (get-buffer-window pane t))
+      (should-not (buffer-local-value 'agent-workflow--pane-open pane))
+      (should (eq (window-buffer (selected-window)) mine))
+      (agent-workflow--cancel run))
+    (let* ((called nil)
+           (agent-workflow-pane-on-start (lambda (run) (push run called)))
+           (issue (agent-workflow-test-awr--issue project "Own"))
+           (run (car (car (agent-workflow-run-ticket (list issue) nil project)))))
+      (should (equal called (list run)))
+      (should-not (agent-workflow-run-pane run))
+      (agent-workflow--cancel run))
+    (let* ((issue (agent-workflow-test-awr--issue project "Here"))
+           (run (car (car (agent-workflow-run-ticket (list issue) nil project)))))
+      (should (eq (window-buffer (selected-window)) (agent-workflow-run-pane run)))
+      (agent-workflow--cancel run))))
+
+(provide 'agent-workflow-sidebar-tests)
+
+;;; agent-workflow-sidebar-tests.el ends here

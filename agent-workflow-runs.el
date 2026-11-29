@@ -154,10 +154,12 @@ By `agent-workflow-run-ticket' or `agent-workflow-run', and whether it
 was started from the shell (`agent-workflow-from-shell').")
 
 (defconst agent-workflow--run-handlers
-  '(agent-workflow--list-changed agent-workflow--pane-changed agent-workflow--needs-you-check
-    agent-workflow--watch-soon agent-workflow--budget-timer-soon agent-workflow--note-project)
+  '(agent-workflow--list-changed agent-workflow--pane-changed agent-workflow--sidebar-changed
+    agent-workflow--needs-you-check agent-workflow--watch-soon agent-workflow--budget-timer-soon
+    agent-workflow--note-project)
   "Its parts' own, called with a run that changed, first.
-The runs' list (list.el), its pane (pane.el), what needs you (log.el),
+The runs' list (list.el), its pane (pane.el), the runs under treemacs
+\(sidebar.el), what needs you (log.el),
 the watch (watch.el), its budget (budget.el), its project noted
 \(resume.el); then `agent-workflow-run-functions'.")
 

@@ -1,7 +1,7 @@
 name: ui-sample
 description: >-
-  Does nothing: three scripts that print a few lines and sleep, in your checkout (no worktree, no
-  branch), no agent, no ticket. A run to watch its pane with, while redesigning it.
+  Does nothing: three scripts that print a line every 2 seconds for 20 seconds, in your checkout (no
+  worktree, no branch), no agent, no ticket. A run to watch its pane with, while redesigning it.
 ticket: false
 runs-in: checkout
 
@@ -10,17 +10,17 @@ jobs:
     name: hello
     run: |
       echo "Nothing to do here."
-      for i in 1 2 3; do echo "warming up $i/3"; sleep 1; done
+      for i in $(seq 1 10); do echo "warming up $i/10"; sleep 2; done
 
   second:
     needs: first
     name: wait
     run: |
-      for i in 1 2 3 4 5 6; do echo "waiting $i/6"; sleep 1; done
+      for i in $(seq 1 10); do echo "waiting $i/10"; sleep 2; done
 
   third:
     needs: first
     name: look
     run: |
-      for i in 1 2 3 4; do echo "looking around $i/4"; sleep 1; done
+      for i in $(seq 1 10); do echo "looking around $i/10"; sleep 2; done
       echo "All good."

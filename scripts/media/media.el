@@ -22,6 +22,15 @@
 ;;              pane's Needs you, answered there: needs-you.png
 ;;   dry-run    a dry run of the feature starter, review sending the work
 ;;              back once: dry-run.png
+;;   sidebar    treemacs on the compiler project, a file open, and under
+;;              treemacs its open runs: demo-1 as in pane.png, a
+;;              workflow's own run, one waiting for you, one queued, one
+;;              done (its pane still open): sidebar.png
+;;   sidebar-pane  the same, demo-1 clicked there: its pane in the window
+;;              of your work: sidebar-pane.png
+;;
+;; The sidebar scenes need treemacs on the load-path (make media-deps
+;; clones it and what it needs); without it, they're skipped.
 ;;
 ;; Its progress, lines starting with "media:", go to stderr.
 
@@ -267,13 +276,19 @@ echo \"48 passed\""
 
 (defvar media--timer nil "What moves the pane's boxes on.")
 (defvar media--process nil "The e2e script, running.")
+(defvar agent-workflow--runs)
+(declare-function treemacs-display-current-project-exclusively "ext:treemacs")
+(declare-function treemacs-get-local-window "ext:treemacs-scope")
 
 (defun media--stop ()
-  "The scene's timer and script stopped."
+  "The scene's timer and script stopped, its runs forgotten."
   (when (timerp media--timer) (cancel-timer media--timer))
   (setq media--timer nil)
   (when (process-live-p media--process) (delete-process media--process))
-  (setq media--process nil))
+  (setq media--process nil)
+  (when agent-workflow--runs
+    (setq agent-workflow--runs nil)
+    (agent-workflow--sidebar-refresh)))
 
 (defun media--write (dir file text)
   "Write TEXT to FILE in DIR, its folders made."
@@ -328,9 +343,10 @@ Its folder and its base commit: (DIR . BASE)."
         (insert (json-serialize (append (list :t (format-time-string "%FT%T%z" (- now ago)) :ev event) data))
                 "\n")))))
 
-(defun media--run (project base jobs state &optional spent)
+(defun media--run (project base jobs state &optional spent since)
   "The scenes' run of PROJECT, its branch from BASE, its JOBS and STATE.
-SPENT: its cost so far (default 1.24 dollars)."
+SPENT: its cost so far (default 1.24 dollars); SINCE: when its running
+stretch began (its time goes on), else none."
   (let ((dir (file-name-as-directory
               (expand-file-name (concat ".agent-shell/agent-workflow/runs/" media--issue "/1") project))))
     (make-directory dir t)
@@ -338,7 +354,7 @@ SPENT: its cost so far (default 1.24 dollars)."
      :project project :issue media--issue :n 1 :dir dir :state state
      :workflow media--workflow
      :info '(:title "Lexer: strings with escapes" :type "feature")
-     :spent (list :cost (or spent 1.24) :tokens 0) :active 1080
+     :spent (list :cost (or spent 1.24) :tokens 0) :active 1080 :active-since since
      :base (list :branch "main" :commit base)
      :jobs jobs)))
 
@@ -437,6 +453,97 @@ SPENT: its cost so far (default 1.24 dollars)."
               (set-window-point right (line-beginning-position))))))
       (lambda () (agent-workflow--pane-section-p pane "needs-you")))))
 
+(defun media--demo-1 (project base)
+  "demo-1's run of PROJECT (its branch from BASE) as in pane.png: its test
+job's e2e script running, its docs agent at work.  Its run."
+  (let* ((now (float-time))
+         (session (get-buffer-create "*docs agent*"))
+         (process (let ((default-directory (agent-workflow-worktree-directory project media--issue)))
+                    (make-process :name "media-e2e" :buffer (generate-new-buffer " *media e2e*")
+                                  :command (list "sh" "-c" media--e2e)
+                                  :noquery t :connection-type 'pipe)))
+         (docs (agent-workflow-agent--make :project project :issue media--issue
+                                           :job "docs" :definition "docs" :buffer session))
+         (run (media--run project base
+                          (list (cons "build" (list :status 'done :round 1 :outcome "done"))
+                                (cons "test" (list :status 'running :step 2 :round 1 :process process
+                                                   :tries '((0 . 1) (1 . 2) (2 . 1))))
+                                (cons "docs" (list :status 'running :step 0 :round 1 :agent docs))
+                                (cons "review" (list :status 'pending))
+                                (cons "merge" (list :status 'pending)))
+                          'running nil now)))
+    (setq media--process process)
+    (with-current-buffer session
+      (setq-local agent-shell--state media--session-state))
+    (puthash docs (list :turn (- now 64) :count 3
+                        :actions (list '("t3" "read" "Read docs/strings.md")
+                                       '("t2" "search" "Search \"escape\" in docs/")
+                                       '("t1" "read" "Read src/lexer.el")))
+             agent-workflow--pane-activity)
+    (media--journal-file (agent-workflow-run-dir run) now media--journal)
+    run))
+
+(defun media--other-runs (project)
+  "Four more runs of PROJECT, as the sidebar shows them: a workflow's own,
+running; a bug's, waiting for your OK; a chore's, queued; another done,
+its pane still open."
+  (let ((now (float-time)))
+    (list (agent-workflow-run--make
+           :project project :issue "ui-sample" :n 2 :state 'running :active 3 :active-since now
+           :workflow '(:name "ui-sample" :ticketless t)
+           :jobs (list (cons "first" (list :status 'done)) (cons "second" (list :status 'running))
+                       (cons "third" (list :status 'running))))
+          (agent-workflow-run--make
+           :project project :issue "demo-2" :n 1 :state 'waiting :active 552
+           :why "review: its result waits for your OK"
+           :workflow '(:name "bugfix")
+           :jobs (list (cons "reproduce" (list :status 'done)) (cons "fix" (list :status 'done))
+                       (cons "review" (list :status 'waiting)) (cons "merge" (list :status 'pending))))
+          (agent-workflow-run--make
+           :project project :issue "demo-3" :n 1 :state 'queued :active 0
+           :why "waiting for an agent: 3 of 3 work"
+           :workflow '(:name "quick")
+           :jobs (list (cons "build" (list :status 'pending)) (cons "review" (list :status 'pending))
+                       (cons "merge" (list :status 'pending))))
+          (agent-workflow-run--make
+           :project project :issue "demo-4" :n 1 :state 'done :active 734
+           :pane (get-buffer-create " *media demo-4 pane*")
+           :workflow '(:name "quick")
+           :jobs (list (cons "build" (list :status 'done)) (cons "review" (list :status 'done))
+                       (cons "merge" (list :status 'done)))))))
+
+(defun media--sidebar (reveal)
+  "Treemacs on the compiler project, src/lexer.el open, the runs under
+treemacs; REVEAL: demo-1 clicked there, its pane shown."
+  (pcase-let* ((`(,project . ,base) (media--project "compiler-runs"))
+               (demo (media--demo-1 project base)))
+    (find-file (expand-file-name "src/lexer.el" project))
+    (let ((treemacs-persist-file (expand-file-name "treemacs-persist" media-tmp)))
+      (treemacs-display-current-project-exclusively))
+    (select-window (get-buffer-window (get-file-buffer (expand-file-name "src/lexer.el" project))))
+    (setq agent-workflow--runs (cons demo (media--other-runs project)))
+    (agent-workflow--sidebar-refresh)
+    (when reveal
+      (with-current-buffer (agent-workflow--sidebar-buffer)
+        (goto-char (point-min))
+        (agent-workflow--sidebar-go demo))
+      (setq media--timer (run-at-time 1 1 #'media--tick demo (agent-workflow-run-pane demo))))
+    (lambda ()
+      (and (agent-workflow--sidebar-windows)
+           (or (not reveal)
+               (when-let* ((box (condition-case nil
+                                    (agent-ui-get "now-test" :canvas (agent-workflow-run-pane demo) :section "run")
+                                  (error nil))))
+                 (>= (length (plist-get box :lines)) 6)))))))
+
+(defun media-sidebar ()
+  "The runs under treemacs, as you edit a file."
+  (media--sidebar nil))
+
+(defun media-sidebar-pane ()
+  "The runs under treemacs, demo-1 clicked: its pane in the window of your work."
+  (media--sidebar t))
+
 (defun media-dry-run ()
   "A dry run of the feature starter, review sending the work back once."
   (pcase-let* ((`(,project . ,_) (media--project "compiler-dry"))
@@ -459,11 +566,16 @@ SPENT: its cost so far (default 1.24 dollars)."
            (make-directory media-out t)
            (media--setup)
            (dolist (scene (or (split-string (or (getenv "MEDIA_SCENES") "") " " t)
-                              '("pane" "needs-you" "dry-run")))
+                              '("pane" "needs-you" "dry-run" "sidebar" "sidebar-pane")))
              (pcase scene
                ("pane" (media-still "pane" #'media-pane))
                ("needs-you" (media-still "needs-you" #'media-needs-you '(1200 . 700)))
                ("dry-run" (media-still "dry-run" #'media-dry-run '(1200 . 620)))
+               ((or "sidebar" "sidebar-pane")
+                (if (not (require 'treemacs nil t))
+                    (media--say "%s: skipped, no treemacs on the load-path (make media-deps)" scene)
+                  (media-still scene (if (equal scene "sidebar") #'media-sidebar #'media-sidebar-pane)
+                               '(1200 . 700))))
                (_ (media--say "no scene %s" scene))))
            (kill-emacs 0))
        (error (media--say "error: %s" (error-message-string err))

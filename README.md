@@ -27,7 +27,8 @@ tools, rules and instructions a Markdown file. Emacs is the engine. Each run has
 - **A worktree and a branch per issue.** Jobs that edit take it one at a time; jobs that only read work on a snapshot,
   beside them.
 - **A pane per run**: its state, time and cost, its branch and commits, its jobs as a graph and a checklist, a live box
-  per job at work, what it needs from you (answered there), its agents' notes, its log.
+  per job at work, what it needs from you (answered there), its agents' notes, its log. **Under treemacs**, the project's
+  open runs: each with its progress or how it ended, a click away from its pane.
 - **Guards**: loops counted, a round that changed nothing caught, budgets of cost, tokens and time, a reset branch
   noticed.
 - **Runs come back** after Emacs restarts. Continue them, pause, cancel, or send a run back to a job with a note.
@@ -95,9 +96,9 @@ take no ticket: `M-x agent-workflow-run`, or `agent-workflow run --workflow NAME
   reads, what disagrees fixed by the docs agent, a script ([`docs-only.sh`](.agent-workflow/scripts/docs-only.sh))
   sending back any change that isn't documentation, then a review and a merge. Its fix and review run only when the
   check reports drift (an `if:` on an outcome).
-- [`ui-sample`](.agent-workflow/workflows/ui-sample.yml): does nothing. Three scripts that print a few lines and
-  sleep, one then two at once, in your checkout (`runs-in: checkout`: no worktree, no branch), and no agent: a run
-  of about 10 seconds, to look at its pane.
+- [`ui-sample`](.agent-workflow/workflows/ui-sample.yml): does nothing. Three scripts that print a line every 2
+  seconds for 20 seconds, one then two at once, in your checkout (`runs-in: checkout`: no worktree, no branch), and no
+  agent: a run of about 40 seconds, to look at its pane.
 
 ## Screenshots
 
@@ -108,6 +109,33 @@ A run's pane as it runs: its jobs, a live box per job at work, its agents' notes
 | Waiting for you | A dry run |
 |---|---|
 | ![A run waiting for your approval, answered in its pane](docs/images/needs-you.png) | ![A dry run's buffer: wave by wave, what would run, what would be sent back, how it ends](docs/images/dry-run.png) |
+
+### Runs under treemacs
+
+While [treemacs](https://github.com/Alexander-Miller/treemacs) is shown, a small window under it lists the open runs
+of its project, each with its progress: its state (● running, ◆ needs you, ○ queued; ✓ done, ✗ failed, ✗ cancelled),
+its time, a cell per job coloured by its state, and what it's at. A run is open while it isn't over, and once it's
+over while its pane is open: close its pane and it goes. `RET` or a click on a run shows its pane: the window already
+showing it, else the window that has it as a tab, else the first window of your work. Once no run is open, the window
+goes.
+
+| As you work | A run clicked: its pane |
+|---|---|
+| ![Treemacs, a file open, and under treemacs five runs: two running, one needing you, one queued, one done](docs/images/sidebar.png) | ![The same, demo-1 clicked under treemacs: its pane in the window of your work](docs/images/sidebar-pane.png) |
+
+Two options set how it behaves:
+
+```elisp
+;; How a run started from Emacs shows its pane: `here' (the default) in the
+;; window you're in; `hidden' in none, listed under treemacs only (it doesn't
+;; open by itself, even when its run needs you); or a function of yours,
+;; called with the run.
+(setq agent-workflow-pane-on-start 'hidden)
+
+;; The runs under treemacs: on by default. nil turns them off;
+;; M-x agent-workflow-toggle-sidebar switches them there and then.
+(setq agent-workflow-sidebar nil)
+```
 
 ## Requirements
 

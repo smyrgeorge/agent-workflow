@@ -59,6 +59,7 @@
   (require 'agent-workflow-pane-answer)
   (require 'agent-workflow-pane-boxes)
   (require 'agent-workflow-list)
+  (require 'agent-workflow-sidebar)
   (require 'agent-workflow-dry)
   (require 'agent-workflow-check)
   (require 'agent-workflow-request))

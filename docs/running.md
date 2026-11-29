@@ -12,6 +12,7 @@ whichever way they were started, and keeps each one's journal.
 | `M-x agent-workflow-run-task` | Run a workflow on a task you type ([below](#on-a-task)) |
 | `M-x agent-workflow-run` | Run a workflow that takes no ticket ([below](#without-a-ticket)) |
 | `M-x agent-workflow-list` | The project's runs ([The runs' list](#the-runs-list)) |
+| `M-x agent-workflow-toggle-sidebar` | Show or hide the runs under treemacs ([Under treemacs](#under-treemacs)) |
 | `agent-workflow run ISSUE...` | Start runs from the shell, each issue with its own workflow (`--workflow NAME`: with that one) |
 | `agent-workflow run --task TEXT` | Start a run on a task from the shell (`-`: its text from stdin) |
 
@@ -285,6 +286,9 @@ shows ✓ done.
 - A pane that's open (its run started from Emacs, or you looked) comes back into a window by itself when its run needs
   you, if its window was closed: another window, not the one you're in.
 - A run started from the shell gets its pane when you look.
+- `agent-workflow-pane-on-start` says how a run started from Emacs shows its pane: `here`, in the window you're in (the
+  default); `hidden`, in no window, listed [under treemacs](#under-treemacs) only, and not opening by itself even when
+  its run needs you; or a function of yours, called with the run.
 
 ### The runs' list
 
@@ -298,6 +302,36 @@ runs as they change.
 | `RET` | Open the run's pane, in the list's window (a window already showing it is selected instead) |
 | `g` | Read the runs again |
 | `q` | Close the list |
+
+### Under treemacs
+
+While [treemacs](https://github.com/Alexander-Miller/treemacs) is shown, a small window under it lists the open runs of
+the projects it shows. A run is open while it isn't over (queued, running or waiting for you, its pane open or not, one
+started from the shell too), and once it's over while its pane is open: close its pane (`q`) and it goes. No open run
+left, or treemacs hidden, and the window goes too. Each frame has its own, for the projects its treemacs shows (a Doom
+workspace's). Two lines a run:
+
+```text
+ WORKFLOWS                  ● 1  ◆ 1  ✓ 1
+ ● ui-sample · run 2                     12s
+   ■■□ 1/3 · second, third
+ ◆ demo-a1b · feature                 4m 10s
+   ■■■□ 3/4 · review: its result waits for your OK
+ ✓ demo-c3d · quick                  12m 14s
+   ■■■ 3/3 · done
+```
+
+- Its state's mark: ● running, ◆ needs you, ○ queued; once it's over, ✓ done, ✗ failed, ✗ cancelled (muted). Its
+  name, its time at the right. The header counts them by state.
+- A cell a job, in its workflow's order, coloured by its state (done, running, needs you, failed; □ not yet), how many
+  are done, then what it's at: the jobs working, what it waits for, or how it ended.
+- `RET` or a click on a run shows its pane: the window already showing it, else the window that has it as a tab (Emacs's
+  tab line), else the first window of your work (not treemacs's, nor a side window's). A click on its header opens the
+  runs' list.
+- It's as tall as its runs, `agent-workflow-sidebar-runs` (6) at most, then they scroll. Under agent-workspace's crew,
+  if that's shown too.
+- It's on by default. `agent-workflow-sidebar` set to nil: never; `M-x agent-workflow-toggle-sidebar` switches it there
+  and then.
 
 ## What a run asks you
 

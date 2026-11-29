@@ -5,10 +5,12 @@
 # scripts/media/media.el for the scenes.
 #
 #   scripts/media.sh                    every scene
-#   scripts/media.sh pane dry-run       those named (pane, needs-you, dry-run)
+#   scripts/media.sh pane dry-run       those named (pane, needs-you, dry-run,
+#                                       sidebar, sidebar-pane)
 #
 # Needs macOS (screencapture), git, and the dependencies in .deps/ (make
-# deps; make media-deps adds doom-themes, the screenshots' theme). The
+# deps; make media-deps adds doom-themes, the screenshots' theme, and
+# treemacs with what it needs, for the runs under it). The
 # terminal running it needs the Screen Recording permission (System Settings
 # > Privacy & Security > Screen & System Audio Recording); macOS asks for it
 # the first time.
@@ -34,6 +36,8 @@ esac
 
 load_path=(-L "$ROOT")
 for dep in "$DEPS"/*/; do load_path+=(-L "${dep%/}"); done
+# treemacs's Lisp is in its src/elisp (make media-deps).
+if [ -d "$DEPS/treemacs/src/elisp" ]; then load_path+=(-L "$DEPS/treemacs/src/elisp"); fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/agent-workflow-media.XXXXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT

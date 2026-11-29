@@ -190,6 +190,35 @@ cap."
 Its Log shows the last few, scrolling back through these."
   :type 'natnum)
 
+(defcustom agent-workflow-pane-on-start 'here
+  "How a run started from Emacs shows its pane.
+`here': in the window you're in.  `hidden': made, in no window: the runs
+under treemacs list it (`agent-workflow-sidebar'), RET or a click there
+shows it; it doesn't open by itself, not even when its run needs you.
+A function: called with the run, to show its pane your way
+\(`agent-workflow-pane')."
+  :type '(choice (const :tag "In the window you're in" here)
+                 (const :tag "Hidden: listed under treemacs" hidden)
+                 (function :tag "Your own, called with the run")))
+
+(defcustom agent-workflow-sidebar t
+  "Non-nil: the open runs under treemacs, in a window of their own.
+A run of a project treemacs shows is open while it isn't over, and once
+it's over while its pane is open.  Only while there are some and
+treemacs is shown: each its state (how it ended too), its name, its
+time, a cell per job and what it's at; RET or a click shows its pane.
+\[agent-workflow-toggle-sidebar] switches it, there and then."
+  :type 'boolean
+  :set (lambda (symbol value)
+         (set-default-toplevel-value symbol value)
+         ;; Its parts loaded: shown or gone, now.
+         (when (fboundp 'agent-workflow--sidebar-refresh)
+           (agent-workflow--sidebar-refresh))))
+
+(defcustom agent-workflow-sidebar-runs 6
+  "How many runs the runs under treemacs show at once; more scroll."
+  :type 'natnum)
+
 ;; WHAT AN AGENT IS TOLD
 (defcustom agent-workflow-system-prompt t
   "Non-nil: sessions are told of agent workflows in their system prompt.
@@ -313,11 +342,13 @@ What you run from the shell, and what an agent runs to end its step.")
                    agent-workflow-list agent-workflow-check agent-workflow-dry-run agent-workflow-continue
                    agent-workflow-cancel agent-workflow-pause agent-workflow-unpause
                    agent-workflow-approve agent-workflow-reject agent-workflow-back
-                   agent-workflow-confirm agent-workflow-watch agent-workflow-remove-worktree))
+                   agent-workflow-confirm agent-workflow-watch agent-workflow-remove-worktree
+                   agent-workflow-toggle-sidebar))
   (autoload command "agent-workflow-parts" nil t))
 ;; Those this file calls, for the byte-compiler (the autoloads above are made
 ;; as it loads).
 (declare-function agent-workflow-restore-all "agent-workflow-resume" ())
+(declare-function agent-workflow--sidebar-refresh "agent-workflow-sidebar" ())
 (declare-function agent-workflow--quit-h "agent-workflow-pool" ())
 (declare-function agent-workflow-issue-affixes "agent-workflow-queue" (info statuses))
 (declare-function agent-workflow--turn-tokens "agent-workflow-budget" (&rest args))

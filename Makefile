@@ -32,9 +32,20 @@ deps:
 	@test -d $(DEPS_DIR)/vertico || git clone --depth 1 https://github.com/minad/vertico $(DEPS_DIR)/vertico
 	@test -d $(DEPS_DIR)/orderless || git clone --depth 1 https://github.com/oantolin/orderless $(DEPS_DIR)/orderless
 
-# The screenshots' theme (scripts/media.sh).
+# The screenshots' theme, and treemacs with what it needs (the runs under
+# it), for scripts/media.sh.
 media-deps: deps
 	@test -d $(DEPS_DIR)/doom-themes || git clone --depth 1 https://github.com/doomemacs/themes $(DEPS_DIR)/doom-themes
+	@test -d $(DEPS_DIR)/treemacs || git clone --depth 1 https://github.com/Alexander-Miller/treemacs $(DEPS_DIR)/treemacs
+	@test -d $(DEPS_DIR)/dash || git clone --depth 1 https://github.com/magnars/dash.el $(DEPS_DIR)/dash
+	@test -d $(DEPS_DIR)/s || git clone --depth 1 https://github.com/magnars/s.el $(DEPS_DIR)/s
+	@test -d $(DEPS_DIR)/ht || git clone --depth 1 https://github.com/Wilfred/ht.el $(DEPS_DIR)/ht
+	@test -d $(DEPS_DIR)/pfuture || git clone --depth 1 https://github.com/Alexander-Miller/pfuture $(DEPS_DIR)/pfuture
+	@test -d $(DEPS_DIR)/ace-window || git clone --depth 1 https://github.com/abo-abo/ace-window $(DEPS_DIR)/ace-window
+	@test -d $(DEPS_DIR)/avy || git clone --depth 1 https://github.com/abo-abo/avy $(DEPS_DIR)/avy
+	@test -d $(DEPS_DIR)/hydra || git clone --depth 1 https://github.com/abo-abo/hydra $(DEPS_DIR)/hydra
+	@test -d $(DEPS_DIR)/cfrs || git clone --depth 1 https://github.com/Alexander-Miller/cfrs $(DEPS_DIR)/cfrs
+	@test -d $(DEPS_DIR)/posframe || git clone --depth 1 https://github.com/tumashu/posframe $(DEPS_DIR)/posframe
 
 # Every file byte-compiled, a warning an error.
 compile:

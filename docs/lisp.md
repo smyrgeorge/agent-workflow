@@ -99,7 +99,7 @@ the commands do.
 
 | Function | What it does |
 |---|---|
-| `(agent-workflow-pane RUN &optional SHOW)` | RUN's pane, made (drawn from its state, journal and log) if it has none: an Agent UI canvas buffer. SHOW: shown if it's in no window, in another window, and opening by itself from now on when its run needs you; `select`: its window selected too; `here`: in the selected window, as when you open it (a window of its frame already showing it is selected instead). |
+| `(agent-workflow-pane RUN &optional SHOW)` | RUN's pane, made (drawn from its state, journal and log) if it has none: an Agent UI canvas buffer. SHOW: shown if it's in no window, in another window, and opening by itself from now on when its run needs you; `select`: its window selected too; `here`: in the selected window, as when you open it (a window of its frame already showing it is selected instead); `reveal`: where it is, else in the window with it as a tab, else in the frame's first window of your work, selected (as from under treemacs). |
 
 ## Trackers
 

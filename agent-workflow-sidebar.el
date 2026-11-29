@@ -1,0 +1,433 @@
+;;; agent-workflow-sidebar.el --- The runs not over, under treemacs  -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Yorgos S.
+
+;; Author: Yorgos S.  <https://github.com/smyrgeorge>
+;; Assisted-by: Claude:claude-opus-5-5
+;; URL: https://github.com/smyrgeorge/agent-workflow
+
+;; This file is not part of GNU Emacs.
+
+;; This program is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+
+;; This program is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+
+;; The open runs of the projects treemacs shows, under it.  Without
+;; treemacs: nothing.
+;;
+;; THE RUNS UNDER TREEMACS
+;; A run of a project treemacs shows (its workspace's) is open while it
+;; isn't over (queued, running, waiting for you: its pane open or not, a
+;; run from the shell's too), and once it's over while its pane is open: it
+;; goes once you close it (q).  While a frame shows treemacs and it has open
+;; runs (`agent-workflow-sidebar' on), a side window under treemacs's (as
+;; wide as it, one column of side windows; under agent-workspace's crew if
+;; it's there) shows them, two lines a run:
+;;
+;;    ● ui-sample · run 2         12s
+;;      ■■□ 1/3 · second, third
+;;
+;; its state's mark (● running, ◆ needs you, ○ queued; over, ✓ done, ✗
+;; failed, ✗ cancelled) and its name, its time at the right; then a cell a
+;; job, in its workflow's order, coloured by its state (done, running,
+;; needs you, failed; □ not yet), how many are done, and what it's at: its
+;; jobs working, what it waits for, how it ended.  Its header line:
+;; WORKFLOWS, and how many there are in each state (● 2  ◆ 1  ✓ 1).  As tall
+;; as its runs, `agent-workflow-sidebar-runs' at most (then they scroll).
+;; Each frame its own, for the projects its treemacs shows.  No open run
+;; left (each over and its pane closed), treemacs hidden: gone.
+;;
+;; RET or a click on a run: its pane, revealed (`agent-workflow-pane',
+;; `reveal'): the window showing it, else the one with it as a tab, else
+;; the frame's first window showing what you work on.  A click on its
+;; header: the runs' list.
+;;
+;; Drawn again as runs change and their panes close (a few times a second
+;; at most), and each second while it shows a run not over (their times);
+;; whether it's shown is worked out then and, while there are open runs or
+;; it's shown, as a frame's windows change (treemacs shown or hidden, a
+;; workspace switched): no hook nor timer otherwise.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'seq)
+(require 'subr-x)
+(require 'agent-ui-core)
+(require 'agent-workflow)
+(require 'agent-workflow-runs)
+(require 'agent-workflow-queue)
+(require 'agent-workflow-budget)
+(require 'agent-workflow-pane)
+
+(require 'agent-workflow-list)
+
+(declare-function treemacs-get-local-window "ext:treemacs-scope")
+(declare-function treemacs-current-workspace "ext:treemacs-scope")
+(declare-function treemacs-workspace->projects "ext:treemacs-core-utils")
+(declare-function treemacs-project->path "ext:treemacs-core-utils")
+
+;; ====== VARIABLES ======
+
+(defvar-keymap agent-workflow-sidebar-mode-map
+  :doc "Keys of the runs under treemacs."
+  "RET" #'agent-workflow-sidebar-open
+  "<return>" #'agent-workflow-sidebar-open
+  "<mouse-1>" #'agent-workflow-sidebar-click
+  "<header-line> <mouse-1>" #'agent-workflow-sidebar-click)
+
+(defconst agent-workflow--sidebar-name " *agent-workflow runs*"
+  "The runs under treemacs: their buffers' name (a frame's each).")
+
+(defvar-local agent-workflow--sidebar-frame nil
+  "Under treemacs: the frame whose runs it shows.")
+
+(defvar agent-workflow--sidebar-timer nil
+  "The runs under treemacs: their next drawing.")
+
+(define-derived-mode agent-workflow-sidebar-mode special-mode "Runs"
+  "The open runs, under treemacs (see THE RUNS UNDER TREEMACS)."
+  (setq-local truncate-lines t
+              mode-line-format nil
+              tab-line-exclude t
+              cursor-in-non-selected-windows nil
+              header-line-format '(:eval (agent-workflow--sidebar-header))))
+
+;; ====== ITS RUNS ======
+
+(defun agent-workflow--sidebar-over-p (run)
+  "Whether RUN is over: done, failed, cancelled."
+  (memq (agent-workflow-run-state run) agent-workflow--ended))
+
+(defun agent-workflow--sidebar-open-p (run)
+  "Whether RUN is open: not over, or over with its pane open."
+  (or (not (agent-workflow--sidebar-over-p run))
+      (agent-workflow--pane-live run)))
+
+(defun agent-workflow--sidebar-projects (frame)
+  "The folders treemacs shows in FRAME: its workspace's projects'."
+  (with-selected-frame frame
+    (when-let* ((window (ignore-errors (treemacs-get-local-window))))
+      (with-current-buffer (window-buffer window)
+        (ignore-errors
+          (mapcar #'treemacs-project->path (treemacs-workspace->projects (treemacs-current-workspace))))))))
+
+(defun agent-workflow--sidebar-of-p (run folders)
+  "Whether RUN's project is one of FOLDERS', or holds one."
+  (let ((project (file-name-as-directory (file-truename (agent-workflow-run-project run)))))
+    (seq-some (lambda (folder)
+                (let ((folder (file-name-as-directory (file-truename folder))))
+                  (or (string-prefix-p folder project) (string-prefix-p project folder))))
+              folders)))
+
+(defun agent-workflow--sidebar-runs (&optional frame)
+  "The open runs under treemacs in FRAME (default: this one's).
+Those of the projects its treemacs shows, as they were started."
+  (when-let* ((folders (agent-workflow--sidebar-projects (or frame (selected-frame)))))
+    (seq-filter (lambda (run) (and (agent-workflow--sidebar-open-p run)
+                                   (agent-workflow--sidebar-of-p run folders)))
+                agent-workflow--runs)))
+
+(defun agent-workflow--sidebar-mark (run)
+  "RUN's mark and its face, by its state.
+● running, ◆ needs you, ○ queued; over, ✓ done, ✗ failed, ✗ cancelled."
+  (pcase (agent-workflow-run-state run)
+    ('waiting (cons "◆" (agent-ui-face "warning")))
+    ('queued (cons "○" (agent-ui-face "muted")))
+    ('done (cons "✓" (agent-ui-face "success")))
+    ('failed (cons "✗" (agent-ui-face "error")))
+    ('cancelled (cons "✗" (agent-ui-face "muted")))
+    (_ (cons "●" (agent-ui-face "accent")))))
+
+(defun agent-workflow--sidebar-cell (status)
+  "A job's cell, by its STATUS: ■ in its colour, □ not yet."
+  (pcase status
+    ((or 'done 'skipped) (propertize "■" 'face (agent-ui-face (if (eq status 'done) "success" "muted"))))
+    ('running (propertize "■" 'face (agent-ui-face "accent")))
+    ('waiting (propertize "■" 'face (agent-ui-face "warning")))
+    ((or 'failed 'cancelled) (propertize "■" 'face (agent-ui-face "error")))
+    (_ (propertize "□" 'face (agent-ui-face "muted")))))
+
+(defun agent-workflow--sidebar-doing (run)
+  "What RUN is at, in a few words.
+What it waits for, its jobs working, or how it ended."
+  (pcase (agent-workflow-run-state run)
+    ('waiting (or (agent-workflow-run-why run) "needs you"))
+    ('done "done")
+    ('cancelled "cancelled")
+    ('failed (or (agent-workflow-run-why run) "failed"))
+    (state (let ((working (mapcar #'car (agent-workflow--status-of run 'running))))
+             (cond (working (string-join working ", "))
+                   ((eq state 'queued) (or (agent-workflow-run-why run) "queued"))
+                   (t ""))))))
+
+(defun agent-workflow--sidebar-tally (runs)
+  "RUNS counted by state, each count after its mark: ● 2  ◆ 1  ✓ 1.
+Running, needing you, queued, done, failed or cancelled; as narrow as
+treemacs."
+  (let* ((count (lambda (&rest states)
+                  (cl-count-if (lambda (run) (memq (agent-workflow-run-state run) states)) runs)))
+         (waiting (funcall count 'waiting))
+         (queued (funcall count 'queued))
+         (done (funcall count 'done))
+         (failed (funcall count 'failed))
+         (ended (funcall count 'failed 'cancelled))
+         (running (- (length runs) waiting queued done ended)))
+    (string-join
+     (delq nil (list (and (> running 0) (propertize (format "● %d" running) 'face (agent-ui-face "accent")))
+                     (and (> waiting 0) (propertize (format "◆ %d" waiting) 'face (agent-ui-face "warning")))
+                     (and (> queued 0) (propertize (format "○ %d" queued) 'face (agent-ui-face "muted")))
+                     (and (> done 0) (propertize (format "✓ %d" done) 'face (agent-ui-face "success")))
+                     (and (> ended 0) (propertize (format "✗ %d" ended)
+                                                  'face (agent-ui-face (if (> failed 0) "error" "muted"))))))
+     "  ")))
+
+;; ====== DRAWING IT ======
+
+(defun agent-workflow--sidebar-line (left right width)
+  "LEFT, then RIGHT at the right of WIDTH columns; LEFT cut to leave it room."
+  (let* ((room (max 1 (- width (string-width right) 1)))
+         (left (truncate-string-to-width left room nil nil "…")))
+    (concat left (make-string (max 1 (- width (string-width left) (string-width right))) ?\s) right)))
+
+(defun agent-workflow--sidebar-run-lines (run width)
+  "RUN's two lines, WIDTH columns wide, RUN on each (`agent-workflow-run')."
+  (let* ((mark (agent-workflow--sidebar-mark run))
+         (jobs (agent-workflow-run-jobs run))
+         (done (cl-count-if (lambda (job) (memq (plist-get (cdr job) :status) '(done skipped))) jobs))
+         (doing (agent-workflow--sidebar-doing run))
+         (first (agent-workflow--sidebar-line
+                 (concat " " (propertize (car mark) 'face (cdr mark)) " " (agent-workflow-run-name run))
+                 (propertize (agent-ui-format-duration (plist-get (agent-workflow-run-spent-now run) :time))
+                             'face 'shadow)
+                 width))
+         (second (truncate-string-to-width
+                  (concat "   "
+                          (mapconcat (lambda (job) (agent-workflow--sidebar-cell (plist-get (cdr job) :status)))
+                                     jobs "")
+                          (propertize (format " %d/%d" done (length jobs)) 'face 'shadow)
+                          (if (string-empty-p doing) ""
+                            (concat (propertize " · " 'face 'shadow)
+                                    (pcase (agent-workflow-run-state run)
+                                      ('waiting (propertize doing 'face (agent-ui-face "warning")))
+                                      ('failed (propertize doing 'face (agent-ui-face "error")))
+                                      ((or 'done 'cancelled) (propertize doing 'face 'shadow))
+                                      (_ doing)))))
+                  width nil nil "…")))
+    (mapcar (lambda (line)
+              (propertize line 'agent-workflow-run run 'mouse-face 'highlight
+                          'help-echo (format "%s\nRET or a click: its pane" (abbreviate-file-name
+                                                                            (directory-file-name
+                                                                             (agent-workflow-run-project run))))))
+            (list first second))))
+
+(defun agent-workflow--sidebar-header ()
+  "The header line of the runs under treemacs: WORKFLOWS, their tally at right."
+  (let ((runs (agent-workflow--sidebar-runs (or agent-workflow--sidebar-frame (selected-frame)))))
+    (string-replace "%" "%%"
+                    (agent-workflow--sidebar-line (concat " " (propertize "WORKFLOWS" 'face 'bold))
+                                                  (concat (agent-workflow--sidebar-tally runs) " ")
+                                                  (window-total-width)))))
+
+(defun agent-workflow--sidebar-windows ()
+  "The windows showing the runs under treemacs, every frame's."
+  (seq-filter (lambda (window)
+                (eq (buffer-local-value 'major-mode (window-buffer window)) 'agent-workflow-sidebar-mode))
+              (apply #'append (mapcar (lambda (frame) (window-list frame 'nomini)) (frame-list)))))
+
+(defun agent-workflow--sidebar-draw ()
+  "The runs under treemacs drawn again where they're shown.
+Each window as tall as they are; again in a second while they're shown
+\(their times)."
+  (agent-workflow--sidebar-cancel)
+  (let ((going nil))
+    (dolist (window (agent-workflow--sidebar-windows))
+      (let* ((runs (agent-workflow--sidebar-runs (window-frame window)))
+             ;; Its truncation mark's column left free (no fringes).
+             (width (window-max-chars-per-line window))
+             (run-at-point (with-selected-window window
+                             (get-text-property (point) 'agent-workflow-run))))
+        (with-current-buffer (window-buffer window)
+          (let ((inhibit-read-only t)
+                (at nil))
+            (erase-buffer)
+            (dolist (run runs)
+              (when (eq run run-at-point) (setq at (point)))
+              (insert (string-join (agent-workflow--sidebar-run-lines run width) "\n") "\n"))
+            (set-window-point window (or at (point-min)))
+            (agent-workflow--sidebar-fit window (length runs))))
+        (when (seq-remove #'agent-workflow--sidebar-over-p runs)
+          (setq going t))))
+    (when going
+      (setq agent-workflow--sidebar-timer (run-at-time 1 nil #'agent-workflow--sidebar-refresh)))))
+
+(defun agent-workflow--sidebar-refresh ()
+  "The runs under treemacs shown or gone in every frame, drawn again."
+  (setq agent-workflow--sidebar-timer nil)
+  (agent-workflow--sidebar-sync-all)
+  (agent-workflow--sidebar-draw))
+
+(defun agent-workflow--sidebar-cancel ()
+  "The next drawing of the runs under treemacs, cancelled."
+  (when (timerp agent-workflow--sidebar-timer)
+    (cancel-timer agent-workflow--sidebar-timer))
+  (setq agent-workflow--sidebar-timer nil))
+
+;; ====== ITS WINDOW ======
+
+(defun agent-workflow--sidebar-buffer (&optional frame)
+  "The runs under treemacs in FRAME (default: this one): their buffer.
+Made the first time."
+  (let ((frame (or frame (selected-frame))))
+    (or (seq-find (lambda (buffer)
+                    (and (eq (buffer-local-value 'major-mode buffer) 'agent-workflow-sidebar-mode)
+                         (eq (buffer-local-value 'agent-workflow--sidebar-frame buffer) frame)))
+                  (buffer-list))
+        (with-current-buffer (generate-new-buffer agent-workflow--sidebar-name)
+          (agent-workflow-sidebar-mode)
+          (setq agent-workflow--sidebar-frame frame)
+          (current-buffer)))))
+
+(defun agent-workflow--sidebar-wanted-p (frame)
+  "Whether the runs go under treemacs in FRAME (THE RUNS UNDER TREEMACS)."
+  (and agent-workflow-sidebar
+       (fboundp 'treemacs-get-local-window)
+       (frame-live-p frame)
+       (not (frame-parent frame))
+       (agent-workflow--sidebar-runs frame)
+       t))
+
+(defun agent-workflow--sidebar-height (runs)
+  "The lines RUNS (a count) take under treemacs, its header line's too.
+Two a run, `agent-workflow-sidebar-runs' runs at most."
+  (1+ (* 2 (max 1 (min runs (max 1 agent-workflow-sidebar-runs))))))
+
+(defun agent-workflow--sidebar-fit (window runs)
+  "WINDOW, the runs' under treemacs, as tall as RUNS (a count) are.
+Whatever made it otherwise (treemacs shown again, a border dragged); as
+the window above it can give.  Its height kept then (`window-preserve-size')."
+  (let ((delta (- (agent-workflow--sidebar-height runs) (window-total-height window))))
+    (unless (zerop delta)
+      (window-preserve-size window nil nil)
+      (let ((ignore (and (< delta 0) 'safe)))
+        (setq delta (window-resizable window delta nil ignore))
+        (unless (zerop delta)
+          (ignore-errors (window-resize window delta nil ignore)))))
+    (window-preserve-size window nil t)))
+
+(defun agent-workflow--sidebar-show (frame)
+  "The runs under treemacs in FRAME: their window, new."
+  (with-selected-frame frame
+    (when-let* ((window (display-buffer-in-side-window
+                         (agent-workflow--sidebar-buffer frame)
+                         `((side . ,(or (bound-and-true-p treemacs-position) 'left))
+                           ;; treemacs's is -1 or 0, agent-workspace's crew
+                           ;; under it 1: under them.
+                           (slot . 2)
+                           (window-height . ,(agent-workflow--sidebar-height
+                                              (length (agent-workflow--sidebar-runs frame))))
+                           (dedicated . t)
+                           (preserve-size . (nil . t))
+                           (window-parameters . ((no-delete-other-windows . t)
+                                                 (no-other-window . t)
+                                                 (mode-line-format . none)
+                                                 (tab-line-format . none)))))))
+      (set-window-fringes window 0 0)
+      window)))
+
+(defun agent-workflow--sidebar-sync (&optional frame)
+  "FRAME's runs under treemacs as they should be: shown, or gone."
+  (let* ((frame (or frame (selected-frame)))
+         (wanted (agent-workflow--sidebar-wanted-p frame))
+         (window (seq-find (lambda (window) (eq (window-frame window) frame))
+                           (agent-workflow--sidebar-windows))))
+    (cond ((and window (not wanted))
+           (let ((buffer (window-buffer window)))
+             (ignore-errors (delete-window window))
+             (unless (get-buffer-window buffer t) (kill-buffer buffer))))
+          ((and wanted (not window))
+           (when (agent-workflow--sidebar-show frame)
+             (agent-workflow--sidebar-draw))))))
+
+(defun agent-workflow--sidebar-sync-all ()
+  "Every frame's runs under treemacs as they should be.
+Following its frames' windows only while there are runs or they're shown."
+  (mapc #'agent-workflow--sidebar-sync (frame-list))
+  (if (or (seq-some #'agent-workflow--sidebar-open-p agent-workflow--runs) (agent-workflow--sidebar-windows))
+      (add-hook 'window-state-change-functions #'agent-workflow--sidebar-state-h)
+    (remove-hook 'window-state-change-functions #'agent-workflow--sidebar-state-h)
+    (agent-workflow--sidebar-cancel)))
+
+(defun agent-workflow--sidebar-state-h (frame)
+  "FRAME's windows changed: its runs under treemacs as they should be.
+Treemacs shown or hidden, a workspace switched (treemacs on another
+project), for one: drawn again soon.  In `window-state-change-functions'
+while there are open runs, or they're shown."
+  (agent-workflow--sidebar-sync frame)
+  (agent-workflow--sidebar-changed nil))
+
+(defun agent-workflow--sidebar-changed (_run)
+  "A run changed: the runs under treemacs shown or gone, drawn again soon.
+Within 0.2 seconds, however many change.  One of
+`agent-workflow--run-handlers'; its pane closed too (pane.el)."
+  (unless (and (timerp agent-workflow--sidebar-timer)
+               (<= (timer-until agent-workflow--sidebar-timer (current-time)) 0.2))
+    (agent-workflow--sidebar-cancel)
+    (setq agent-workflow--sidebar-timer (run-at-time 0.2 nil #'agent-workflow--sidebar-refresh))))
+
+;; ====== ITS COMMANDS ======
+
+(defun agent-workflow--sidebar-leave ()
+  "Out of the runs under treemacs, into the first window of your work.
+Selected, where what comes next is shown."
+  (when-let* ((window (agent-workflow--first-content-window)))
+    (select-window window)))
+
+(defun agent-workflow--sidebar-go (run)
+  "RUN's pane revealed (`agent-workflow-pane', `reveal'), its window selected."
+  (when run
+    (agent-workflow--sidebar-leave)
+    (agent-workflow-pane run 'reveal)))
+
+(defun agent-workflow-toggle-sidebar (&optional arg)
+  "Show or hide the runs under treemacs: `agent-workflow-sidebar' switched.
+With ARG, shown if it's positive, hidden otherwise."
+  (interactive "P")
+  (setq agent-workflow-sidebar (if arg (> (prefix-numeric-value arg) 0) (not agent-workflow-sidebar)))
+  (agent-workflow--sidebar-refresh)
+  (message "The runs under treemacs: %s" (if agent-workflow-sidebar "on" "off")))
+
+(defun agent-workflow-sidebar-open ()
+  "RET under treemacs: the run on this line's pane, revealed."
+  (interactive)
+  (agent-workflow--sidebar-go (get-text-property (point) 'agent-workflow-run)))
+
+(defun agent-workflow-sidebar-click (event)
+  "A click under treemacs (EVENT): on a run, its pane.
+On the header line, the runs' list."
+  (interactive "e")
+  (let* ((posn (event-start event))
+         (window (posn-window posn)))
+    (when (window-live-p window)
+      (if (eq (posn-area posn) 'header-line)
+          (when-let* ((run (car (agent-workflow--sidebar-runs (window-frame window)))))
+            (agent-workflow--sidebar-leave)
+            (agent-workflow-list (agent-workflow-run-project run)))
+        (agent-workflow--sidebar-go
+         (and (posn-point posn)
+              (get-text-property (posn-point posn) 'agent-workflow-run (window-buffer window))))))))
+
+(provide 'agent-workflow-sidebar)
+
+;;; agent-workflow-sidebar.el ends here

@@ -74,7 +74,12 @@
 (require 'agent-workflow-budget)
 (require 'agent-workflow-log)
 
+;; tab-line's, where a pane may be a tab (`agent-workflow--window-tabs').
+(defvar tab-line-mode)
+(defvar tab-line-tabs-function)
+
 (declare-function agent-ui-canvas "agent-ui-canvas" (&optional name))
+(declare-function agent-workflow--sidebar-changed "agent-workflow-sidebar" (run))
 (declare-function agent-ui-canvas-asks-p "agent-ui-ask" (canvas))
 
 (declare-function agent-workflow--pane-after-jobs "agent-workflow-pane-boxes")
@@ -223,17 +228,22 @@ question waits in it: only that opens it again, its window closed)."
 SHOW: shown if it's in no window, in another, opening by itself from now
 on; `select': its window selected too; `here': in the selected window
 \(you opened it), unless one of its frame shows it already: that one
-selected."
+selected; `reveal': where it is, else in the first window
+\(`agent-workflow--pane-reveal-window'), selected."
   (let ((pane (or (agent-workflow--pane-live run) (agent-workflow--pane-make run))))
     (when show
       (with-current-buffer pane (setq agent-workflow--pane-open t))
-      (if (eq show 'here)
+      (if (memq show '(here reveal))
           (let ((agent-workflow--pane-showing t))
             (save-current-buffer
               (if-let* ((window (get-buffer-window pane)))
                   (select-window window)
                 ;; Not as display-buffer would (its rules may pick another
-                ;; window): where you are; a dedicated one, as it can.
+                ;; window): where you are, or where it is; a dedicated one,
+                ;; as it can.
+                (when (eq show 'reveal)
+                  (when-let* ((window (agent-workflow--pane-reveal-window pane)))
+                    (select-window window)))
                 (switch-to-buffer pane))))
         (unless (get-buffer-window pane t)
           (let ((agent-workflow--pane-showing t))
@@ -243,6 +253,43 @@ selected."
           (select-frame-set-input-focus (window-frame window))
           (select-window window))))
     pane))
+
+(defun agent-workflow--window-tabs (window)
+  "The buffers WINDOW's tab line has as tabs (`tab-line-tabs-function').
+None if it shows no tab line."
+  (when (and (boundp 'tab-line-mode)
+             (buffer-local-value 'tab-line-mode (window-buffer window))
+             (functionp tab-line-tabs-function))
+    (with-selected-window window
+      (delq nil (mapcar (lambda (tab) (if (bufferp tab) tab (cdr (assq 'buffer tab))))
+                        (ignore-errors (funcall tab-line-tabs-function)))))))
+
+(defun agent-workflow--content-window-p (window)
+  "Whether WINDOW shows what you work on: a file, a session, a pane.
+Not a side window (treemacs's, the runs under it), a dedicated one, one
+`other-window' skips, nor the minibuffer."
+  (and (window-live-p window)
+       (not (window-minibuffer-p window))
+       (not (window-parameter window 'window-side))
+       (not (window-parameter window 'no-other-window))
+       (not (window-dedicated-p window))
+       (not (with-current-buffer (window-buffer window) (derived-mode-p 'treemacs-mode)))))
+
+(defun agent-workflow--first-content-window ()
+  "The selected frame's first window showing what you work on, or nil.
+First as the frame lays them out (`agent-workflow--content-window-p')."
+  (seq-find #'agent-workflow--content-window-p (window-list nil 'nomini (frame-first-window))))
+
+(defun agent-workflow--pane-reveal-window (pane)
+  "The window of the selected frame PANE is shown in, revealed.
+One with it as a tab (`agent-workflow--window-tabs'); else the first
+window showing what you work on (`agent-workflow--first-content-window');
+else nil (the selected one)."
+  (or (seq-find (lambda (window)
+                  (and (agent-workflow--content-window-p window)
+                       (memq pane (agent-workflow--window-tabs window))))
+                (window-list nil 'nomini (frame-first-window)))
+      (agent-workflow--first-content-window)))
 
 (defun agent-workflow--pane-name (run)
   "RUN's pane's name, its own:
@@ -296,10 +343,12 @@ run (ISSUE · WORKFLOW · run 2): two runs of an issue never share a pane
     pane))
 
 (defun agent-workflow--pane-killed ()
-  "A run's pane killed (q): its run has none, until you look again."
+  "A run's pane killed (q): its run has none, until you look again.
+Over, it's no longer under treemacs (sidebar.el)."
   (when agent-workflow--pane-run
     (when (eq (agent-workflow-run-pane agent-workflow--pane-run) (current-buffer))
-      (setf (agent-workflow-run-pane agent-workflow--pane-run) nil))))
+      (setf (agent-workflow-run-pane agent-workflow--pane-run) nil))
+    (agent-workflow--sidebar-changed agent-workflow--pane-run)))
 
 ;; ====== WHEN ======
 
@@ -1183,14 +1232,17 @@ One of `agent-workflow--run-handlers'."
 
 
 (defun agent-workflow--pane-started (run shell)
-  "RUN started: its pane opened, in the window you're in.
-Unless from the SHELL, or Agent UI is off.  One of
-`agent-workflow--started-handlers'."
+  "RUN started: its pane opened, as `agent-workflow-pane-on-start' says.
+In the window you're in, by default.  Unless from the SHELL, or Agent UI
+is off.  One of `agent-workflow--started-handlers'."
   ;; Agent UI on (config/agent-ui.el), not its parts loaded: they come with
   ;; agent-shell, and a run may start before any session (its pane loads
   ;; them, `agent-workflow--pane-make').
   (unless (or shell (not (featurep 'agent-ui)))
-    (agent-workflow-pane run 'here)))
+    (pcase agent-workflow-pane-on-start
+      ('hidden (agent-workflow-pane run))
+      ((and (pred functionp) show) (funcall show run))
+      (_ (agent-workflow-pane run 'here)))))
 
 
 (provide 'agent-workflow-pane)
