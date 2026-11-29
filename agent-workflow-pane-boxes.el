@@ -357,48 +357,38 @@ for a free agent, for you, or it's over)."
        (or (agent-workflow--pane-agent-box job state)
            (agent-workflow--pane-script-box job state))))
 
-(defun agent-workflow--pane-show-boxes (run pane)
-  "RUN's live boxes in PANE's Run section, a box each job running.
+(defun agent-workflow--pane-boxes-of (run)
+  "RUN's live boxes: (JOB . BOX) each job running, in its jobs' order.
+Each `agent-workflow--pane-box', in the current pane."
+  (delq nil (mapcar (lambda (job)
+                      (when-let* ((box (agent-workflow--pane-box (car job) (cdr job))))
+                        (cons (car job) box)))
+                    (agent-workflow-run-jobs run))))
 
-RUN's live boxes in PANE's Run section, a box each job running
-\(`agent-workflow--pane-box'), at its bottom (under its jobs' box), each
-drawn again only once it changed; a job no longer running, its box gone.
-Its old sections of its jobs' agents (a pane drawn before): gone."
+(defun agent-workflow--pane-show-boxes (run pane)
+  "RUN's live boxes in PANE's jobs' box, a box each job running, last.
+
+RUN's live boxes in PANE's jobs' box, a box each job running
+\(`agent-workflow--pane-box'), at its end: the same jobs at work, each
+drawn again in its place only once it changed; one starting or ending,
+the box drawn again with them (`agent-workflow--pane-show-jobs-box', what
+it asks you as shown).  Its old sections of its jobs' agents (a pane drawn
+before): gone."
   (with-current-buffer pane
     (dolist (section (mapcar (lambda (section) (plist-get section :name)) (agent-ui-sections pane)))
       (when (string-prefix-p "job." section)
         (agent-ui-remove-section pane section)))
     (let ((agent-ui-display-function #'ignore)
           (shown agent-workflow--pane-boxes)
-          (now nil))
-      (dolist (job (agent-workflow-run-jobs run))
-        (when-let* ((box (agent-workflow--pane-box (car job) (cdr job))))
-          (push (cons (car job) box) now)))
-      (setq now (nreverse now))
-      ;; Gone: removed.
-      (dolist (old shown)
-        (unless (assoc (car old) now)
-          (when (agent-workflow--pane-has-p pane (plist-get (cdr old) :id) "run")
-            (agent-ui-remove (plist-get (cdr old) :id) :canvas pane :section "run"))))
-      ;; At the Run section's bottom, under its jobs' box: one above it
-      ;; (the box came after it), they're all shown again, under it.
-      (when-let* ((ids (agent-workflow--pane-ids pane "run"))
-                  (at (cl-position "jobs-box" ids :test #'equal))
-                  ((seq-some (lambda (box)
-                               (when-let* ((place (cl-position (plist-get (cdr box) :id) ids :test #'equal)))
-                                 (< place at)))
-                             now)))
-        (dolist (box now)
-          (when (member (plist-get (cdr box) :id) ids)
-            (agent-ui-remove (plist-get (cdr box) :id) :canvas pane :section "run")))
-        (setq shown nil))
-      ;; New, or changed: drawn (a new one at the bottom).
-      (dolist (box now)
-        (unless (equal (cdr (assoc (car box) shown)) (cdr box))
-          (agent-ui-show (cdr box) :canvas pane :section "run")))
-      (setq agent-workflow--pane-boxes now)
-      (when (and now (not (timerp agent-workflow--pane-boxes-timer)))
-        (setq agent-workflow--pane-boxes-timer (run-at-time 1 1 #'agent-workflow--pane-boxes-tick))))))
+          (now (agent-workflow--pane-boxes-of run)))
+      (if (and (equal (mapcar #'car now) (mapcar #'car shown))
+               (agent-workflow--pane-has-p pane "jobs-box" "run"))
+          (progn
+            (dolist (box now)
+              (unless (equal (cdr (assoc (car box) shown)) (cdr box))
+                (agent-ui-show (cdr box) :canvas pane :section "run")))
+            (setq agent-workflow--pane-boxes now))
+        (agent-workflow--pane-show-jobs-box run pane (agent-workflow--pane-asks-now pane))))))
 
 (defun agent-workflow--pane-boxes-tick ()
   "Each second, while a pane shows a job running:

@@ -63,7 +63,7 @@ least: `agent-workflow-test-timers-run'."
 \(a label ending in …)."
   (with-current-buffer pane
     (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (or note ""))))
-      (let ((agent-ui-pressed "needs-you/ask"))
+      (let ((agent-ui-pressed "run/ask"))
         (funcall agent-ui-action-function label t)))))
 
 (defun agent-workflow-test-awp--line (line)
@@ -172,7 +172,10 @@ stays, nothing counting down, until closed (q)."
           (should (equal (plist-get box :type) "activity"))
           (should (equal (plist-get box :owner) "build"))
           (should (equal (agent-workflow-test-awp--labels box) '("Show session"))))
-        (should (equal (agent-workflow--pane-ids pane "run") '("jobs-box" "now-build")))
+        ;; Its live box in its jobs' box, last.
+        (should (equal (agent-workflow--pane-ids pane "run") '("jobs-box")))
+        (should (equal (car (last (plist-get (agent-ui-get "jobs-box" :canvas pane :section "run") :children)))
+                       (agent-ui-get "now-build" :canvas pane :section "run")))
         ;; What it shows on its canvas: there, no pane of its own, not in the run's.
         (agent-ui-show '(:id "plan" :type "steps" :steps ("Read" "Write")) :canvas name)
         (should (get-buffer (agent-ui-canvas-buffer-name name)))
@@ -207,20 +210,20 @@ stays, nothing counting down, until closed (q)."
         ;; graph side by side (no caption: the box says it), a line, its
         ;; rounds under their caption.
         (let ((box (agent-ui-get "jobs-box" :canvas pane :section "run")))
-          (should (equal (plist-get box :title) "Jobs · 3"))
+          ;; Its stand-in's turn may have ended without done: waiting for you.
+          (should (string-prefix-p "Jobs · 3" (plist-get box :title)))
           (should (eq (plist-get box :dividers) t))
-          (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children)) '("jobs-row" "rounds")))
-          (let ((row (car (plist-get box :children))))
+          (let ((ids (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children))))
+            (should (equal (seq-filter (lambda (id) (member id '("jobs-row" "rounds"))) ids) '("jobs-row" "rounds")))
+            (should (member (car ids) '("ask" "jobs-row"))))
+          (let ((row (seq-find (lambda (c) (equal (plist-get c :id) "jobs-row")) (plist-get box :children))))
             (should (equal (plist-get row :layout) "row"))
             (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get row :children)) '("jobs" "graph")))))
         (should-not (plist-get jobs :caption))
         (should-not (plist-get graph :caption))
         (should (equal (plist-get (agent-ui-get "rounds" :canvas pane :section "run") :caption) "rounds"))
-        ;; Its sections draw no dividers (its boxes say what they are), but
-        ;; Needs you's while it asks.
-        (should (equal (mapcar (lambda (s) (plist-get s :name))
-                               (seq-filter (lambda (s) (plist-get s :divider)) (agent-ui-sections pane)))
-                       (and (member "needs-you" (agent-workflow-test-awp--sections pane t)) '("needs-you")))))
+        ;; Its sections draw no dividers: its boxes say what they are.
+        (should-not (seq-some (lambda (s) (plist-get s :divider)) (agent-ui-sections pane))))
       (should (member "▸ build started" (agent-workflow-test-awp--log pane)))
       ;; Build done: its box gone. Its notes in Notes; no commit of its, said.
       (agent-workflow-test-awr--finish run "build" nil "Built it, with its tests.")
@@ -274,9 +277,10 @@ stays, nothing counting down, until closed (q)."
 
 (ert-deftest agent-workflow-pane/needs-you-answered-there ()
   "Started from the shell: no pane, made when you look (not shown). Its
-result waiting for your OK: Needs you, the question and what to look at,
-said once; rejected with a note (none: refused), back to its agent; asked
-again, approved: the run done."
+result waiting for your OK: its jobs' box, first, the question (needs you
+· its job) and what to look at, its title saying who, said once; rejected
+with a note (none: refused), back to its agent; asked again, approved: the
+run done, the question gone."
   (agent-workflow-test-awp "needs"
     (let* ((issue (agent-workflow-test-awr--issue project "A gate" "--type" "task"))
            (said nil)
@@ -288,14 +292,17 @@ again, approved: the run done."
         (should-not shown)
         (agent-workflow-test-awr--finish-step run "build" "built it")
         (should (agent-workflow-test-awr--wait (lambda () (eq (plist-get (cdr (agent-workflow-asking run)) :kind) 'approve))))
-        (should (equal (agent-workflow-test-awp--sections pane t) '("run" "needs-you" "notes" "log")))
-        (should (equal (mapcar (lambda (e) (plist-get e :id)) (agent-ui-components :canvas pane :section "needs-you"))
-                       '("ask" "look")))
-        (let ((ask (agent-ui-get "ask" :canvas pane :section "needs-you")))
+        (should (equal (agent-workflow-test-awp--sections pane t) '("run" "notes" "log")))
+        (let ((box (agent-ui-get "jobs-box" :canvas pane :section "run")))
+          (should (string-suffix-p " · ◆ build needs you" (plist-get box :title)))
+          (should (equal (seq-take (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children)) 3)
+                         '("ask" "look" "jobs-row"))))
+        (let ((ask (agent-ui-get "ask" :canvas pane :section "run")))
           (should (equal (plist-get ask :type) "text"))
+          (should (equal (plist-get ask :caption) "needs you · build"))
           (should (string-prefix-p "◆ build: its result waits for your OK" (plist-get ask :text)))
           (should (equal (agent-workflow-test-awp--labels ask) '("Approve" "Reject…"))))
-        (should (string-match-p "Notes: built it" (plist-get (agent-ui-get "look" :canvas pane :section "needs-you") :text)))
+        (should (string-match-p "Notes: built it" (plist-get (agent-ui-get "look" :canvas pane :section "run") :text)))
         ;; Said once a wait: its turn's end without done before, then this.
         (should (string-match-p "its result waits for your OK" (cdar said)))
         (should (= (seq-count (lambda (s) (string-match-p "your OK" (cdr s))) said) 1))
@@ -314,12 +321,13 @@ again, approved: the run done."
         ;; Asked again: approved, done.
         (agent-workflow-test-awr--finish-step run "build" "shorter now")
         (should (agent-workflow-test-awr--wait (lambda () (eq (plist-get (cdr (agent-workflow-asking run)) :kind) 'approve))))
-        (should (equal (agent-workflow-test-awp--labels (agent-ui-get "ask" :canvas pane :section "needs-you")) '("Approve" "Reject…")))
+        (should (equal (agent-workflow-test-awp--labels (agent-ui-get "ask" :canvas pane :section "run")) '("Approve" "Reject…")))
         (should (= (seq-count (lambda (s) (string-match-p "your OK" (cdr s))) said) 2))
         (agent-workflow-test-awp--answer pane "Approve")
         (agent-workflow-test-awp--settle)
         (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done))))
-        (should-not (member "needs-you" (agent-workflow-test-awp--sections pane t)))
+        (should-not (agent-workflow-test-awp--ask pane))
+        (should-not (string-search "needs you" (plist-get (agent-ui-get "jobs-box" :canvas pane :section "run") :title)))
         (should (member "approve, by you, in its pane"
                         (mapcar (lambda (line) (car (last (split-string line "  ")))) (agent-workflow-log-lines run))))))))
 
@@ -554,8 +562,8 @@ its own."
         (agent-workflow--cancel two)))))
 
 (defun agent-workflow-test-awp--ask (pane)
-  "The question in PANE's Needs you, if there's one."
-  (ignore-errors (agent-ui-get "ask" :canvas pane :section "needs-you")))
+  "The question in PANE's jobs' box, if there's one."
+  (ignore-errors (agent-ui-get "ask" :canvas pane :section "run")))
 
 (ert-deftest agent-workflow-pane/its-agent-asks ()
   "Its agent asking for a permission in its session: its run waits for you,
@@ -622,7 +630,7 @@ the question asked here again; answered there: running, Needs you gone."
       ;; Answered there: running, Needs you gone.
       (agent-workflow--agent-event agent '((:event . elicitation-response)))
       (should (eq (agent-workflow-run-state run) 'running))
-      (should (agent-workflow-test-awr--wait (lambda () (not (member "needs-you" (agent-workflow-test-awp--sections pane t)))))))))
+      (should (agent-workflow-test-awr--wait (lambda () (not (agent-workflow-test-awp--ask pane))))))))
 
 (defun agent-workflow-test-awp--form (agent id schema)
   "AGENT's session asks its form ID (agent-shell's elicitation/create, its
@@ -671,18 +679,18 @@ on; Go to it, beside."
         (should (eq (plist-get ask :note) t))
         (should (equal (agent-workflow-test-awp--labels ask) (list agent-workflow--pane-go-to-it))))
       (should (string-match-p "Choose one" (cadr (should-error (agent-workflow-test-awp--answer pane "the answer") :type 'user-error))))
-      (agent-ui-update "ask" '(:selected ("Only braced")) :canvas pane :section "needs-you")
+      (agent-ui-update "ask" '(:selected ("Only braced")) :canvas pane :section "run")
       (agent-workflow-test-awp--answer pane "the answer")
       (agent-workflow-test-awp--settle)
       (should (equal (agent-workflow-test-awp--form-answered agent 41) '(answered (("question_0" . "braced")))))
       (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'running))))
-      (should (agent-workflow-test-awr--wait (lambda () (not (member "needs-you" (agent-workflow-test-awp--sections pane t))))))
+      (should (agent-workflow-test-awr--wait (lambda () (not (agent-workflow-test-awp--ask pane)))))
       ;; Its free answer, the note.
       (agent-workflow-test-awp--form agent 42 `((properties . ((question_0 . ,select)
                                                  (question_0_custom . ((type . "string")
                                                                        (_meta . ((,custom . ((questionId . "question_0")))))))))))
       (should (agent-workflow-test-awr--wait (lambda () (equal (plist-get (agent-workflow-test-awp--ask pane) :type) "choice"))))
-      (agent-ui-update "ask" '(:note-text "only \\x, for now") :canvas pane :section "needs-you")
+      (agent-ui-update "ask" '(:note-text "only \\x, for now") :canvas pane :section "run")
       (agent-workflow-test-awp--answer pane "the answer")
       (agent-workflow-test-awp--settle)
       (should (equal (agent-workflow-test-awp--form-answered agent 42) '(answered (("question_0_custom" . "only \\x, for now")))))
@@ -695,7 +703,7 @@ on; Go to it, beside."
       (should (equal (mapcar (lambda (field) (list (plist-get field :name) (plist-get field :type)))
                              (plist-get (agent-workflow-test-awp--ask pane) :fields))
                      '(("question_0" "select") ("tests" "boolean"))))
-      (agent-ui-update "ask" '(:values (:question_0 "Both forms" :tests t)) :canvas pane :section "needs-you")
+      (agent-ui-update "ask" '(:values (:question_0 "Both forms" :tests t)) :canvas pane :section "run")
       (agent-workflow-test-awp--answer pane "the answer")
       (agent-workflow-test-awp--settle)
       (should (equal (car (agent-workflow-test-awp--form-answered agent 43)) 'answered))
@@ -1210,9 +1218,10 @@ none): its Cost tile says so (+), its budget's words too."
       (should (string-prefix-p "$1.50 (an agent's not known) of $10"
                                (agent-workflow--budget-words (agent-workflow-run-spent-now run) '(:cost 10)))))))
 
-(ert-deftest agent-workflow-pane/live-boxes-at-the-bottom ()
-  "The live boxes at the Run section's bottom: under Rounds, even one
-shown before Rounds came (all shown again under it)."
+(ert-deftest agent-workflow-pane/live-boxes-in-the-jobs-box ()
+  "The live boxes at the jobs' box's end: one changed, drawn again in its
+place (the box as it was); one more at work, the box drawn again with it;
+a pane drawn before (a box on its own): gone, in the box."
   (let* ((session (generate-new-buffer " *test agent session*"))
          (agent (agent-workflow-agent--make :issue "github" :job "docs" :definition "docs" :buffer session))
          (run (agent-workflow-run--make :project "/p/" :issue "github" :n 1 :state 'running
@@ -1228,14 +1237,30 @@ shown before Rounds came (all shown again under it)."
           (setq-local agent-workflow--pane-run run
                       agent-workflow--pane-times (make-hash-table :test #'equal))
           (agent-ui-section pane "run" :title "Run" :divider nil)
+          ;; Drawn before: its box on its own.
+          (agent-ui-show '(:id "now-docs" :type "text" :text "old") :canvas pane :section "run")
           (agent-workflow--pane-show-boxes run pane)
-          (should (equal (mapcar (lambda (e) (plist-get e :id)) (agent-ui-components :canvas pane :section "run"))
-                         '("now-docs")))
-          ;; Its jobs' box came after it: it under the box.
-          (agent-ui-show '(:id "jobs-box" :type "text" :text "jobs") :canvas pane :section "run")
+          (should (equal (agent-workflow--pane-ids pane "run") '("jobs-box")))
+          (let ((box (agent-ui-get "jobs-box" :canvas pane :section "run")))
+            (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children)) '("jobs-row" "now-docs"))))
+          ;; Changed: drawn again in its place, the box's children as they were.
+          (puthash agent (list :turn (float-time) :count 1 :actions (list '("t1" "read" "Read docs/strings.md")))
+                   agent-workflow--pane-activity)
           (agent-workflow--pane-show-boxes run pane)
-          (should (equal (mapcar (lambda (e) (plist-get e :id)) (agent-ui-components :canvas pane :section "run"))
-                         '("jobs-box" "now-docs"))))
+          (should (member "Read docs/strings.md"
+                          (mapcar (lambda (line) (if (stringp line) line (plist-get line :text)))
+                                  (plist-get (agent-ui-get "now-docs" :canvas pane :section "run") :lines))))
+          ;; One more at work: the box drawn again, both at its end.
+          (setf (agent-workflow-run-jobs run)
+                (append (agent-workflow-run-jobs run)
+                        (list (cons "review" (list :status 'running :step 0 :agent agent)))))
+          (setf (agent-workflow-run-workflow run)
+                '(:name "github" :jobs (("docs" :name "docs" :steps ((:kind agent :agent "docs")))
+                                        ("review" :name "review" :steps ((:kind agent :agent "review"))))))
+          (agent-workflow--pane-show-boxes run pane)
+          (let ((box (agent-ui-get "jobs-box" :canvas pane :section "run")))
+            (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children))
+                           '("jobs-row" "now-docs" "now-review")))))
       (when (timerp agent-workflow--pane-boxes-timer) (cancel-timer agent-workflow--pane-boxes-timer))
       (kill-buffer pane)
       (kill-buffer session))))

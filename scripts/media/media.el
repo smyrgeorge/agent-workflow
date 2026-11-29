@@ -18,8 +18,9 @@
 ;;              (its tiles, branch, flow, checklist), and beside it its live
 ;;              boxes (the e2e script's output, the docs agent at work),
 ;;              Notes and its Log: pane.png
-;;   needs-you  the same run, its review done and waiting for your OK: its
-;;              pane's Needs you, answered there: needs-you.png
+;;   needs-you  the same run, its review done and waiting for your OK: the
+;;              question first in its jobs' box, answered there:
+;;              needs-you.png
 ;;   dry-run    a dry run of the feature starter, review sending the work
 ;;              back once: dry-run.png
 ;;   sidebar    treemacs on the compiler project, a file open, and under
@@ -56,6 +57,7 @@
 (defvar agent-ui--entries)
 (declare-function agent-ui--flush "agent-ui-canvas")
 (declare-function agent-ui--entry-start "agent-ui-canvas")
+(declare-function agent-ui--component-start "agent-ui-canvas")
 
 ;; ====== TOOLS ======
 
@@ -406,15 +408,14 @@ stretch began (its time goes on), else none."
     (let ((pane (agent-workflow--pane-make run)))
       (switch-to-buffer pane)
       (goto-char (point-min))
-      ;; Beside it, the same pane from its live boxes down.
+      ;; Beside it, the same pane from its live boxes down (in its jobs'
+      ;; box, at its end).
       (let ((right (split-window-right)))
         (set-window-buffer right pane)
         (with-current-buffer pane (agent-ui--flush))
-        (when-let* ((entry (gethash "run/now-test" (buffer-local-value 'agent-ui--entries pane)))
+        (when-let* ((at (agent-ui--component-start pane "run/now-test"))
                     (start (with-current-buffer pane
-                             (save-excursion (goto-char (agent-ui--entry-start entry))
-                                             (skip-chars-forward "\n")
-                                             (line-beginning-position)))))
+                             (save-excursion (goto-char at) (line-beginning-position)))))
           (set-window-start right start)
           (set-window-point right start)))
       (setq media--timer (run-at-time 1 1 #'media--tick run pane))
@@ -441,17 +442,18 @@ stretch began (its time goes on), else none."
     (let ((pane (agent-workflow--pane-make run)))
       (switch-to-buffer pane)
       (goto-char (point-min))
-      ;; Beside it, the same pane from its Needs you down: the question.
+      ;; The question first in its jobs' box, on the left; beside it, the
+      ;; same pane from its Notes down.
       (let ((right (split-window-right)))
         (set-window-buffer right pane)
         (with-current-buffer pane
           (agent-ui--flush)
           (save-excursion
             (goto-char (point-min))
-            (when (re-search-forward "Needs you" nil t)
+            (when (re-search-forward "Notes ·" nil t)
               (set-window-start right (line-beginning-position))
               (set-window-point right (line-beginning-position))))))
-      (lambda () (agent-workflow--pane-section-p pane "needs-you")))))
+      (lambda () (ignore-errors (agent-ui-get "ask" :canvas pane :section "run"))))))
 
 (defun media--demo-1 (project base)
   "demo-1's run of PROJECT (its branch from BASE) as in pane.png: its test

@@ -31,22 +31,22 @@
 ;; spent of its budget; its branch in a box titled with it (where it
 ;; started, what it merges into, its buttons; its commits and its files
 ;; changed side by side).  Then its sections (Agent UI's), each keeping its
-;; part in its place, all but Needs you with no divider: their boxes,
-;; titled, say what they are.
+;; part in its place, with no divider: their boxes, titled, say what they
+;; are.
 ;;
-;; - Run: its jobs in a box, Jobs · how many done: its checklist (each
-;;   job's steps under it: status, agent, round, try, time) and its graph
-;;   side by side, a line, its rounds; under the box, a box for each job
-;;   running, live: its agent at work (what on, its turn's time, its
-;;   actions as they come, Show session: at its question if it asks), or
-;;   its script (its command, its output's last lines as it comes, Show
-;;   output).
-;; - Needs you, only while it waits for you, under its divider: what on, as
-;;   a question you answer there (an approval: approve, or reject with a
-;;   note; the loop guard: go on with notes, accept, stop; retries used up,
-;;   a step that broke, its budget used up...; its agent asking in its
-;;   session: a permission's own buttons, pressed from there, and Go to it,
-;;   its session shown at the question).
+;; - Run: its jobs in a box, Jobs · how many done (· ◆ JOB needs you while
+;;   it waits for you).  First, while it waits for you, what on (needs you ·
+;;   JOB), as a question you answer there (an approval: approve, or reject
+;;   with a note; the loop guard: go on with notes, accept, stop; retries
+;;   used up, a step that broke, its budget used up...; its agent asking in
+;;   its session: a permission's own buttons, pressed from there, and Go to
+;;   it, its session shown at the question), what you chose or typed in it
+;;   kept as the box changes.  Then its checklist (each job's steps under
+;;   it: status, agent, round, try, time) and its graph side by side, its
+;;   rounds; last, a box for each job running, live: its agent at work
+;;   (what on, its turn's time, its actions as they come, Show session: at
+;;   its question if it asks), or its script (its command, its output's
+;;   last lines as it comes, Show output).  A line between each.
 ;; - Notes, once an agent wrote some, in a box: every job's, a line each,
 ;;   each unfolding to its whole.
 ;; - Log, in a box: its last events (log.el).
@@ -86,6 +86,9 @@
 
 (declare-function agent-ui-canvas "agent-ui-canvas" (&optional name))
 (declare-function agent-workflow--sidebar-changed "agent-workflow-sidebar" (run))
+(declare-function agent-workflow--pane-boxes-tick "agent-workflow-pane-boxes" ())
+(declare-function agent-workflow--pane-boxes-of "agent-workflow-pane-boxes" (run))
+(declare-function agent-workflow--pane-asks-now "agent-workflow-pane-answer" (pane))
 (declare-function agent-ui-canvas-asks-p "agent-ui-ask" (canvas))
 
 (declare-function agent-workflow--pane-after-jobs "agent-workflow-pane-boxes")
@@ -137,7 +140,11 @@ the last one started.")
 LAST) in seconds; nil before its first.")
 
 (defvar-local agent-workflow--pane-asked nil
-  "In a run's pane: the question its Needs you shows, (JOB KIND WHY).")
+  "In a run's pane: the question its jobs' box shows, (JOB KIND WHY).")
+
+(defvar-local agent-workflow--pane-asks nil
+  "In a run's pane: what it asks you, as its jobs' box shows it.
+Agent UI components, the question first; nil while it asks nothing.")
 
 (defvar-local agent-workflow--pane-where-shown nil
   "In a run's pane:
@@ -1140,27 +1147,50 @@ Finished, it stays (its pane with it)."
         :steps (mapcar (lambda (job) (agent-workflow--pane-job run (car job) (cdr job)))
                        (agent-workflow-run-jobs run))))
 
-(defun agent-workflow--pane-jobs-title (run)
-  "RUN's jobs' box's title: Jobs, how many, how many done.
-Jobs · 3, none done; Jobs · 1 of 3 done; Jobs · 3 done."
+(defun agent-workflow--pane-jobs-title (run &optional asking)
+  "RUN's jobs' box's title: Jobs, how many, how many done; who needs you.
+Jobs · 3, none done; Jobs · 1 of 3 done; Jobs · 3 done; ASKING (a job):
+Jobs · 3 · ◆ build needs you."
   (let ((all (length (agent-workflow-run-jobs run)))
         (done (cl-count-if (lambda (job) (eq (plist-get (cdr job) :status) 'done))
                            (agent-workflow-run-jobs run))))
-    (cond ((= done 0) (format "Jobs · %d" all))
-          ((= done all) (format "Jobs · %d done" all))
-          (t (format "Jobs · %d of %d done" done all)))))
+    (concat (cond ((= done 0) (format "Jobs · %d" all))
+                  ((= done all) (format "Jobs · %d done" all))
+                  (t (format "Jobs · %d of %d done" done all)))
+            (if asking (format " · ◆ %s needs you" asking) ""))))
 
-(defun agent-workflow--pane-jobs-box (run)
-  "RUN's jobs in a box (`agent-workflow--pane-jobs-title' its title):
+(defun agent-workflow--pane-jobs-box (run &optional asks boxes asking)
+  "RUN's jobs in a box (`agent-workflow--pane-jobs-title' its title, ASKING:
+the job it asks you of): ASKS first (what it asks you, Needs you's), then
 its checklist and its graph side by side, each half its width (one under
-the other where it's too narrow), then its rounds, if any, a line
-between."
-  (append (agent-workflow--pane-boxed
-           "jobs-box" (agent-workflow--pane-jobs-title run)
-           (list :id "jobs-row" :type "panel" :layout "row" :border :false :min-width 20
-                 :children (list (agent-workflow--pane-jobs run) (agent-workflow--pane-graph run)))
-           (agent-workflow--pane-rounds-element))
+the other where it's too narrow), its rounds, if any, then BOXES (its jobs
+at work, live); a line between each."
+  (append (apply #'agent-workflow--pane-boxed
+                 "jobs-box" (agent-workflow--pane-jobs-title run asking)
+                 (append asks
+                         (list (list :id "jobs-row" :type "panel" :layout "row" :border :false :min-width 20
+                                     :children (list (agent-workflow--pane-jobs run) (agent-workflow--pane-graph run)))
+                               (agent-workflow--pane-rounds-element))
+                         boxes))
           (list :dividers t)))
+
+(defun agent-workflow--pane-show-jobs-box (run pane asks)
+  "RUN's jobs' box shown in PANE: ASKS first, its live boxes last.
+ASKS what it asks you (`agent-workflow--pane-needs'); its live boxes
+\(`agent-workflow--pane-boxes-of') noted, each drawn again in its place as
+it changes (`agent-workflow--pane-show-boxes').  A pane drawn before: its
+live boxes on their own gone."
+  (with-current-buffer pane
+    (let ((boxes (agent-workflow--pane-boxes-of run)))
+      (dolist (id (agent-workflow--pane-ids pane "run"))
+        (when (string-prefix-p "now-" id)
+          (agent-ui-remove id :canvas pane :section "run")))
+      (agent-ui-show (agent-workflow--pane-jobs-box run asks (mapcar #'cdr boxes)
+                                                    (and asks (car agent-workflow--pane-asked)))
+                     :canvas pane :section "run")
+      (setq agent-workflow--pane-boxes boxes)
+      (when (and boxes (not (timerp agent-workflow--pane-boxes-timer)))
+        (setq agent-workflow--pane-boxes-timer (run-at-time 1 1 #'agent-workflow--pane-boxes-tick))))))
 
 ;; ====== DRAWING IT ======
 
@@ -1246,11 +1276,10 @@ MADE: just made, nothing of it shown yet (see `agent-workflow--pane-draw')."
       (dolist (id '("graph" "jobs" "rounds"))
         (when (agent-workflow--pane-has-p pane id "run")
           (agent-ui-remove id :canvas pane :section "run")))
-      (agent-ui-show (agent-workflow--pane-jobs-box run) :canvas pane :section "run")
+      (agent-workflow--pane-show-jobs-box run pane (agent-workflow--pane-needs run pane))
       (agent-ui-section pane "run" :state (pcase (agent-workflow-run-state run)
                                             ('running 'running) ('waiting 'needs-you) ('queued 'waiting)
                                             ('done 'done) ((or 'cancelled 'failed) 'failed)))
-      (agent-workflow--pane-needs run pane)
       (agent-workflow--pane-show-notes run pane)
       (agent-workflow--pane-show-boxes run pane)))
 

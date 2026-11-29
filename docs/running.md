@@ -146,8 +146,8 @@ runs. Each run gets its own. Emacs draws it from the run's state, journal and lo
 
 ![A run's pane as it runs](images/pane.png)
 
-Under the issue's title come its tiles, then a box for its branch and one for its jobs, then Needs you while it asks
-you something, Notes and Log, each in a box titled with what it holds:
+Under the issue's title come its tiles, then a box for its branch and one for its jobs (what it asks you first, its
+jobs at work last), then Notes and Log, each in a box titled with what it holds:
 
 ```text
 demo-a1b: Lexer escapes
@@ -163,7 +163,15 @@ demo-a1b: Lexer escapes
 │ 5f20fa9  Lexer: escapes tested   │ M lexer.el       +2 −0  not committed │
 │ 2b437d2  Lexer: string escapes   │ A test-lexer.el  +1 −0                │
 ╰──────────────────────────────────────────────────────────────────────────╯
-╭─ Jobs · 1 of 4 done ─────────────────────────────────────────────────────╮
+╭─ Jobs · 1 of 4 done · ◆ review needs you ────────────────────────────────╮
+│ needs you · review                                                       │
+│ Unicode                                                                  │
+│ review asks: Should the escape table also cover Unicode escapes?         │
+│  ( ) Yes, \u{…} and \U…  the table gets both forms                       │
+│  ( ) No, not now         a ticket of its own for later                   │
+│  ✎ Add a note                                                            │
+│  ⏵ Answer   ⏵ Go to it                                                   │
+│ ──────────────────────────────────────────────────────────────────────── │
 │ ✓ build      2m 34s  agent bu…   │ [build ✓ r2] → [docs ✓ r2]            │
 │ – security           its if: …   │   → [review ◆ r2] → [merge ○]         │
 │ ◆ review    12m 56s  agent re…   │                     (a graph)         │
@@ -171,19 +179,13 @@ demo-a1b: Lexer escapes
 │ ──────────────────────────────────────────────────────────────────────── │
 │ rounds                                                                   │
 │ build ▬▬ docs ▬ review → changes ▬ build · round 2 ▬ …     (a timeline)  │
+│ ──────────────────────────────────────────────────────────────────────── │
+│ ◆  review  agent review · Opus 5.5 · high effort · step 1     asks you   │
+│    │ ≡ Read lexer.el                                                     │
+│    │ ? Should the escape table also cover Unicode escapes?               │
+│    ╰ 2 actions in this turn · waiting for your answer                    │
+│ ⏵ Go to it                                                               │
 ╰──────────────────────────────────────────────────────────────────────────╯
-◆  review  agent review · Opus 5.5 · high effort · step 1 (agent: review)   asks you
-   │ ≡ Read lexer.el
-   │ ? Should the escape table also cover Unicode escapes?
-   ╰ 2 actions in this turn · waiting for your answer
-⏵ Go to it
-▾ Needs you ◆ review ─────────────────────────────────────────────────────
-Unicode
-review asks: Should the escape table also cover Unicode escapes?
- ( ) Yes, \u{…} and \U…  the table gets both forms
- ( ) No, not now         a ticket of its own for later
- ✎ Add a note
- ⏵ Answer   ⏵ Go to it
 ╭─ Notes · 3 ──────────────────────────────────────────────────────────────╮
 │ ✓ build             13:04 · Escapes read; tests in test-lexer.el         │
 │ ✓ review            13:07 · changes · \u isn't read (lexer.el:42)        │
@@ -201,7 +203,7 @@ From the top:
 
 - **Tiles:**
   - **State**, coloured by it: ● running, ◆ needs you, ○ queued, ✓ done, ✗ cancelled, ✗ failed. What it's at, what it
-    waits for and why it ended are further down: its checklist, Needs you, its Log.
+    waits for and why it ended are further down: its jobs' box (what it asks you first), its Log.
   - **Time** it has run, **Cost** spent, and **Tokens** (shown when it has a token budget, or has spent some). Each is
     shown against its budget, if it has one. A cost with `+` (`$1.50+`) leaves out an agent that reports none.
   - **Jobs:** how many are done, of all.
@@ -223,7 +225,10 @@ From the top:
     merged with it.
   - A worktree about to be removed by itself counts down, with **Keep worktree** ([Cancelling](#cancelling)).
   - It's looked at again every 15 seconds while the pane is open (`agent-workflow-pane-where-every`).
-- **Its jobs**, in a box titled `Jobs · 1 of 4 done` (`Jobs · 4` before the first is done, `Jobs · 4 done` at the end):
+- **Its jobs**, in a box titled `Jobs · 1 of 4 done` (`Jobs · 4` before the first is done, `Jobs · 4 done` at the end;
+  `· ◆ review needs you` after it while the run waits for you):
+  - First, while the run waits for you, what it asks: a line says on what (`needs you · review`), and its answers are
+    buttons ([What a run asks you](#what-a-run-asks-you)). What you choose or type in it stays as the box changes.
   - Its checklist and the graph of its jobs side by side, each half the box (one under the other where the pane is
     narrow). In the graph, each job and its `needs`, marked and coloured by its state, with its round past 1.
   - The checklist: each job with its steps under it: status, agent, round, try, time.
@@ -234,7 +239,7 @@ From the top:
   - A job stopped by the run's cancel or failure is grey and says `cancelled`; the graph shows it ⊘.
   - Under a line, `rounds`: its rounds as a timeline, each job's runs as bars. A job sent back is labelled (`review →
     changes`), and the one running grows.
-- **A box per running job**, under its jobs' box, redrawn every second. Its header shows ● running or ◆ waiting for
+- **A box per running job**, last in its jobs' box, each redrawn every second. Its header shows ● running or ◆ waiting for
   you, the job in its Log colour, what it runs, and how long. Its last lines follow on a rail
   (`agent-workflow-pane-box-lines`, 5), and a footer closes them.
   - **A script's box:** its step, `step 2 of 3` and its try, then its command (muted) and the last lines of its output.
@@ -245,8 +250,6 @@ From the top:
   - Then the agent's last actions, each marked by its kind: ❯ a command, ≡ read, ◎ search, ↓ fetch, ± edit, ⊖ delete, →
     move, ∴ think. The latest is bright, the earlier ones muted.
   - Then what it asks you (?, `asks you`), `4 actions in this turn`, and **Show session** (**Go to it** while it asks).
-- **Needs you**, only while the run waits for you, under its divider: a line says on what, and its answers are buttons
-  ([What a run asks you](#what-a-run-asks-you)).
 - **Notes**, in a box titled with how many, once an agent wrote some: each agent's verdict when it ended its step, one
   line each, in order. A line shows its job (with its round
   past 1), the time, its outcome (unless `done`) and its verdict. The verdict is the first line of its notes (agents are
@@ -280,7 +283,6 @@ The pane is an Agent UI canvas: its keys are the canvas's ([Agent UI's canvas](h
 
 | Key | Action |
 |---|---|
-| `TAB` or a click (on Needs you's divider) | Fold or unfold it |
 | `RET` or a click (on a button) | Press it |
 | `RET` (on a commit, a file, a note) | Show the commit, open the file, show the note whole |
 | `q` | Close the pane; the run goes on |
@@ -341,7 +343,8 @@ workspace's). Two lines a run:
 
 ## What a run asks you
 
-A run waits for you when it can't go on alone. Its state is ◆ waiting, its pane's **Needs you** says why, and its log
+A run waits for you when it can't go on alone. Its state is ◆ waiting, its jobs' box says why at its top (`needs you ·
+JOB`, its title `· ◆ JOB needs you`), and its log
 says how to answer from the shell. `agent-workflow-needs-you-functions` is called then, for a notification of your own
 ([Hooks](lisp.md#hooks)).
 
@@ -372,7 +375,7 @@ An agent that asks you something in its session holds its turn: for a permission
 asking), or with a question (its form). Its run waits for you and says what:
 `build: its agent asks for your permission: npm install`.
 
-- **Needs you** shows it. A permission's own buttons (Allow, Reject...) work from there.
+- Its jobs' box shows it, first. A permission's own buttons (Allow, Reject...) work from there.
 - A question's form is shown as Agent UI's own and answered there: a question with options is a choice, with your free
   answer as its note; several questions make a form. agent-shell's form gets the answer, as its Submit gives it.
 - **Go to it** shows its session at the question.
@@ -386,7 +389,7 @@ got since the job started, a script's output.
 
 | Command | Action |
 |---|---|
-| **Approve** / **Reject…** (in the pane's Needs you) | Approve it, or reject it with a note |
+| **Approve** / **Reject…** (first in the pane's jobs' box) | Approve it, or reject it with a note |
 | `M-x agent-workflow-approve` | Approve it: the run goes on |
 | `M-x agent-workflow-reject` | Reject it, with a note |
 

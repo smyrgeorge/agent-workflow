@@ -78,7 +78,7 @@ at with it."
                                   (list :name "note-job" :label (format "Note for %s (it sends it back)" job))
                                   (list :name "note-other" :label (format "Note for %s (it's sent back)" other))))
               (when-let* ((notes (append (plist-get ask :notes) nil)))
-                (list :id "rounds" :type "text" :with "ask" :face "muted"
+                (list :id "ask-notes" :type "text" :face "muted"
                       :text (mapconcat (lambda (note) (format "· %s" note)) notes "\n"))))))
      ((eq kind 'budget)
       (list (list :id "ask" :type "form" :title "Its budget" :question why
@@ -99,7 +99,7 @@ at with it."
         (cons (agent-workflow--pane-ask-line why options)
               (when (eq kind 'approve)
                 (let ((look (agent-workflow-to-look-at run job)))
-                  (list (list :id "look" :type "text" :with "ask"
+                  (list (list :id "look" :type "text"
                               :text (string-join
                                      (delq nil (list (format "Outcome: %s" (or (plist-get look :outcome) "done"))
                                                      (and (plist-get look :notes) (concat "Notes: " (plist-get look :notes)))
@@ -292,11 +292,26 @@ session shown at the question (asked again here: it still is)."
       (unless (agent-ui-press-permission buffer picked)
         (user-error "%s's agent no longer asks that" job)))))
 
-(defun agent-workflow--pane-needs (run pane)
-  "RUN's Needs you, in PANE:
-shown while it waits for you (its question, shown again only when it's
-another), gone once it doesn't."
+(defun agent-workflow--pane-asks-now (pane)
+  "What PANE's run asks you, as its jobs' box shows it now.
+What you chose or typed in it kept (its choice's selection, its form's
+values): `agent-workflow--pane-asks', each as Agent UI has it."
   (with-current-buffer pane
+    (mapcar (lambda (element)
+              (or (ignore-errors (agent-ui-get (plist-get element :id) :canvas pane :section "run"))
+                  element))
+            agent-workflow--pane-asks)))
+
+(defun agent-workflow--pane-needs (run pane)
+  "What RUN asks you, for PANE's jobs' box, or nil while it waits for nothing.
+Its elements (`agent-workflow--pane-question', an agent's
+`agent-workflow--pane-agent-question'), the question first under its
+caption (needs you · JOB); built again only when it's another question,
+else as shown (`agent-workflow--pane-asks-now').  A pane drawn before: its
+Needs you's section gone."
+  (with-current-buffer pane
+    (when (agent-workflow--pane-section-p pane "needs-you")
+      (agent-ui-remove-section pane "needs-you"))
     (let* ((waiting (eq (agent-workflow-run-state run) 'waiting))
            (asking (agent-workflow-asking run))
            (agent-asking (and (not asking) (agent-workflow-agent-asking run)))
@@ -311,19 +326,17 @@ another), gone once it doesn't."
                                          why))))
       (cond
        ((not asked)
-        (when (agent-workflow--pane-section-p pane "needs-you")
-          (agent-ui-remove-section pane "needs-you"))
-        (setq agent-workflow--pane-asked nil))
+        (setq agent-workflow--pane-asked nil
+              agent-workflow--pane-asks nil))
        ((not (equal asked agent-workflow--pane-asked))
-        (if (agent-workflow--pane-section-p pane "needs-you")
-            (agent-ui-clear :canvas pane :section "needs-you")
-          (agent-ui-section pane "needs-you" :title "Needs you" :state 'needs-you :after "run"))
-        (agent-ui-section pane "needs-you" :note job)
-        (setq agent-workflow--pane-asked asked)
-        (dolist (element (if agent-asking
-                             (agent-workflow--pane-agent-question run job (cdr agent-asking) why)
-                           (agent-workflow--pane-question run job ask why)))
-          (agent-ui-show element :canvas pane :section "needs-you")))))))
+        (let ((elements (if agent-asking
+                            (agent-workflow--pane-agent-question run job (cdr agent-asking) why)
+                          (agent-workflow--pane-question run job ask why))))
+          (setq agent-workflow--pane-asked asked
+                agent-workflow--pane-asks (cons (append (car elements) (list :caption (format "needs you · %s" job)))
+                                                (cdr elements)))))
+       (t (setq agent-workflow--pane-asks (agent-workflow--pane-asks-now pane))))
+      agent-workflow--pane-asks)))
 
 (defun agent-workflow--pane-answer (prompt _submit key)
   "A button of a run's pane pressed (`agent-ui-answer-function'):
@@ -411,7 +424,7 @@ element (see `agent-workflow--pane-answer')."
          (kind (nth 1 asked))
          (by "you, in its pane")
          (give (progn
-                 (unless (and run asked (equal (agent-ui-key-section key) "needs-you"))
+                 (unless (and run asked (equal (agent-ui-key-id key) "ask"))
                    (user-error "This run asks nothing here"))
                  (agent-workflow--pane-answer-action run job kind (agent-ui-get key :canvas pane) by prompt))))
     ;; Answered: the next question shown, even if it's the same again.
