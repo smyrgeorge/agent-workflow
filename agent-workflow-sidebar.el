@@ -50,7 +50,7 @@
 ;;
 ;; RET or a click on a run: its pane, revealed (`agent-workflow-pane',
 ;; `reveal'): the window showing it, else the one with it as a tab, else
-;; the frame's first window showing what you work on.  A click on its
+;; the window of your work you were in (not treemacs's, nor a side one).  A click on its
 ;; header: the runs' list.
 ;;
 ;; Drawn again as runs change and their panes close (a few times a second
@@ -315,15 +315,26 @@ Two a run, `agent-workflow-sidebar-runs' runs at most."
 
 (defun agent-workflow--sidebar-fit (window runs)
   "WINDOW, the runs' under treemacs, as tall as RUNS (a count) are.
-Whatever made it otherwise (treemacs shown again, a border dragged); as
-the window above it can give.  Its height kept then (`window-preserve-size')."
-  (let ((delta (- (agent-workflow--sidebar-height runs) (window-total-height window))))
+To the pixel: its header line, two lines a run (at most
+`agent-workflow-sidebar-runs'), its divider; in whole lines, a divider
+and the lines' pixels rounded cut a run's second line.  Whatever made it
+otherwise (treemacs shown again, a border dragged); as the window above
+it can give.  Its height kept then (`window-preserve-size')."
+  (let* ((window-resize-pixelwise t)
+         (lines (1- (agent-workflow--sidebar-height runs)))
+         (want (+ (window-header-line-height window)
+                  (window-tab-line-height window)
+                  (* lines (window-default-line-height window))
+                  (window-mode-line-height window)
+                  (window-scroll-bar-height window)
+                  (window-bottom-divider-width window)))
+         (delta (- want (window-pixel-height window))))
     (unless (zerop delta)
       (window-preserve-size window nil nil)
       (let ((ignore (and (< delta 0) 'safe)))
-        (setq delta (window-resizable window delta nil ignore))
+        (setq delta (window-resizable window delta nil ignore t))
         (unless (zerop delta)
-          (ignore-errors (window-resize window delta nil ignore)))))
+          (ignore-errors (window-resize window delta nil ignore t)))))
     (window-preserve-size window nil t)))
 
 (defun agent-workflow--sidebar-show (frame)
@@ -389,9 +400,10 @@ Within 0.2 seconds, however many change.  One of
 ;; ====== ITS COMMANDS ======
 
 (defun agent-workflow--sidebar-leave ()
-  "Out of the runs under treemacs, into the first window of your work.
-Selected, where what comes next is shown."
-  (when-let* ((window (agent-workflow--first-content-window)))
+  "Out of the runs under treemacs, back to the window of your work.
+The one you were in last (`agent-workflow--last-content-window'),
+selected, where what comes next is shown."
+  (when-let* ((window (agent-workflow--last-content-window)))
     (select-window window)))
 
 (defun agent-workflow--sidebar-go (run)

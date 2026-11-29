@@ -164,28 +164,42 @@ window with it. A run of a project treemacs doesn't show: not there."
 (ert-deftest agent-workflow-sidebar/its-pane-revealed ()
   "RET or a click on a run: its pane where it's shown, that window
 selected; else the window with it as a tab, switched to it; else the
-first window of your work (not treemacs's, nor the runs')."
+window you were in (not treemacs's, nor the runs': the one before them),
+not the frame's first."
   (agent-workflow-test-awt "reveal"
     (let* ((issue (agent-workflow-test-awr--issue project "Reveal"))
            (run (agent-workflow-start-run project issue))
            (pane (agent-workflow-pane run))
            (first (selected-window))
            (second (split-window-right))
-           (other (get-buffer-create "*aws2 other*")))
+           (other (get-buffer-create "*awt other*"))
+           (scratch (get-buffer-create "*scratch*")))
       (setq treemacs (agent-workflow-test-awt--treemacs))
       (agent-workflow--sidebar-refresh)
-      (set-window-buffer first (get-buffer-create "*scratch*"))
+      (set-window-buffer first scratch)
       (set-window-buffer second other)
-      ;; Hidden: in the first window of your work, selected; from the runs'.
+      ;; Hidden: in the window you were in (the second), selected; clicked
+      ;; under treemacs, the runs' window selected by the click.
+      (select-window second)
+      (select-window (agent-workflow-test-awt--shown))
+      (agent-workflow--sidebar-go run)
+      (should (eq (selected-window) second))
+      (should (eq (window-buffer second) pane))
+      (should (eq (window-buffer first) scratch))
+      ;; Shown: that window selected.
+      (select-window first)
+      (agent-workflow--sidebar-go run)
+      (should (eq (selected-window) second))
+      ;; Hidden again, you in the first, then in treemacs, then under it:
+      ;; in the first.
+      (set-window-buffer second other)
+      (select-window first)
+      (select-window treemacs)
       (select-window (agent-workflow-test-awt--shown))
       (agent-workflow--sidebar-go run)
       (should (eq (selected-window) first))
       (should (eq (window-buffer first) pane))
       (should (eq (window-buffer second) other))
-      ;; Shown: that window selected.
-      (select-window second)
-      (agent-workflow--sidebar-go run)
-      (should (eq (selected-window) first))
       ;; A tab of the second window's: there, switched to it.
       (set-window-buffer first (get-buffer "*scratch*"))
       (set-window-prev-buffers first nil)

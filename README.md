@@ -116,8 +116,8 @@ While [treemacs](https://github.com/Alexander-Miller/treemacs) is shown, a small
 of its project, each with its progress: its state (● running, ◆ needs you, ○ queued; ✓ done, ✗ failed, ✗ cancelled),
 its time, a cell per job coloured by its state, and what it's at. A run is open while it isn't over, and once it's
 over while its pane is open: close its pane and it goes. `RET` or a click on a run shows its pane: the window already
-showing it, else the window that has it as a tab, else the first window of your work. Once no run is open, the window
-goes.
+showing it, else the window that has it as a tab, else the window you were in (never treemacs's). Once no run is open,
+the window goes.
 
 | As you work | A run clicked: its pane |
 |---|---|

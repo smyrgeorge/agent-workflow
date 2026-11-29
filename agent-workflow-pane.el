@@ -228,8 +228,8 @@ question waits in it: only that opens it again, its window closed)."
 SHOW: shown if it's in no window, in another, opening by itself from now
 on; `select': its window selected too; `here': in the selected window
 \(you opened it), unless one of its frame shows it already: that one
-selected; `reveal': where it is, else in the first window
-\(`agent-workflow--pane-reveal-window'), selected."
+selected; `reveal': where it is, else in the window of your work you
+were in last (`agent-workflow--pane-reveal-window'), selected."
   (let ((pane (or (agent-workflow--pane-live run) (agent-workflow--pane-make run))))
     (when show
       (with-current-buffer pane (setq agent-workflow--pane-open t))
@@ -275,21 +275,25 @@ Not a side window (treemacs's, the runs under it), a dedicated one, one
        (not (window-dedicated-p window))
        (not (with-current-buffer (window-buffer window) (derived-mode-p 'treemacs-mode)))))
 
-(defun agent-workflow--first-content-window ()
-  "The selected frame's first window showing what you work on, or nil.
-First as the frame lays them out (`agent-workflow--content-window-p')."
-  (seq-find #'agent-workflow--content-window-p (window-list nil 'nomini (frame-first-window))))
+(defun agent-workflow--last-content-window ()
+  "The selected frame's window of your work you were in last, or nil.
+The one showing what you work on (`agent-workflow--content-window-p')
+used last: the selected one, else the one you left for treemacs or the
+runs under it; none, the frame's first."
+  (or (car (sort (seq-filter #'agent-workflow--content-window-p (window-list nil 'nomini))
+                 (lambda (a b) (> (window-use-time a) (window-use-time b)))))
+      (seq-find #'agent-workflow--content-window-p (window-list nil 'nomini (frame-first-window)))))
 
 (defun agent-workflow--pane-reveal-window (pane)
   "The window of the selected frame PANE is shown in, revealed.
-One with it as a tab (`agent-workflow--window-tabs'); else the first
-window showing what you work on (`agent-workflow--first-content-window');
-else nil (the selected one)."
+One with it as a tab (`agent-workflow--window-tabs'); else the window of
+your work you were in last (`agent-workflow--last-content-window'); else
+nil (the selected one)."
   (or (seq-find (lambda (window)
                   (and (agent-workflow--content-window-p window)
                        (memq pane (agent-workflow--window-tabs window))))
                 (window-list nil 'nomini (frame-first-window)))
-      (agent-workflow--first-content-window)))
+      (agent-workflow--last-content-window)))
 
 (defun agent-workflow--pane-name (run)
   "RUN's pane's name, its own:

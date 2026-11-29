@@ -326,8 +326,8 @@ workspace's). Two lines a run:
 - A cell a job, in its workflow's order, coloured by its state (done, running, needs you, failed; □ not yet), how many
   are done, then what it's at: the jobs working, what it waits for, or how it ended.
 - `RET` or a click on a run shows its pane: the window already showing it, else the window that has it as a tab (Emacs's
-  tab line), else the first window of your work (not treemacs's, nor a side window's). A click on its header opens the
-  runs' list.
+  tab line), else the window you were in (never treemacs's, nor a side window's: the one you were in last before them).
+  A click on its header opens the runs' list.
 - It's as tall as its runs, `agent-workflow-sidebar-runs` (6) at most, then they scroll. Under agent-workspace's crew,
   if that's shown too.
 - It's on by default. `agent-workflow-sidebar` set to nil: never; `M-x agent-workflow-toggle-sidebar` switches it there
