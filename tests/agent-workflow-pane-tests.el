@@ -58,6 +58,16 @@ ending without its done makes it wait for you, a moment)."
 least: `agent-workflow-test-timers-run'."
   (agent-workflow-test-timers-run 0.3))
 
+(defun agent-workflow-test-awp--press (pane label)
+  "The button LABEL (⏵ LABEL, the first) in PANE pressed, as a click or RET
+on it does (`agent-ui-button-press': its component's key Agent UI's)."
+  (with-current-buffer pane
+    (agent-ui--flush)
+    (goto-char (point-min))
+    (search-forward (concat "⏵ " label))
+    (goto-char (match-beginning 0))
+    (agent-ui-button-press)))
+
 (defun agent-workflow-test-awp--answer (pane label &optional note)
   "PANE's question answered: its button LABEL pressed, NOTE the note it asks
 \(a label ending in …)."
@@ -181,11 +191,10 @@ stays, nothing counting down, until closed (q)."
         (should (get-buffer (agent-ui-canvas-buffer-name name)))
         (should-not (memq (get-buffer (agent-ui-canvas-buffer-name name)) shown))
         (should-not (ignore-errors (agent-ui-get "plan" :canvas pane :section "run")))
-        ;; Show session: its session.
-        (with-current-buffer pane
-          (cl-letf (((symbol-function 'pop-to-buffer) (lambda (buffer &rest _) (push buffer shown))))
-            (agent-workflow--pane-answer "session build" nil "run/now-build"))
-          (should (eq (car shown) (agent-workflow-agent-buffer agent)))))
+        ;; Show session, pressed in its jobs' box: its session.
+        (cl-letf (((symbol-function 'pop-to-buffer) (lambda (buffer &rest _) (push buffer shown))))
+          (agent-workflow-test-awp--press pane "Show session"))
+        (should (eq (car shown) (agent-workflow-agent-buffer agent))))
       ;; What it shows: its state as tiles; a graph of its jobs, its
       ;; checklist, its rounds; its log without its issue.
       (let ((header (agent-ui-get "run" :canvas pane))
@@ -621,8 +630,9 @@ the question asked here again; answered there: running, Needs you gone."
       (should (agent-workflow-test-awr--wait (lambda () (equal (agent-workflow-test-awp--labels (agent-workflow-test-awp--ask pane))
                                                  (list agent-workflow--pane-go-to-it)))))
       (should (equal (plist-get (agent-workflow-test-awp--ask pane) :text) "◆ build asks you: Retina or 1x?"))
-      ;; Go to it: its session shown; asked here again, it still is.
-      (agent-workflow-test-awp--answer pane agent-workflow--pane-go-to-it)
+      ;; Go to it, pressed in its jobs' box (its question's own key, not
+      ;; the box's): its session shown; asked here again, it still is.
+      (agent-workflow-test-awp--press pane agent-workflow--pane-go-to-it)
       (agent-workflow-test-awp--settle)
       (should (get-buffer-window (agent-workflow-agent-buffer agent)))
       (should (agent-workflow-agent-asking run))
@@ -1551,6 +1561,12 @@ status has the same; kept in its state.json. Done: its worktree removed
       (should (equal (agent-workflow-run-base run) (list :branch "side" :commit base)))
       (should (equal (plist-get (agent-ui-get "branch" :canvas pane) :title) (format "⎇ %s" branch)))
       (should (equal (funcall git) (format "from side@%s → into %s" (substring base 0 7) main)))
+      ;; Worktree, pressed in its branch's box: its worktree in Dired.
+      (let ((opened nil))
+        (cl-letf (((symbol-function 'pop-to-buffer) (lambda (buffer &rest _) (push buffer opened))))
+          (agent-workflow-test-awp--press pane "Worktree"))
+        (should (equal (with-current-buffer (car opened) (file-name-as-directory default-directory))
+                       (file-name-as-directory dir))))
       (should-not (ignore-errors (agent-ui-get "changes" :canvas pane)))
       (should (equal (plist-get (agent-ui-get "where-note" :canvas pane) :text)
                      (format "Started from side, not %s: its 1 commit not in %s is merged too." main main)))
