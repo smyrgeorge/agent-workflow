@@ -86,6 +86,19 @@ jobs:
 instructions. The package ships starters of both: the workflows `feature`, `bugfix` and `quick`, and the agents
 `build`, `test`, `docs`, `review`, `investigate` and `security`. Every key: [Workflows](docs/workflows.md).
 
+### Examples
+
+This repository has two workflows of its own, in [`.agent-workflow/workflows/`](.agent-workflow/workflows/). Both
+take no ticket: `M-x agent-workflow-run`, or `agent-workflow run --workflow NAME`.
+
+- [`docs-sweep`](.agent-workflow/workflows/docs-sweep.yml): the docs checked against the code by an agent that only
+  reads, what disagrees fixed by the docs agent, a script ([`docs-only.sh`](.agent-workflow/scripts/docs-only.sh))
+  sending back any change that isn't documentation, then a review and a merge. Its fix and review run only when the
+  check reports drift (an `if:` on an outcome).
+- [`ui-sample`](.agent-workflow/workflows/ui-sample.yml): does nothing. Three scripts that print a few lines and
+  sleep, one then two at once, in your checkout (`runs-in: checkout`: no worktree, no branch), and no agent: a run
+  of about 10 seconds, to look at its pane.
+
 ## Screenshots
 
 A run's pane as it runs: its jobs, a live box per job at work, its agents' notes, its log:
