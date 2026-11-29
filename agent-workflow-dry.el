@@ -26,9 +26,9 @@
 ;; A dry run: a workflow tried before it spends tokens.
 ;;
 ;; Nothing runs and nothing changes (no worktree, branch, issue or
-;; session): the workflow is walked as the engine would, its agents' outcomes
-;; and its scripts' exit codes as you choose them (none chosen: done, 0), its
-;; approvals given.  It says, wave by wave, what would run, what at once, what
+;; session): the workflow is walked as the engine would, its agents' outcomes,
+;; its ask: steps' answers and its scripts' exit codes as you choose them
+;; (none chosen: done, its first option, 0), its approvals given.  It says, wave by wave, what would run, what at once, what
 ;; would wait and why (the branch held by a job that edits, the pool, a
 ;; concurrency), what would be skipped (if:), sent back (an outcome's rerun,
 ;; counted against max-rounds), fixed and run again (a script's 1, up to its
@@ -36,9 +36,9 @@
 ;; you, or fail (a script's 3).
 ;;
 ;; M-x agent-workflow-dry-run asks for the workflow, the issue its if: reads
-;; (none: one of the first type it's for), and each job's outcomes and each
-;; script's exit codes, one a round (changes,approved: changes, then
-;; approved).  bin/agent-workflow dry-run says it as JSON.
+;; (none: one of the first type it's for), and each job's outcomes (an ask:
+;; job's answers: an option's label, or its outcome) and each script's exit
+;; codes, one a round (changes,approved: changes, then approved).  bin/agent-workflow dry-run says it as JSON.
 
 ;;; Code:
 
@@ -61,7 +61,8 @@ list of lines (what happened), :end the jobs' statuses, :stopped why it
 would stop, or nil, :branch what happens to its issue's branch once it
 ends (words; nil if it stops).  INFO: the issue its if: reads (a plist,
 as `agent-workflow-issue' gives it).  OUTCOMES: ((JOB . (OUTCOME...))
-...), an agent job's outcome each round (none: done).  EXITS:
+...), an agent job's outcome each round (none: done); an ask: job's
+answer (an option's label, or an option's outcome; none: its first).  EXITS:
 \((\"JOB.N\" . (CODE...))...), step N's (from 1) exit code each try
 \(none: 0). POOL: the agents at once. DEFINITIONS: the project's (to tell
 the jobs that edit; default: the current project's). PROJECT (default:
@@ -99,13 +100,17 @@ would run), taken as true, said."
                            ((symbol-function 'issue-priority) (lambda () (or (plist-get info :priority) 2)))
                            ((symbol-function 'issue-title) (lambda () (plist-get info :title)))
                            ((symbol-function 'job-outcome) (lambda (name) (get (format "%s" name) :outcome)))
-                           ((symbol-function 'job-status) (lambda (name) (get (format "%s" name) :status))))
+                           ((symbol-function 'job-status) (lambda (name) (get (format "%s" name) :status)))
+                           ((symbol-function 'job-answer) (lambda (name) (get (format "%s" name) :answer))))
                    (condition-case err (eval (car (read-from-string form)) t)
                      (error (setq stopped (format "%s: its if failed: %s" job (error-message-string err))) nil))))))
-         (outcome (job)
+         (chosen (job)
            (let* ((round (get job :round))
                   (chosen (cdr (assoc job outcomes))))
-             (or (nth (1- round) chosen) (car (last chosen)) "done")))
+             (or (nth (1- round) chosen) (car (last chosen)))))
+         (outcome (job)
+           ;; An ask: step's answer's, else its agent's.
+           (or (get job :ask-outcome) (chosen job) "done"))
          (exit (job index try)
            (let ((chosen (cdr (assoc (format "%s.%d" job (1+ index)) exits))))
              (or (nth (1- try) chosen) (car (last chosen)) 0)))
@@ -117,6 +122,23 @@ would run), taken as true, said."
            ;; Try TRY of step INDEX of JOB, said in LINES: :pass, :again (fixed,
            ;; run again from its retry-from step), or why it stops.
            (pcase (plist-get step :kind)
+             ('ask
+              ;; Answered as chosen: an option's label, or its outcome.
+              (let* ((said (and (chosen job) (format "%s" (chosen job))))
+                     (options (plist-get step :options))
+                     (option (or (and said (seq-find (lambda (o) (or (string-equal-ignore-case said (plist-get o :label))
+                                                                     (equal said (plist-get o :outcome))))
+                                                     options))
+                                 (and (not said) (car options)))))
+                (if (not option)
+                    (format "%s: %s isn't one of its options (%s)" job said
+                            (string-join (agent-workflow-ask-labels step) ", "))
+                  (put job :answer (list (plist-get option :label)))
+                  (put job :ask-outcome (or (plist-get option :outcome) "done"))
+                  (push (format "%s: asks you, answered %s%s" job (plist-get option :label)
+                                (if (plist-get option :outcome) (format " (%s)" (plist-get option :outcome)) ""))
+                        (car lines))
+                  :pass)))
              ('agent
               (push (format "%s: its agent (%s%s) works%s" job (plist-get step :agent)
                             ;; Its kind, said when it isn't the default.
@@ -314,7 +336,7 @@ EXITS as typed (\"review=changes,approved\", \"build.2=1,0\")."
            ;; One with no ticket: none asked.
            (unless (plist-get (cdr (assoc name workflows)) :ticketless)
              (let ((id (read-string "On the issue (empty: none): "))) (and (not (string-empty-p id)) id)))
-           (read-string "Agents' outcomes, a round each (review=changes,approved): ")
+           (read-string "Agents' outcomes, ask: steps' answers, a round each (review=changes,approved): ")
            (read-string "Scripts' exit codes, a try each (build.2=1,0): "))))
   (let* ((project (or (agent-workflow-project) (user-error "Not in a git repository")))
          (spec (or (alist-get workflow (agent-workflow-workflows project) nil nil #'equal)

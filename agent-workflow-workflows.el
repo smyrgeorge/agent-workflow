@@ -62,19 +62,22 @@
 ;;       concurrency: 1
 ;;   A step is agent: (with prompt:, and kind:, model: and effort:, over its
 ;;   agent's), run: (with shell:), elisp: (Lisp in
-;;   your Emacs) or uses: (a built-in: merge, its with: {suite: make
-;;   test}), with name:, timeout:, retries:, retry-from: (a step, its name
-;;   or number), on-fail: (an agent, or {run: a script, agent: an agent}:
-;;   the script first), approve:.
+;;   your Emacs), uses: (a built-in: merge, its with: {suite: make
+;;   test}) or ask: (a question for you, with options: [A, B] or
+;;   {label:, detail:, outcome:} each, multiple: and note:), with name:,
+;;   timeout:, retries:, retry-from: (a step, its name or number), on-fail:
+;;   (an agent, or {run: a script, agent: an agent}: the script first),
+;;   approve:.
 ;;
 ;; WORKFLOW, read: a plist (:name :file :description :ticketless (no ticket:
 ;; true) :checkout (runs-in: checkout) :for :concurrency
 ;; :budget (:cost :tokens :time) :max-rounds :branch (delete|keep; nil:
 ;; delete) :jobs ((NAME . JOB)...)), JOB (:name :needs
 ;; :if :concurrency :approve :outcomes ((OUTCOME . continue|(rerun JOB))...)
-;; :max-rounds :steps (STEP...)), STEP (:kind agent|run|elisp|uses :agent
+;; :max-rounds :steps (STEP...)), STEP (:kind agent|run|elisp|uses|ask :agent
 ;; :name :prompt :agent-kind (its kind:) :model :effort :run :shell :elisp :uses
-;; :with :timeout
+;; :with :ask (its question) :options ((:label :detail :outcome)...) :multiple
+;; :note :timeout
 ;; :retries :retry-from (an index of its job's steps) :on-fail (an agent)
 ;; :on-fail-run (a script) :approve),
 ;; durations in seconds.  Nothing in it is run here: if: and elisp: are only
@@ -92,7 +95,10 @@
 ;; elisp: not Lisp, a variable not one there is, a number, duration or
 ;; true/false that isn't one, a branch: neither delete nor keep, a ticket:
 ;; neither true nor false, a runs-in: neither worktree nor checkout, uses:
-;; merge in one that runs in your checkout.  Warnings: an unknown key, a for:
+;; merge in one that runs in your checkout, an ask: without two options or
+;; more (each a label, unique), options:, multiple: or note: on a step not
+;; an ask:, an option's outcome: not done nor one of its job's outcomes:,
+;; or with multiple: true.  Warnings: an unknown key, a for:
 ;; type the project's tracker doesn't have (if it says its types), a for:
 ;; in a workflow with no ticket, a {jobs.X...} of a job not before it, retries:,
 ;; retry-from: or on-fail: on an agent step, a model: or effort: not one there
@@ -124,7 +130,7 @@ A for: naming another is warned about (`agent-workflow-issue-types').")
 
 (defconst agent-workflow--step-keys
   '("name" "agent" "prompt" "kind" "model" "effort" "run" "shell" "elisp" "uses" "with" "timeout" "retries"
-    "retry-from" "on-fail" "approve")
+    "retry-from" "on-fail" "approve" "ask" "options" "multiple" "note")
   "A step's keys.")
 
 (defvar agent-workflow--workflows-cache (make-hash-table :test #'equal)
@@ -494,7 +500,16 @@ not checked); PROBLEM, COUNT, DURATION and BOOL report as
                                   collect (append path (list "steps" i))))))
             (setq read (plist-put read :steps
                                   (agent-workflow--steps-named (plist-get read :steps) paths problem)))
-            (agent-workflow--steps-session (plist-get read :steps) paths problem)))))
+            (agent-workflow--steps-session (plist-get read :steps) paths problem)
+            ;; An ask: option's outcome: done, or one its job's outcomes: route.
+            (cl-loop for step in (plist-get read :steps) for at in paths
+                     do (dolist (option (plist-get step :options))
+                          (let ((outcome (plist-get option :outcome)))
+                            (unless (or (null outcome) (equal outcome "done")
+                                        (assoc outcome (plist-get read :outcomes)))
+                              (funcall problem 'error (append at '("options"))
+                                       "outcome %s: done, or one of %s's outcomes: (%s)" outcome job
+                                       (string-join (mapcar #'car (plist-get read :outcomes)) ", "))))))))))
     read))
 
 (defvar agent-workflow--reading-definitions nil
@@ -590,12 +605,12 @@ step's name): those that aren't, said with PROBLEM and left out."
   "A step of the job JOB, SPEC as read, at PATH:
 a plist (see the top of this file).  As `agent-workflow--job-read' for
 the rest."
-  (let* ((kinds (seq-filter (lambda (kind) (assoc kind spec)) '("agent" "run" "elisp" "uses")))
+  (let* ((kinds (seq-filter (lambda (kind) (assoc kind spec)) '("agent" "run" "elisp" "uses" "ask")))
          (kind (car kinds))
          (step (list :kind (and kind (intern kind)))))
     (cond
      ((null kinds)
-      (funcall problem 'error path "a step with nothing to do: agent:, run:, elisp: or uses:"))
+      (funcall problem 'error path "a step with nothing to do: agent:, run:, elisp:, uses: or ask:"))
      ((cdr kinds)
       (funcall problem 'error path "a step does one thing: %s, not %s"
                (string-join kinds " or ") (string-join kinds " and "))))
@@ -734,6 +749,18 @@ the rest."
                    (t (funcall problem 'error at "on-fail %s: an agent's name, or {run: a script, agent: an agent's name}"
                                (agent-workflow--shown value))))))
           ("approve" (setq step (plist-put step :approve (funcall bool at value "approve"))))
+          ("ask"
+           (if (and (stringp value) (not (string-blank-p value)))
+               (setq step (plist-put step :ask (string-trim value)))
+             (funcall problem 'error at "ask %s: its question, as text" (agent-workflow--shown value))))
+          ("options"
+           (if (not (equal kind "ask"))
+               (funcall problem 'error at "options: only for an ask: step")
+             (setq step (plist-put step :options (agent-workflow--options-read value at problem)))))
+          ((or "multiple" "note")
+           (if (not (equal kind "ask"))
+               (funcall problem 'error at "%s: only for an ask: step" key)
+             (setq step (plist-put step (intern (concat ":" key)) (funcall bool at value key)))))
           ("name"
            (if (and (stringp value) (string-match-p agent-workflow--name-regexp value))
                (setq step (plist-put step :name value))
@@ -750,7 +777,63 @@ the rest."
                  (t (funcall problem 'error at "retry-from %s: a step of its job, its name or its number (from 1)"
                              (agent-workflow--shown value)))))
           (_ (funcall problem 'warning at "unknown key %s: ignored" key)))))
+    (when (equal kind "ask")
+      (dolist (key '("timeout" "retries" "retry-from" "on-fail" "approve"))
+        (when (assoc key spec)
+          (funcall problem 'warning (append path (list key)) "%s: an ask: step runs no script, its answer yours: ignored"
+                   key)))
+      (cond
+       ((not (assoc "options" spec))
+        (funcall problem 'error (append path '("ask")) "ask: its options (options: [Yes, No]), two or more"))
+       ((and (plist-get step :multiple) (seq-some (lambda (option) (plist-get option :outcome)) (plist-get step :options)))
+        (funcall problem 'error (append path '("options"))
+                 "options: an option's outcome takes one answer, not several (multiple: true)"))))
     step))
+
+(defun agent-workflow-ask-labels (step)
+  "The labels of the options of STEP, an ask: step (its spec)."
+  (mapcar (lambda (option) (plist-get option :label)) (plist-get step :options)))
+
+(defun agent-workflow--options-read (value at problem)
+  "An ask: step's options, VALUE as read at AT (PROBLEM reports):
+\((:label LABEL :detail DETAIL :outcome OUTCOME)...), each a label, or
+{label:, detail:, outcome:}; two at least, their labels unique."
+  (let ((options nil)
+        (scalar (lambda (v) (cond ((stringp v) (and (not (string-blank-p v)) (string-trim v)))
+                                  ((numberp v) (number-to-string v))))))
+    (if (not (and (proper-list-p value) (not (agent-workflow--mapping-p value))))
+        (funcall problem 'error at "options: a list, each a label or {label:, detail:, outcome:}")
+      (cl-loop
+       for option in value for i from 0
+       do (let ((here (append at (list i))))
+            (cond
+             ((funcall scalar option) (push (list :label (funcall scalar option)) options))
+             ((and option (agent-workflow--mapping-p option))
+              (let ((label (funcall scalar (cdr (assoc "label" option))))
+                    (detail (cdr (assoc "detail" option)))
+                    (outcome (cdr (assoc "outcome" option))))
+                (pcase-dolist (`(,k . ,_) option)
+                  (unless (member k '("label" "detail" "outcome"))
+                    (funcall problem 'warning (append here (list k)) "unknown key %s: ignored (label, detail, outcome)" k)))
+                (cond
+                 ((not label) (funcall problem 'error here "an option: its label (label: Yes)"))
+                 ((and detail (not (stringp detail)))
+                  (funcall problem 'error (append here '("detail")) "detail %s: text" (agent-workflow--shown detail)))
+                 ((and outcome (not (and (stringp outcome) (string-match-p agent-workflow--name-regexp outcome))))
+                  (funcall problem 'error (append here '("outcome")) "outcome %s: a lowercase letter, then lowercase letters, digits or -"
+                           (agent-workflow--shown outcome)))
+                 (t (push (append (list :label label) (and detail (list :detail (string-trim detail)))
+                                  (and outcome (list :outcome outcome)))
+                          options)))))
+             (t (funcall problem 'error here "option %s: a label (quoted, if it reads as true, false or null), or {label:, detail:, outcome:}"
+                         (agent-workflow--shown option))))))
+      (setq options (nreverse options))
+      (let ((labels (mapcar (lambda (option) (plist-get option :label)) options)))
+        (cond
+         ((< (length value) 2) (funcall problem 'error at "options: two or more"))
+         ((/= (length (seq-uniq labels (lambda (a b) (string-equal-ignore-case a b)))) (length labels))
+          (funcall problem 'error at "options: each its own label (%s)" (string-join labels ", "))))))
+    options))
 
 ;; ====== A PROJECT'S WORKFLOWS ======
 

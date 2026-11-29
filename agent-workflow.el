@@ -341,7 +341,7 @@ What you run from the shell, and what an agent runs to end its step.")
 (dolist (command '(agent-workflow-run agent-workflow-run-ticket agent-workflow-run-task
                    agent-workflow-list agent-workflow-check agent-workflow-dry-run agent-workflow-continue
                    agent-workflow-cancel agent-workflow-pause agent-workflow-unpause
-                   agent-workflow-approve agent-workflow-reject agent-workflow-back
+                   agent-workflow-approve agent-workflow-reject agent-workflow-answer agent-workflow-back
                    agent-workflow-confirm agent-workflow-watch agent-workflow-remove-worktree
                    agent-workflow-toggle-sidebar))
   (autoload command "agent-workflow-parts" nil t))

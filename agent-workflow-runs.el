@@ -323,7 +323,7 @@ too (:name), if it has one."
 
 (defconst agent-workflow--saved-job-keys
   '(:status :step :round :outcome :notes :session :start-commit :end-commit :commit :dir :snapshot :approved :ask
-    :why :tries :user-note :back :head :own :agent-asks :finished)
+    :why :tries :user-note :back :head :own :agent-asks :finished :answer)
   "What of a job's state state.json keeps: all it needs to come back.")
 
 (defun agent-workflow--save-state (run)
@@ -433,7 +433,8 @@ JOB), STATE and STATUS strings, JOB the one running, or nil."
 (defmacro agent-workflow--with-helpers (run &rest body)
   "BODY with RUN's helpers, as if: and elisp: steps have them:
 \(issue-id), (issue-type) (a symbol), (issue-labels), (issue-priority),
-\(issue-title), (job-outcome \='JOB), (job-status \='JOB)."
+\(issue-title), (job-outcome \='JOB), (job-status \='JOB), (job-answer
+\='JOB) (what you picked of its ask: step's options, a list)."
   (declare (indent 1))
   (let ((info (make-symbol "info")) (run-var (make-symbol "run")))
     `(let* ((,run-var ,run)
@@ -446,7 +447,9 @@ JOB), STATE and STATUS strings, JOB the one running, or nil."
                  ((symbol-function 'job-outcome)
                   (lambda (name) (plist-get (agent-workflow--job ,run-var (format "%s" name)) :outcome)))
                  ((symbol-function 'job-status)
-                  (lambda (name) (plist-get (agent-workflow--job ,run-var (format "%s" name)) :status))))
+                  (lambda (name) (plist-get (agent-workflow--job ,run-var (format "%s" name)) :status)))
+                 ((symbol-function 'job-answer)
+                  (lambda (name) (plist-get (agent-workflow--job ,run-var (format "%s" name)) :answer))))
          ,@body))))
 
 (defun agent-workflow--if-holds (run job)
@@ -454,7 +457,8 @@ JOB), STATE and STATUS strings, JOB the one running, or nil."
 
 Non-nil if JOB of RUN has no if:, or its Lisp holds, evaluated now with
 the run's helpers: (issue-id), (issue-type) (a symbol), (issue-labels),
-\(issue-priority), (issue-title), (job-outcome \='JOB), (job-status \='JOB).
+\(issue-priority), (issue-title), (job-outcome \='JOB), (job-status \='JOB),
+\(job-answer \='JOB).
 An error in it: the run waits for you, saying so."
   (let ((form (plist-get (agent-workflow--job-spec run job) :if)))
     (or (null form)
@@ -545,7 +549,8 @@ Its journal's line names the step it's at (its log's hint, `back' to it)."
                   (cons "diff.stat" (agent-workflow--diff-stat run)))
             (cl-loop for (job . state) in (agent-workflow-run-jobs run)
                      append (list (cons (format "jobs.%s.outcome" job) (or (plist-get state :outcome) ""))
-                                  (cons (format "jobs.%s.notes" job) (or (plist-get state :notes) "")))))))
+                                  (cons (format "jobs.%s.notes" job) (or (plist-get state :notes) ""))
+                                  (cons (format "jobs.%s.answer" job) (string-join (plist-get state :answer) ", ")))))))
 
 (defun agent-workflow--diff-stat (run)
   "RUN's branch's changes against its main branch.

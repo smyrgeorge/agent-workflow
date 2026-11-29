@@ -362,8 +362,10 @@ says how to answer from the shell. `agent-workflow-needs-you-functions` is calle
 | Its branch lost a job's commits | **Go on**, **Stop** | `confirm ISSUE go\|stop` |
 | Its agent ended its turn without `done` | **Run its step again**, **Run it again, with a note…**, **Cancel the run** | Tell the agent in its session; `back ISSUE JOB[.STEP] NOTE` (its step again), or `cancel ISSUE` |
 | Its agent asks in its session | Its own buttons, or its form | Its session ([below](#when-an-agent-asks-you)) |
+| An [ask step](workflows.md#ask-steps) asks you its question | A choice of its options (several, if it takes several), a note if it takes one | `M-x agent-workflow-answer`; `agent-workflow answer ISSUE JOB OPTION... [--note NOTE]` |
 
-`M-x agent-workflow-confirm` answers every question but an approval and an agent's: it picks the run if several ask,
+`M-x agent-workflow-confirm` answers every question but an approval, an ask step's and an agent's: it picks the run if
+several ask,
 then offers the answers its question takes, and asks for notes or more budget when they apply. `go` on a step that broke
 runs it again; on a merge, tries it again. `stop` leaves the run waiting.
 
@@ -673,6 +675,8 @@ branch, issue or session. It walks the workflow as a run would, wave by wave.
   would stop to ask you, or fail. Or, once it ends, what happens to its branch.
 - You choose the agents' outcomes, one per round (`review=changes,approved`), and the scripts' exit codes, one per try
   (`build.2=1,0`: step 2 of build). Without a choice, an outcome is `done` and an exit code is 0. Approvals are given.
+- An ask step's answer is chosen the same way, a round each: an option's label (any case) or its outcome
+  (`verdict=changes`). Without a choice, it's its first option.
 - An `if` reads the issue you give (`--issue ID`, your tracker's), or else an issue of the first type the workflow is
   for.
 - A project's workflow you don't trust yet has its `if` not evaluated: each is taken as true, and it says so.

@@ -179,8 +179,8 @@ as seconds, or nil if it isn't one."
     "branch" "main" "main-branch" "worktree" "project" "diff.stat"
     "output" "note" "round" "try")
   "The variables a step's prompt and an agent may name, as {NAME};
-and {jobs.JOB.outcome}, {jobs.JOB.notes}, JOB one of the workflow's
-jobs.")
+and {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer} (its ask:
+step's), JOB one of the workflow's jobs.")
 
 (defconst agent-workflow--variable-regexp "{\\([a-z][a-z0-9-]*\\(?:\\.[a-z0-9-]+\\)*\\)}"
   "A {variable} in a text: what looks like one ({ \"a\": 1 } doesn't).")
@@ -194,14 +194,15 @@ jobs.")
     (nreverse found)))
 
 (defun agent-workflow--variable-job (name)
-  "The job NAME (a variable) is about, jobs.JOB.outcome or jobs.JOB.notes;
-nil if it isn't one of those."
-  (when (string-match "\\`jobs\\.\\([a-z][a-z0-9-]*\\)\\.\\(outcome\\|notes\\)\\'" name)
+  "The job NAME (a variable) is about, or nil.
+NAME one of jobs.JOB.outcome, jobs.JOB.notes, jobs.JOB.answer: JOB;
+another: nil."
+  (when (string-match "\\`jobs\\.\\([a-z][a-z0-9-]*\\)\\.\\(outcome\\|notes\\|answer\\)\\'" name)
     (match-string 1 name)))
 
 (defun agent-workflow-variable-p (name)
   "Non-nil if NAME is a variable:
-one of `agent-workflow-variables', or a job's outcome or notes."
+one of `agent-workflow-variables', or a job's outcome, notes or answer."
   (or (member name agent-workflow-variables) (agent-workflow--variable-job name)))
 
 (defun agent-workflow-fill (text values)

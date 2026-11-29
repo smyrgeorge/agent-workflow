@@ -18,7 +18,8 @@ tools, rules and instructions a Markdown file. Emacs is the engine. Each run has
 
 - **Workflows as GitHub Actions writes them**: jobs, `needs`, jobs in parallel, steps in order, `if:` conditions,
   retries, approvals, outcomes that send the work back to an earlier job.
-- **Four kinds of step**: a script in any interpreter, Lisp, the built-in merge, or an agent.
+- **Five kinds of step**: a script in any interpreter, Lisp, the built-in merge, a question for you (picked from its
+  options, in the run's pane), or an agent.
 - **Agents as Markdown files**: what each may do without asking, what it may never do, its model, effort, permission
   mode and instructions. Claude Code by default; Codex, Gemini CLI, OpenCode, Qwen Code, Copilot, Goose and Cursor
   through agent-shell.

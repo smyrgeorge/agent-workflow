@@ -1,8 +1,8 @@
 # Workflows
 
 A workflow describes the work on an issue the way GitHub Actions does: its **jobs**, the order they run in, which run
-in parallel, and their **steps**. A step is a script, Lisp, a built-in, or an **agent**: an LLM in agent-shell with
-its own tools, permissions and instructions ([Agents](agents.md)).
+in parallel, and their **steps**. A step is a script, Lisp, a built-in, a question for you, or an **agent**: an LLM in
+agent-shell with its own tools, permissions and instructions ([Agents](agents.md)).
 
 ## Where they are
 
@@ -126,6 +126,7 @@ A step does one thing, and only one:
 | `run` | A program, or a script (`run: \|`) | `shell`: its interpreter, bash by default (`python3`, `node`...) |
 | `elisp` | Lisp in your Emacs. Keep it quick: it blocks Emacs | Lisp containing `: ` goes under `elisp: \|` |
 | `uses` | A built-in: `merge` | `with`: `{suite: make test}` |
+| `ask` | A question for you, in the run's pane ([below](#ask-steps)) | `options`, `multiple`, `note` |
 
 Any step can also have:
 
@@ -168,6 +169,7 @@ only reads it, and a dry run of a project you don't trust takes it as true.
 | `(issue-title)` | Its title |
 | `(job-outcome 'review)` | What a job said: `"approved"`, `"changes"`, `"done"`; nil before it |
 | `(job-status 'build)` | `done`, `skipped`, `running`, `pending`... |
+| `(job-answer 'scope)` | What you picked of a job's [ask step](#ask-steps)'s options, a list: `("The lexer")`; nil before it |
 
 ```yaml
 if: (member "security" (issue-labels))
@@ -232,6 +234,61 @@ merge:
 ```
 
 Their environment, their output, and the merge step by step: [Steps that aren't an agent's](running.md#steps-that-arent-an-agents).
+
+## Ask steps
+
+`ask:` asks you a question, with no agent: its job waits for you while the rest of the run goes on. Its `options` are
+what you pick from, in the run's pane ([What a run asks you](running.md#what-a-run-asks-you)), with
+`M-x agent-workflow-answer`, or from the shell: `agent-workflow answer ISSUE JOB OPTION... [--note NOTE]`.
+
+```yaml
+jobs:
+  scope:
+    ask: Which part should the review cover?
+    options: [The lexer, The parser, Everything]
+    note: true
+
+  review:
+    needs: scope
+    agent: review
+    prompt: |
+      Review {jobs.scope.answer}. The user adds: {jobs.scope.notes}
+
+  security:
+    needs: scope
+    if: (member "Everything" (job-answer 'scope))
+    agent: security
+
+  verdict:
+    needs: [review, security]
+    ask: The review's notes are in the pane. Is it done?
+    options:
+      - Ship it
+      - label: Another round
+        detail: back to review, with your note
+        outcome: changes
+    outcomes:
+      changes: rerun review
+```
+
+| Key | What |
+|---|---|
+| `ask` | The question |
+| `options` | Two or more, each a label (`Yes`), or `label`, `detail` (a few words beside it) and `outcome`. Labels are unique, in any case. A label YAML reads otherwise (`true`, `null`) goes in quotes |
+| `multiple` | `true`: you may pick several |
+| `note` | `true`: a note of yours beside your answer, in the pane |
+
+What you answer:
+
+- **What you picked** is the job's answer: `{jobs.JOB.answer}` in later prompts, `(job-answer 'JOB)` in an `if:` or
+  `elisp:`.
+- **Your note**, if you give one, is the job's notes (`{jobs.JOB.notes}`), as an agent's are.
+- **An option's `outcome`** is the job's outcome, routed by its `outcomes` as an agent's is: `rerun review` sends the
+  work back to review, told your note. Without one, the job's outcome stays as it was (`done`). An outcome is `done`
+  or one of its job's `outcomes`, and takes a single answer: not with `multiple: true`.
+
+The job's checklist line in the pane says `ask`, then what you picked. A dry run answers it as you choose, a round
+each, by an option's label or its outcome (`--outcome verdict=changes,"Ship it"`); none chosen, its first option.
 
 ## Retries and on-fail
 
@@ -324,6 +381,7 @@ shell-quoted.
 | `{main}`, `{main-branch}`, `{project}` | Your checkout, its main branch, its folder's name |
 | `{diff.stat}` | The branch's changes against the main branch |
 | `{jobs.JOB.outcome}`, `{jobs.JOB.notes}` | What an earlier job said (JOB one of the workflow's) |
+| `{jobs.JOB.answer}` | What you picked of its [ask step](#ask-steps)'s options, with commas between |
 | `{output}` | A failing script's output |
 | `{note}` | Your note, when you send the work back or answer |
 | `{round}`, `{try}` | Which round, which try |
@@ -453,6 +511,8 @@ Errors:
 - YAML that doesn't parse; no jobs; a job's name that isn't one; `name:` that isn't the file's.
 - `needs` naming no job, or its own; needs going round (`a → b → a`).
 - A step with no kind, or two; `agent` or `on-fail` naming no agent; `uses` naming no built-in; `shell` without `run`.
+- An `ask` without two options or more, or with two the same label; `options`, `multiple` or `note` on a step that
+  isn't an `ask`; an option's `outcome` that isn't `done` nor one of its job's `outcomes`, or with `multiple: true`.
 - A step's `name` that isn't one, or another's of its job; `retry-from` naming no step of its job, or one after it.
 - `prompt`, `kind`, `model` or `effort` on a step that isn't an agent's; a `kind` that isn't one of
   `agent-workflow-kinds`.
@@ -467,7 +527,8 @@ Warnings:
 - An unknown key; a `for` type its tracker doesn't list (when it lists its types); a `for` in a workflow with no
   ticket; no description.
 - `{jobs.X...}` of a job not before it; `{issue.title}`... in a workflow with no ticket.
-- `retries`, `retry-from` or `on-fail` on an agent step.
+- `retries`, `retry-from` or `on-fail` on an agent step; `timeout`, `retries`, `retry-from`, `on-fail` or `approve`
+  on an `ask` step.
 - A `model` or `effort` that isn't one there is; `kind`, `model` or `effort` on an agent step after its job's first.
 - A `run:` of a file outside `.agent-workflow/`; `branch:` in a workflow that runs in your checkout.
 

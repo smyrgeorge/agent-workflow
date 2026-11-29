@@ -351,6 +351,58 @@ done, the question gone."
         (should (member "approve, by you, in its pane"
                         (mapcar (lambda (line) (car (last (split-string line "  ")))) (agent-workflow-log-lines run))))))))
 
+(ert-deftest agent-workflow-pane/an-ask-step-answered-there ()
+  "An ask: step's question in the pane: a choice under its caption (needs
+you · its job), last in its jobs' box (no box at work), its options with
+their details, a note; its job's line saying ask. Nothing chosen: refused;
+answered there: the run goes on, its line saying what you picked."
+  (agent-workflow-test-awp "ask-step"
+    (write-region "description: x
+ticket: true
+for: [feature]
+jobs:
+  scope:
+    ask: Which part?
+    options:
+      - The lexer
+      - label: Everything
+        detail: and the parser
+    note: true
+  build:
+    needs: scope
+    agent: build
+" nil (expand-file-name ".agent-workflow/workflows/feature.yml" project))
+    (let* ((issue (agent-workflow-test-awr--issue project "Ask step"))
+           (run (agent-workflow-start-run project issue))
+           (pane (agent-workflow-pane run)))
+      (should (agent-workflow-test-awr--wait (lambda () (agent-workflow-test-awp--ask pane))))
+      (let ((box (agent-ui-get "jobs-box" :canvas pane :section "run"))
+            (ask (agent-workflow-test-awp--ask pane)))
+        (should (equal (plist-get box :title) "Jobs · 2 · ◆ scope needs you"))
+        (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children)) '("jobs-row" "rounds" "ask")))
+        (should (equal (plist-get ask :type) "choice"))
+        (should (equal (plist-get ask :caption) "needs you · scope"))
+        (should (equal (plist-get ask :title) "Scope"))
+        (should (equal (plist-get ask :question) "Which part?"))
+        (should (equal (plist-get ask :options) '((:label "The lexer") (:label "Everything" :detail "and the parser"))))
+        (should (eq (plist-get ask :multiple) :false))
+        (should (eq (plist-get ask :note) t)))
+      (should (equal (plist-get (car (plist-get (agent-ui-get "jobs" :canvas pane :section "run") :steps)) :detail)
+                     "ask · needs you"))
+      (should (string-match-p "Choose one" (cadr (should-error (agent-workflow-test-awp--answer pane "answer")
+                                                               :type 'user-error))))
+      (agent-ui-update "ask" '(:selected ("Everything") :note-text "all of it") :canvas pane :section "run")
+      (agent-workflow-test-awp--answer pane "answer")
+      (agent-workflow-test-awp--settle)
+      (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-test-awr--job run "scope") 'done))))
+      (should (equal (plist-get (agent-workflow--job run "scope") :answer) '("Everything")))
+      (should (equal (plist-get (agent-workflow--job run "scope") :notes) "all of it"))
+      (should (agent-workflow-test-awr--wait
+               (lambda () (equal (plist-get (car (plist-get (agent-ui-get "jobs" :canvas pane :section "run") :steps)) :detail)
+                                 "ask · Everything"))))
+      (should (member "✎ scope Everything, by you, in its pane: all of it" (agent-workflow-test-awp--log pane)))
+      (agent-workflow--cancel run))))
+
 (ert-deftest agent-workflow-pane/cancelled-from-its-pane ()
   "Its header's Cancel, while the run isn't over: pressed, asked first (what
 it stops, what it keeps); no: nothing; yes: the run cancelled, by you in its

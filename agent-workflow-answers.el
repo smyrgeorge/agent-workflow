@@ -25,7 +25,8 @@
 
 ;; What a run waits for your answer on: its agent asking in its session,
 ;; a step's result to approve (M-x agent-workflow-approve,
-;; agent-workflow-reject).  Your answer to its other questions: back.el.
+;; agent-workflow-reject), an ask: step's question (M-x
+;; agent-workflow-answer).  Your answer to its other questions: back.el.
 
 ;;; Code:
 
@@ -219,6 +220,110 @@ what its agent is told."
   (interactive (let ((run (agent-workflow--read-approval "Reject: ")))
                  (list run (read-string "Why (the agent's told): "))))
   (message "%s: %s rejected" (agent-workflow-run-name run) (agent-workflow--reject run note)))
+
+;; ====== AN ASK STEP ======
+;; A step that asks you (ask:), no agent: its question and its options, in
+;; the run's pane (a choice, a note beside it if it takes one), from the
+;; shell (agent-workflow answer), or M-x agent-workflow-answer.  Its job
+;; waits for you meanwhile.  Answered: what you picked its job's answer
+;; ({jobs.JOB.answer}, (job-answer \='JOB) in an if:), your note its notes
+;; ({jobs.JOB.notes}, told to the job it sends the work back to), the
+;; option's outcome, if it has one, its outcome (its outcomes: route it, as
+;; an agent's); its next step.
+
+(defun agent-workflow--ask-step (run job step index)
+  "The ask: step STEP (INDEX of JOB of RUN): its job waits for your answer."
+  (agent-workflow--journal run "step-started" :job job :step index :kind "ask")
+  (agent-workflow--job-set run job :ask (list :kind 'ask :step index))
+  (agent-workflow--journal run "asked" :job job :step index :kind "ask" :question (plist-get step :ask)
+                           :options (vconcat (mapcar (lambda (option) (plist-get option :label))
+                                                     (plist-get step :options))))
+  (agent-workflow--wait run job (format "%s asks you: %s" job (plist-get step :ask))))
+
+(defun agent-workflow--ask-asked (run &optional job)
+  "RUN's ask: step waiting for your answer (JOB's, if given):
+\(JOB STEP INDEX), STEP its spec; else a user error."
+  (agent-workflow--refuse-ended run)
+  (let ((found (seq-find (lambda (state) (and (eq (plist-get (plist-get (cdr state) :ask) :kind) 'ask)
+                                              (or (null job) (equal (car state) job))))
+                         (agent-workflow-run-jobs run))))
+    (unless found
+      (if job
+          (user-error "%s: %s asks you nothing (no ask: step of it waits)" (agent-workflow-run-name run) job)
+        (user-error "%s: no ask: step waits for your answer" (agent-workflow-run-name run))))
+    (let ((index (plist-get (plist-get (cdr found) :ask) :step)))
+      (list (car found) (nth index (plist-get (agent-workflow--job-spec run (car found)) :steps)) index))))
+
+(cl-defun agent-workflow--answer (run job picks &key note (by "you"))
+  "Answer the ask: step JOB of RUN waits on with PICKS, NOTE beside them.
+
+Answer the ask: step JOB of RUN waits on (nil: the first) with PICKS
+\(its options' labels, any case: one, several if it takes several) and
+NOTE (nil or blank: none): its answer, notes and outcome kept, its next
+step (see AN ASK STEP).  (JOB . LABELS), LABELS as its options have
+them.  A user error if it asks nothing, or PICKS aren't its options' as
+it takes them.  BY: who answered (you, shell)."
+  (pcase-let* ((`(,job ,step ,_) (agent-workflow--ask-asked run job))
+               (labels (agent-workflow-ask-labels step))
+               (picked (seq-uniq
+                        (mapcar (lambda (pick)
+                                  (or (seq-find (lambda (option)
+                                                  (string-equal-ignore-case (string-trim (format "%s" pick))
+                                                                            (plist-get option :label)))
+                                                (plist-get step :options))
+                                      (user-error "%s: %s: not one of its options (%s)" job pick
+                                                  (string-join labels ", "))))
+                                picks)))
+               (note (and (stringp note) (not (string-blank-p note)) (string-trim note))))
+    (cond ((null picked) (user-error "%s: pick one of %s" job (string-join labels ", ")))
+          ((and (cdr picked) (not (plist-get step :multiple)))
+           (user-error "%s: one answer, not %d (%s)" job (length picked)
+                       (mapconcat (lambda (option) (plist-get option :label)) picked ", "))))
+    (let ((answer (mapcar (lambda (option) (plist-get option :label)) picked))
+          (outcome (and (not (cdr picked)) (plist-get (car picked) :outcome))))
+      (agent-workflow--journal run "answered" :job job :choice (string-join answer ", ") :note note :by by)
+      (agent-workflow--job-set run job :ask nil :answer answer)
+      (when outcome
+        (agent-workflow--job-set run job :outcome outcome))
+      (when note
+        (agent-workflow--job-set run job :notes note))
+      (agent-workflow-step-ended run job)
+      (cons job answer))))
+
+(defun agent-workflow--read-ask (prompt)
+  "A run of the current project and its job whose ask: step waits for you.
+Picked with PROMPT (the only one, not asked): (RUN . JOB)."
+  (let* ((project (or (agent-workflow-project) (user-error "Not in a git repository")))
+         (asking (or (cl-loop for run in (agent-workflow-runs-of project)
+                              unless (memq (agent-workflow-run-state run) agent-workflow--ended)
+                              append (cl-loop for (job . state) in (agent-workflow-run-jobs run)
+                                              when (eq (plist-get (plist-get state :ask) :kind) 'ask)
+                                              collect (cons (format "%s · %s" (agent-workflow-run-name run)
+                                                                    (plist-get state :why))
+                                                            (cons run job))))
+                     (user-error "No ask: step waits for your answer"))))
+    (if (cdr asking)
+        (cdr (assoc (completing-read prompt asking nil t) asking))
+      (cdar asking))))
+
+(defun agent-workflow-answer (run job picks &optional note)
+  "Answer JOB of RUN's question (its ask: step) with PICKS, and NOTE.
+PICKS its options' labels (one, several if it takes several).
+Interactively, the run and its job picked among those asking, its
+options offered, a note asked if it takes one."
+  (interactive
+   (pcase-let* ((`(,run . ,job) (agent-workflow--read-ask "Answer: "))
+                (`(,_ ,step ,_) (agent-workflow--ask-asked run job))
+                (labels (agent-workflow-ask-labels step))
+                (question (format "%s %s " (plist-get step :ask)
+                                  (if (plist-get step :multiple) "(several: comma between)" ""))))
+     (list run job
+           (if (plist-get step :multiple)
+               (completing-read-multiple question labels nil t)
+             (list (completing-read question labels nil t)))
+           (and (plist-get step :note) (read-string "Your note (none: RET): ")))))
+  (pcase-let ((`(,job . ,answer) (agent-workflow--answer run job picks :note note)))
+    (message "%s: %s answered: %s" (agent-workflow-run-name run) job (string-join answer ", "))))
 
 (provide 'agent-workflow-answers)
 

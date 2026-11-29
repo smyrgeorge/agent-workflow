@@ -80,6 +80,20 @@ at with it."
               (when-let* ((notes (append (plist-get ask :notes) nil)))
                 (list :id "ask-notes" :type "text" :face "muted"
                       :text (mapconcat (lambda (note) (format "· %s" note)) notes "\n"))))))
+     ((eq kind 'ask)
+      ;; An ask: step's question: a choice (several picks, if it takes
+      ;; several), your note beside it if it takes one.
+      (let* ((step (nth (plist-get ask :step) (plist-get (agent-workflow--job-spec run job) :steps)))
+             (name (or (plist-get step :name) job)))
+        (list (list :id "ask" :type "choice"
+                    :title (concat (upcase (substring name 0 1)) (substring name 1))
+                    :question (plist-get step :ask)
+                    :options (mapcar (lambda (option)
+                                       (append (list :label (plist-get option :label))
+                                               (and (plist-get option :detail) (list :detail (plist-get option :detail)))))
+                                     (plist-get step :options))
+                    :multiple (if (plist-get step :multiple) t :false)
+                    :note (if (plist-get step :note) t :false)))))
      ((eq kind 'budget)
       (list (list :id "ask" :type "form" :title "Its budget" :question why
                   :fields '((:name "choice" :label "What now" :type "select" :required t
@@ -524,6 +538,13 @@ BY you.  A user error if the answer can't be given (nothing chosen, a
 rejection without a note)."
   (cond
    ((eq kind 'agent) (agent-workflow--pane-agent-answer-action run job element pressed))
+   ((eq kind 'ask)
+    ;; Its choice: what you picked, your note.
+    (let ((picks (plist-get element :selected))
+          (note (plist-get element :note-text)))
+      (unless picks
+        (user-error "Choose one first"))
+      (lambda () (agent-workflow--answer run job picks :note note :by by))))
    ((equal (plist-get element :type) "form")
     (let* ((values (plist-get element :values))
            (choice (plist-get values :choice))

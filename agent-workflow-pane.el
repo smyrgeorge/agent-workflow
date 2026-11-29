@@ -529,7 +529,8 @@ agent)."
                   (file-name-nondirectory command)))
           ('uses (format "%s" (plist-get step :uses)))
           ('agent (format "%s" (plist-get step :agent)))
-          ('elisp "elisp"))
+          ('elisp "elisp")
+          ('ask "ask"))
         (format "step %d" (1+ index)))))
 
 (defun agent-workflow--pane-log-words (run event data)
@@ -1011,6 +1012,7 @@ its name, else what it does (`agent-workflow--pane-step-does')."
                              40)))
     ('elisp "elisp")
     ('uses (format "uses: %s" (plist-get step :uses)))
+    ('ask (format "ask: %s" (agent-ui-truncate (format "%s" (plist-get step :ask)) 40)))
     (_ "a step")))
 
 (defun agent-workflow--pane-status (status)
@@ -1039,6 +1041,8 @@ once done."
          (index (or (plist-get state :step) 0))
          (times (gethash job agent-workflow--pane-times))
          (agent (seq-find (lambda (step) (eq (plist-get step :kind) 'agent)) steps))
+         ;; Asking you, no agent: ask, and what you picked once you did.
+         (asks (and (not agent) (seq-find (lambda (step) (eq (plist-get step :kind) 'ask)) steps)))
          (tries (alist-get index (plist-get state :tries)))
          (outcome (plist-get state :outcome))
          ;; Its next agent step waiting for a free one: not running (no
@@ -1051,6 +1055,10 @@ once done."
                   (delq nil (list (and (eq status 'skipped) (plist-get spec :if)
                                        (format "its if: %s" (string-trim (plist-get spec :if))))
                                   (and agent (not (eq status 'skipped)) (format "agent %s" (plist-get agent :agent)))
+                                  (and asks (not (eq status 'skipped))
+                                       (if (and (eq status 'done) (plist-get state :answer))
+                                           (format "ask · %s" (string-join (plist-get state :answer) ", "))
+                                         "ask"))
                                   (and (numberp (plist-get state :round)) (> (plist-get state :round) 1)
                                        (format "round %d" (plist-get state :round)))
                                   ;; One step: its fixing said on its job's line; several, fixing

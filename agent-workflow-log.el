@@ -72,6 +72,7 @@ turn ended without done, its session gone...): JOB's STEP (an index)
 again, or the run cancelled; `continue' takes only an interrupted job on."
   (pcase kind
     ('approve (format "agent-workflow approve %s, or reject %s NOTE" issue issue))
+    ('ask (format "agent-workflow answer %s %s OPTION... [--note NOTE]" issue (or job "JOB")))
     ('nil (format "agent-workflow confirm %s go|accept|stop [--note-to JOB NOTE]" issue))
     ('budget (format "agent-workflow confirm %s go --more-cost N (or --more-tokens N, --more-time 1h), or stop"
                      issue))

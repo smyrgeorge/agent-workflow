@@ -218,7 +218,7 @@ jobs:
            '(("description: x\njobs:\n  a:\n    run: x\n    agent: build\n"
               (error 3 "a step does one thing: agent or run, not agent and run"))
              ("description: x\njobs:\n  a:\n    timeout: 3m\n"
-              (error 3 "a step with nothing to do: agent:, run:, elisp: or uses:"))
+              (error 3 "a step with nothing to do: agent:, run:, elisp:, uses: or ask:"))
              ("description: x\njobs:\n  a:\n    needs: b\n    run: x\n"
               (error 4 "needs b: no such job (a)"))
              ("description: x\njobs:\n  a:\n    needs: b\n    run: x\n  b:\n    needs: a\n    run: y\n"
@@ -254,7 +254,7 @@ jobs:
              ("description: x\njobs:\n  a:\n    run: x\n    outcomes:\n      changes: again\n"
               (error 6 "changes again: continue, or rerun JOB"))
              ("description: x\njobs:\n  a:\n    agent: build\n    prompt: Do {issue.nope}\n"
-              (error 5 "prompt: {issue.nope} isn't a variable ({issue}, {issue.title}, {issue.description}, {issue.acceptance}, {issue.notes}, {branch}, {main}, {main-branch}, {worktree}, {project}, {diff.stat}, {output}, {note}, {round}, {try}, {jobs.JOB.outcome}, {jobs.JOB.notes})"))
+              (error 5 "prompt: {issue.nope} isn't a variable ({issue}, {issue.title}, {issue.description}, {issue.acceptance}, {issue.notes}, {branch}, {main}, {main-branch}, {worktree}, {project}, {diff.stat}, {output}, {note}, {round}, {try}, {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer})"))
              ("description: x\njobs:\n  a:\n    agent: build\n    prompt: As {jobs.b.notes}\n"
               (error 5 "prompt: {jobs.b.notes}: no such job (a)"))
              ("description: x\njobs:\n  a:\n    run: x\n    timeout: soon\n"
@@ -560,6 +560,117 @@ jobs:
              (agent-workflow-run--make :workflow workflow :jobs (list (cons "build" (list :status 'running :step 0))))
              "build"))))
 
+(ert-deftest agent-workflow-files/an-ask-step ()
+  "An ask: step read: its question, its options as labels or {label:,
+detail:, outcome:}, multiple:, note:; {jobs.JOB.answer} a variable. Its
+problems: no options, one, labels the same (any case), an option YAML reads
+as true, an outcome its job doesn't route (or with multiple: true),
+options: on another step; a script's keys on it, ignored."
+  (pcase-let ((`(,workflow . ,problems) (agent-workflow-test-awf--workflow "description: x
+jobs:
+  scope:
+    ask: Which part?
+    options: [The lexer, The parser, 3]
+    multiple: true
+    note: true
+  build:
+    needs: scope
+    agent: build
+    prompt: \"Build {jobs.scope.answer}: {jobs.scope.notes}\"
+  verdict:
+    needs: build
+    ask: Is it done?
+    options:
+      - label: Ship it
+      - label: Another round
+        detail: back to build
+        outcome: changes
+    outcomes:
+      changes: rerun build
+" '("build"))))
+    (should-not problems)
+    (let ((jobs (plist-get workflow :jobs)))
+      (should (equal (car (plist-get (cdr (assoc "scope" jobs)) :steps))
+                     '(:kind ask :ask "Which part?" :options ((:label "The lexer") (:label "The parser") (:label "3"))
+                             :multiple t :note t)))
+      (should (equal (plist-get (car (plist-get (cdr (assoc "verdict" jobs)) :steps)) :options)
+                     '((:label "Ship it") (:label "Another round" :detail "back to build" :outcome "changes"))))
+      (should (equal (agent-workflow-ask-labels (car (plist-get (cdr (assoc "verdict" jobs)) :steps)))
+                     '("Ship it" "Another round")))))
+  (dolist (case '(("ask: Go?\n" "ask: its options (options: [Yes, No]), two or more")
+                  ("ask: Go?\n    options: [Yes]\n" "options: two or more")
+                  ("ask: Go?\n    options: [Yes, yes]\n" "options: each its own label (Yes, yes)")
+                  ("ask: Go?\n    options: [true, \"No\"]\n"
+                   "option true: a label (quoted, if it reads as true, false or null), or {label:, detail:, outcome:}")
+                  ("ask: Go?\n    options: [{label: Yes, outcome: again}, No]\n"
+                   "outcome again: done, or one of a's outcomes: ()")
+                  ("ask: Go?\n    multiple: true\n    options: [{label: Yes, outcome: done}, No]\n"
+                   "options: an option's outcome takes one answer, not several (multiple: true)")
+                  ("run: make\n    options: [Yes, No]\n" "options: only for an ask: step")
+                  ("run: make\n    ask: Go?\n" "a step does one thing: run or ask, not run and ask")))
+    (pcase-let ((`(,workflow . ,problems) (agent-workflow-test-awf--workflow
+                                           (concat "description: x\njobs:\n  a:\n    " (car case)))))
+      (should-not workflow)
+      (should (member (cadr case) (mapcar #'caddr (agent-workflow-test-awf--said problems))))))
+  (pcase-let ((`(,workflow . ,problems) (agent-workflow-test-awf--workflow
+                                         "description: x\njobs:\n  a:\n    ask: Go?\n    options: [Yes, No]\n    retries: 2\n")))
+    (should workflow)
+    (should (equal (agent-workflow-test-awf--said problems)
+                   '((warning 6 "retries: an ask: step runs no script, its answer yours: ignored")))))
+  (should (agent-workflow-variable-p "jobs.scope.answer"))
+  (should-not (agent-workflow-variable-p "jobs.scope.answers")))
+
+(defconst agent-workflow-test-awf--asking "description: x
+jobs:
+  scope:
+    ask: Which part?
+    options: [The lexer, The parser, Everything]
+  review:
+    needs: scope
+    agent: build
+  security:
+    needs: scope
+    if: (member \"Everything\" (job-answer 'scope))
+    agent: build
+  verdict:
+    needs: [review, security]
+    ask: Is it done?
+    options:
+      - Ship it
+      - label: Another round
+        outcome: changes
+    outcomes:
+      changes: rerun review
+"
+  "A workflow asking you twice: what to review, then if it's done.")
+
+(ert-deftest agent-workflow-files/a-dry-run-of-ask-steps ()
+  "A dry run's ask: steps answered as chosen: an option's label (any
+case) or its outcome, a round each; none: its first. Its answer read by
+if: (job-answer), its option's outcome routed; one not its: it stops."
+  (let ((workflow (car (agent-workflow-test-awf--workflow agent-workflow-test-awf--asking '("build") "asking.yml")))
+        (definitions (list (cons "build" (list :name "build")))))
+    (should workflow)
+    (cl-flet ((dry (outcomes) (agent-workflow--dry-run workflow :info '(:id "demo-1" :type "feature")
+                                                       :outcomes outcomes :definitions definitions :pool 3)))
+      (let* ((result (dry nil))
+             (lines (agent-workflow-test-awf--dry-lines result)))
+        (should-not (plist-get result :stopped))
+        (should (member "scope: asks you, answered The lexer" lines))
+        (should (member "security: skipped (its if)" lines))
+        (should (member "verdict: asks you, answered Ship it" lines)))
+      (let* ((result (dry '(("scope" "everything") ("verdict" "changes" "Ship it"))))
+             (lines (agent-workflow-test-awf--dry-lines result)))
+        (should-not (plist-get result :stopped))
+        (should (member "scope: asks you, answered Everything" lines))
+        (should-not (member "security: skipped (its if)" lines))
+        (should (member "verdict: asks you, answered Another round (changes)" lines))
+        (should (member "verdict: changes: review and every job after it again" lines))
+        (should (member "review: its agent (build) works, round 2" lines))
+        (should (equal (cdr (assoc "verdict" (plist-get result :end))) 'done)))
+      (should (equal (plist-get (dry '(("scope" "Nope"))) :stopped)
+                     "scope: Nope isn't one of its options (The lexer, The parser, Everything)")))))
+
 (ert-deftest agent-workflow-files/steps-as-a-mapping ()
   "steps: written as a mapping (the dash forgotten, or in braces): an error
 of its file, at its line, not a signal; an empty job in a ticketless or
@@ -784,9 +895,9 @@ Build it on {branch}.
                    (error 3 "mode yolo: not one of default, acceptEdits, plan, auto, dontAsk, bypassPermissions"))
                   ("---\ndescription: x\ntools: Read(\n---\nx\n" (error 3 "tools Read(: not a tool, Tool or Tool(pattern)"))
                   ("---\ndescription: x\ntools: Bash(cd {home}:*)\n---\nx\n"
-                   (error 3 "tools Bash(cd {home}:*): {home} isn't a variable ({issue}, {issue.title}, {issue.description}, {issue.acceptance}, {issue.notes}, {branch}, {main}, {main-branch}, {worktree}, {project}, {diff.stat}, {output}, {note}, {round}, {try}, {jobs.JOB.outcome}, {jobs.JOB.notes})"))
+                   (error 3 "tools Bash(cd {home}:*): {home} isn't a variable ({issue}, {issue.title}, {issue.description}, {issue.acceptance}, {issue.notes}, {branch}, {main}, {main-branch}, {worktree}, {project}, {diff.stat}, {output}, {note}, {round}, {try}, {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer})"))
                   ("---\ndescription: x\n---\nWork on {ticket}.\n"
-                   (error 4 "{ticket} isn't a variable ({issue}, {issue.title}, {issue.description}, {issue.acceptance}, {issue.notes}, {branch}, {main}, {main-branch}, {worktree}, {project}, {diff.stat}, {output}, {note}, {round}, {try}, {jobs.JOB.outcome}, {jobs.JOB.notes})"))
+                   (error 4 "{ticket} isn't a variable ({issue}, {issue.title}, {issue.description}, {issue.acceptance}, {issue.notes}, {branch}, {main}, {main-branch}, {worktree}, {project}, {diff.stat}, {output}, {note}, {round}, {try}, {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer})"))
                   ("---\nname: other\ndescription: x\n---\nx\n" (error 2 "its name is other, its file's build: they must agree"))
                   ("---\ndescription: x\ncolour: pink\n---\nx\n"
                    (error 3 "colour pink: not one of blue, magenta, green, yellow, cyan, red, white, black"))))
@@ -972,7 +1083,7 @@ one file alone; a file not there, an unknown operation: refused."
             (should (equal (plist-get alone :workflows) nil))
             (should (= (length (plist-get alone :problems)) 1))))
         (should (string-match-p "no file" (plist-get (agent-workflow-test-awf--request "check" "{\"file\":\"/no/such.yml\"}") :error)))
-        (should (equal (plist-get (agent-workflow-test-awf--request "launch") :error) "unknown operation \"launch\"; operations: run, done, back, confirm, approve, reject, continue, cancel, pause, unpause, dry-run, check, logs, status"))))))
+        (should (equal (plist-get (agent-workflow-test-awf--request "launch") :error) "unknown operation \"launch\"; operations: run, done, back, confirm, approve, reject, answer, continue, cancel, pause, unpause, dry-run, check, logs, status"))))))
 
 (defmacro agent-workflow-test-awf--with-server (&rest body)
   "BODY with this Emacs a server only the script talks to (EMACS_SOCKET_NAME)."
@@ -1023,7 +1134,7 @@ with; a file of its folder alone; wrong uses: 2, without Emacs."
         (should (equal (agent-workflow-test-awf--run "confirm" "demo-1" "nope")
                        '(2 . "{\"ok\":false,\"error\":\"confirm: \\\"nope\\\" isn't go, accept, skip, stop or cancel\"}")))
         (should (equal (agent-workflow-test-awf--run "start")
-                       '(2 . "{\"ok\":false,\"error\":\"unknown operation \\\"start\\\"; operations: run, done, back, confirm, approve, reject, continue, cancel, pause, unpause, dry-run, check, logs, status\"}")))
+                       '(2 . "{\"ok\":false,\"error\":\"unknown operation \\\"start\\\"; operations: run, done, back, confirm, approve, reject, answer, continue, cancel, pause, unpause, dry-run, check, logs, status\"}")))
         (agent-workflow-test-awf--with-server
           ;; confirm ISSUE cancel (a run whose issue was closed by hand): past
           ;; the script, answered by Emacs (no run here: its error, not a

@@ -43,10 +43,11 @@ agent-workflow status demo-a1b          # its run: state, jobs, what it asks (lo
 agent-workflow back demo-a1b build "handle the empty list too"   # sent back to a job, the work kept
 agent-workflow confirm demo-a1b go      # a run's question answered: go, accept, skip, stop, cancel
 agent-workflow approve demo-a1b         # the result waiting for the user's OK (reject ISSUE "note")
+agent-workflow answer demo-a1b scope "The lexer"   # an ask step's question, answered
 agent-workflow continue                 # interrupted runs on again (cancel ISSUE, pause, unpause)
 ```
 
-`run`, `back`, `confirm`, `approve`, `reject`, `continue`, `cancel`, `pause` and `unpause` are the user's: refused from
+`run`, `back`, `confirm`, `approve`, `reject`, `answer`, `continue`, `cancel`, `pause` and `unpause` are the user's: refused from
 an agent of a run. Do them when the user asks you to. Without `--detach`, `run` prints its runs' logs until they end
 (hours): from your shell, detach, then read `status` or `logs`.
 
@@ -94,7 +95,8 @@ jobs:
 Its keys, in a line each: `name` (its file's), `description`, `ticket` (`true`: it runs on an issue or a task; without it, on none), `runs-in` (`checkout`: in the user's), `for`, `concurrency`, `budget` (`cost`, `tokens`,
 `time`), `max-rounds`, `branch` (`delete` once merged, the default, or `keep`), `jobs`. A job: `needs`, `if`, `steps` (or one step's keys on the job itself), `approve`,
 `outcomes`, `max-rounds`, `concurrency`. A step: one of `agent` (with `prompt`), `run` (with `shell`), `elisp`, `uses`
-(with `with`); and `name`, `timeout`, `retries`, `retry-from`, `on-fail`, `approve`.
+(with `with`), `ask` (a question for the user, with `options`, `multiple`, `note`); and `name`, `timeout`, `retries`,
+`retry-from`, `on-fail`, `approve`.
 
 ## Writing one
 

@@ -93,6 +93,7 @@
 (require 'agent-workflow-queue)
 
 (declare-function agent-workflow-fail "agent-workflow-resume")
+(declare-function agent-workflow--ask-step "agent-workflow-answers" (run job step index))
 
 (define-error 'agent-workflow-fail "The step failed")
 (define-error 'agent-workflow-abort "The run failed")
@@ -613,7 +614,8 @@ the step over."
         (cons 'elisp #'agent-workflow--elisp-step)
         (cons 'uses (lambda (run job step index)
                       (pcase (plist-get step :uses)
-                        ("merge" (agent-workflow--merge-step run job step index))))))
+                        ("merge" (agent-workflow--merge-step run job step index)))))
+        (cons 'ask (lambda (run job step index) (agent-workflow--ask-step run job step index))))
   "How a step of each kind runs, but agent steps:
 \((KIND . FUNCTION)...), FUNCTION called with the run, the job's name,
 the step (a plist) and its index, and calling

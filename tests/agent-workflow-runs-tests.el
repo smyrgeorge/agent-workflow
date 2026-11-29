@@ -559,6 +559,101 @@ jobs:
       (should (equal (seq-filter (lambda (ev) (member ev '("asked" "answered"))) (agent-workflow-test-awr--journal run))
                      '("asked" "answered" "asked" "answered" "asked" "answered" "answered"))))))
 
+;; ====== ASK STEPS ======
+
+(ert-deftest agent-workflow-runs/ask-steps ()
+  "An ask: step: its run waits for you, saying its question (the shell's
+hint naming its job), confirm refused; answered (several picks, a note):
+its answer in the next jobs' prompts and their if:, kept in state.json; an
+option's outcome routes it (back to build, your note told), asked again,
+answered from the shell: the run done."
+  (agent-workflow-test-awr "asks"
+    (write-region "description: x
+ticket: true
+for: [feature]
+jobs:
+  scope:
+    ask: Which part?
+    options: [The lexer, The parser, Everything]
+    multiple: true
+    note: true
+  build:
+    needs: scope
+    agent: build
+    prompt: \"Build {jobs.scope.answer}. Note: {jobs.scope.notes}\"
+  extra:
+    needs: scope
+    if: (member \"Everything\" (job-answer 'scope))
+    run: echo extra
+  verdict:
+    needs: [build, extra]
+    ask: Is it done?
+    options:
+      - Ship it
+      - label: Another round
+        outcome: changes
+    outcomes:
+      changes: rerun build
+" nil (expand-file-name ".agent-workflow/workflows/feature.yml" project))
+    (let* ((issue (agent-workflow-test-awr--issue project "Asks"))
+           (run (agent-workflow-start-run project issue))
+           (dir (make-temp-file (agent-workflow-test-tmp-file "awr-asks-") t)))
+      (cl-flet ((request (op payload)
+                  (with-temp-file (expand-file-name "request" dir)
+                    (insert op "\n" project "\n\n"))
+                  (with-temp-file (expand-file-name "payload" dir) (insert payload))
+                  (agent-workflow-request dir)
+                  (with-temp-buffer
+                    (insert-file-contents (expand-file-name "reply" dir))
+                    (json-parse-buffer :object-type 'plist :array-type 'list))))
+        (should (agent-workflow-test-awr--wait (lambda () (eq (plist-get (cdr (agent-workflow-asking run)) :kind) 'ask))))
+        (should (eq (agent-workflow-run-state run) 'waiting))
+        (should (equal (agent-workflow-run-why run) "scope asks you: Which part?"))
+        (should (seq-some (lambda (line) (string-suffix-p (format "→ agent-workflow answer %s scope OPTION... [--note NOTE]" issue)
+                                                          line))
+                          (agent-workflow-log-lines run)))
+        (should (equal (plist-get (plist-get (car (plist-get (request "status" (json-serialize (list :issue issue))) :runs))
+                                             :asking)
+                                  :options)
+                       '("The lexer" "The parser" "Everything")))
+        (should (string-match-p "asks you a question of its own" (cadr (should-error (agent-workflow--confirm run "go")
+                                                                                     :type 'user-error))))
+        (should (string-match-p "Nope: not one of its options"
+                                (cadr (should-error (agent-workflow--answer run "scope" '("Nope")) :type 'user-error))))
+        (should (equal (agent-workflow--answer run "scope" '("the lexer" "The parser") :note "keep it small")
+                       '("scope" "The lexer" "The parser")))
+        ;; Its answer: build's prompt, extra's if (skipped).
+        (should (agent-workflow-test-awr--wait
+                 (lambda () (seq-some (lambda (prompt) (string-search "Build The lexer, The parser. Note: keep it small" prompt))
+                                      (agent-workflow-test-awr--prompts "asks")))))
+        (should (eq (agent-workflow-test-awr--job run "scope") 'done))
+        (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-test-awr--job run "extra") 'skipped))))
+        ;; Another round: back to build, your note told.
+        (agent-workflow-test-awr--finish run "build" nil "built")
+        (should (agent-workflow-test-awr--wait (lambda () (equal (car (agent-workflow-asking run)) "verdict"))))
+        (should-error (agent-workflow--answer run "verdict" '("Ship it" "Another round")) :type 'user-error)
+        (agent-workflow--answer run "verdict" '("Another round") :note "shorter, please")
+        (should (agent-workflow-test-awr--wait
+                 (lambda () (seq-some (lambda (prompt) (string-search "with this note: shorter, please" prompt))
+                                      (agent-workflow-test-awr--prompts "asks")))))
+        (agent-workflow-test-awr--finish run "build" nil "shorter")
+        ;; Asked again: answered from the shell.
+        (should (agent-workflow-test-awr--wait (lambda () (equal (car (agent-workflow-asking run)) "verdict"))))
+        (let ((reply (request "answer" (json-serialize (list :issue issue :job "verdict" :choices ["ship it"])))))
+          (should (eq (plist-get reply :ok) t))
+          (should (equal (plist-get reply :answer) '("Ship it"))))
+        (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done))))
+        (should (equal (plist-get (request "answer" (json-serialize (list :issue issue :choices ["Ship it"]))) :ok) :false))
+        ;; Kept: state.json has its answer.
+        (let ((saved (with-temp-buffer
+                       (insert-file-contents (expand-file-name "state.json" (agent-workflow-run-dir run)))
+                       (json-parse-buffer :object-type 'plist :array-type 'list))))
+          (should (equal (plist-get (seq-find (lambda (job) (equal (plist-get job :name) "scope")) (plist-get saved :jobs))
+                                    :answer)
+                         '("The lexer" "The parser"))))
+        (should (seq-some (lambda (line) (string-match-p "scope +The lexer, The parser, by you: keep it small\\'" line))
+                          (agent-workflow-log-lines run)))))))
+
 ;; ====== RESUMING ======
 
 (ert-deftest agent-workflow-runs/back-after-emacs-stopped ()

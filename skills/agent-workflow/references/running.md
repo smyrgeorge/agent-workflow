@@ -59,6 +59,9 @@ saying why: its issue open again, its branch kept).
 A result waiting for the user's OK (`approve: true`): `agent-workflow approve ISSUE`, or `reject ISSUE "note"` (an agent
 step back to its agent; a script's stops the run).
 
+An `ask` step's question: `agent-workflow answer ISSUE JOB OPTION... [--note NOTE]` (OPTION one of its options' labels,
+any case; several if it takes several). `status` gives its `question`, `options` and `multiple` under `asking`.
+
 ## Going back, loops
 
 `agent-workflow back ISSUE JOB[.STEP] "note"`: that job and those that need it run again, the work kept, its agent's

@@ -41,6 +41,12 @@ One of these, and only one:
 | `run` | a script, by its shell | `shell`: bash by default, `python3`, `node`, any interpreter |
 | `elisp` | Lisp in the user's Emacs | (quick: it blocks Emacs) |
 | `uses` | a built-in: `merge` | `with`: `{suite: make test}` |
+| `ask` | a question for the user (its job waits for the answer; no agent) | `options`: two or more, each a label or `{label, detail, outcome}`; `multiple: true` (several picks), `note: true` (a note beside it) |
+
+An `ask` step's answer: `{jobs.JOB.answer}` (the picks, commas between) and `(job-answer 'JOB)` (a list) after it; the
+user's note its job's notes (`{jobs.JOB.notes}`); an option's `outcome` its job's outcome, routed by its `outcomes`
+(`Another round` → `outcome: changes` → `changes: rerun build`). The user answers in the run's pane, with
+`M-x agent-workflow-answer`, or `agent-workflow answer ISSUE JOB OPTION... [--note NOTE]`.
 
 And: `name` (a name, its own in its job), `timeout` (a duration: a script's), `retries` (how many times a script
 failing with 1 is fixed and run again; 0 by default), `retry-from` (where its retry starts again: an earlier step of
@@ -56,9 +62,12 @@ project's; `uses` naming no built-in; `shell` without `run`; a step's `name` tha
 `retry-from` naming no step of its job, or one after it; `prompt`, `kind`, `model` or `effort` on a step that isn't an
 agent's; a `kind` not one there is; an agent other than Claude Code in a workflow that runs in the user's checkout; an
 `if` that isn't one Lisp form; `elisp` that isn't Lisp; a variable that isn't one; `jobs.X.notes` of no job; an
-outcome's `rerun` naming no job; a number, duration or `true`/`false` that isn't one.
+outcome's `rerun` naming no job; a number, duration or `true`/`false` that isn't one; an `ask` without two options or
+more, or two the same label; `options`, `multiple` or `note` on a step not an `ask`; an option's `outcome` not `done`
+nor one of its job's `outcomes`, or with `multiple: true`.
 
 A warning keeps it: an unknown key; a `for` type the project's tracker doesn't list; a `for` with no `ticket: true`;
-`{jobs.X.notes}` of a job not before it (empty then); `retries`, `retry-from` or `on-fail` on an agent step; a `model`
+`{jobs.X.notes}` of a job not before it (empty then); `retries`, `retry-from` or `on-fail` on an agent step (or an
+`ask`, with `timeout` and `approve`); a `model`
 or `effort` not one there is, or on an agent step after its job's first (its session goes on, as it started); no
 description; a `run:` of a file outside `.agent-workflow/`.

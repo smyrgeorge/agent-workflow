@@ -53,6 +53,11 @@
 ;;        "..."} -> {"ok": true, "issue", "job"}: the result the run waits
 ;;        for your OK on approved, or rejected (answers.el, APPROVAL); yours,
 ;;        refused from an agent's session
+;;   answer {"issue": "demo-a1b", "job": "scope", "choices": ["The lexer"],
+;;        "note": "..."} (job: optional, the one asking; note: optional) ->
+;;        {"ok": true, "issue", "job", "answer": [labels]}: its ask: step
+;;        answered (answers.el, AN ASK STEP); yours, refused from an agent's
+;;        session
 ;;   continue {"issue": "demo-a1b", "current": false} (issue: optional,
 ;;        every interrupted run of the project) -> {"ok": true, "continued":
 ;;        [{"issue", "jobs"}...]}; cancel {"issue": "demo-a1b"} -> {"ok":
@@ -274,9 +279,18 @@ PAYLOAD's issue's latest run, else DIRECTORY's project's runs not over."
                                                           (agent-workflow-run-jobs run)))
                                            :asking (cond
                                                     (asking
-                                                     (list :job (car asking)
-                                                           :kind (let ((kind (plist-get (cdr asking) :kind)))
-                                                                   (if kind (symbol-name kind) "loop"))))
+                                                     (append
+                                                      (list :job (car asking)
+                                                            :kind (let ((kind (plist-get (cdr asking) :kind)))
+                                                                    (if kind (symbol-name kind) "loop")))
+                                                      ;; An ask: step's: its question and options.
+                                                      (when (eq (plist-get (cdr asking) :kind) 'ask)
+                                                        (let ((step (nth (plist-get (cdr asking) :step)
+                                                                         (plist-get (agent-workflow--job-spec run (car asking))
+                                                                                    :steps))))
+                                                          (list :question (plist-get step :ask)
+                                                                :options (vconcat (agent-workflow-ask-labels step))
+                                                                :multiple (if (plist-get step :multiple) t :false))))))
                                                     (agent-asking
                                                      (let ((agent (plist-get (agent-workflow--job run (car agent-asking))
                                                                              :agent)))
@@ -393,6 +407,21 @@ OK on: the reply.  Not from an agent's session."
                 (agent-workflow--approve run))))
     (list :ok t :issue issue :job job)))
 
+(defun agent-workflow--request-answer (directory payload pid)
+  "Answer the ask: step of DIRECTORY's project's run on PAYLOAD's issue:
+the reply.  Not from an agent's session (PID, the command's, in one)."
+  (when (agent-workflow--request-caller pid)
+    (agent-workflow--refuse "answer: yours to answer, not an agent's"))
+  (let* ((default-directory (file-name-as-directory directory))
+         (project (or (agent-workflow-project) (user-error "Not in a git repository")))
+         (issue (plist-get payload :issue))
+         (_ (agent-workflow--ensure-restored project))
+         (run (or (agent-workflow-run-of project issue) (user-error "%s has no run" issue)))
+         (job (let ((job (plist-get payload :job))) (and (stringp job) (not (string-empty-p job)) job)))
+         (answered (agent-workflow--answer run job (append (plist-get payload :choices) nil)
+                                           :note (plist-get payload :note))))
+    (list :ok t :issue issue :job (car answered) :answer (vconcat (cdr answered)))))
+
 (defun agent-workflow--request-project (directory pid what)
   "DIRECTORY's project, its runs read back, for WHAT (an operation):
 a user error from an agent's session (PID, the command's, in one), or
@@ -480,6 +509,7 @@ its reply written to DIR/reply.  Return t."
                   ("confirm" (agent-workflow--request-confirm directory payload pid))
                   ("approve" (agent-workflow--request-approval directory payload pid nil))
                   ("reject" (agent-workflow--request-approval directory payload pid t))
+                  ("answer" (agent-workflow--request-answer directory payload pid))
                   ("continue" (agent-workflow--request-continue directory payload pid))
                   ("cancel"
                    (let* ((project (agent-workflow--request-project directory pid "cancel"))
@@ -493,7 +523,7 @@ its reply written to DIR/reply.  Return t."
                      (if (equal op "pause") (agent-workflow-pause (plist-get payload :now)) (agent-workflow-unpause)))
                    (list :ok t :paused (if agent-workflow--paused t :false)))
                   (_ (list :ok :false :error (format "unknown operation %S; operations: %s" op
-                                                     "run, done, back, confirm, approve, reject, continue, cancel, pause, unpause, dry-run, check, logs, status")))))
+                                                     "run, done, back, confirm, approve, reject, answer, continue, cancel, pause, unpause, dry-run, check, logs, status")))))
             (json-parse-error (list :ok :false :error (format "not JSON: %s" (error-message-string err))))
             (error (list :ok :false :error (error-message-string err))))))
     (let ((coding-system-for-write 'utf-8-unix)

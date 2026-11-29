@@ -26,6 +26,7 @@ agent-workflow done changes "notes"           # from an agent of a run: its step
 agent-workflow back demo-a1b build "note"     # a run sent back to a job, the work kept
 agent-workflow confirm demo-a1b go            # a run's question answered: go, accept, skip, stop or cancel
 agent-workflow approve demo-a1b               # the result waiting for your OK: on (reject ISSUE "note": back)
+agent-workflow answer demo-a1b scope "The lexer"   # an ask step's question answered
 agent-workflow continue                       # interrupted runs on again (cancel ISSUE, pause, unpause)
 agent-workflow dry-run feature --outcome review=changes,approved   # nothing run: what would happen
 agent-workflow check                          # every workflow and agent of the project
@@ -44,6 +45,7 @@ agent-workflow check draft.yml                # one file: a workflow (.yml) or a
 | `confirm` | `ISSUE go\|accept\|skip\|stop\|cancel [--note-to JOB NOTE]... [--more-cost N] [--more-tokens N] [--more-time 1h]` | Answers the run's question |
 | `approve` | `ISSUE` | Approves the result the run waits for your OK on |
 | `reject` | `ISSUE NOTE\|-` | Rejects it, with a note |
+| `answer` | `ISSUE JOB OPTION... [--note NOTE\|-]` | Answers a job's ask step: one of its options, or several if it takes several |
 | `continue` | `[ISSUE] [--current]` | Continues interrupted runs: the issue's, or every one of the project's |
 | `cancel` | `ISSUE` | Cancels the issue's run: its agents stopped, its work kept |
 | `pause` | `[--now]` | Nothing new starts; `--now`: running steps stopped, interrupted |
@@ -237,6 +239,21 @@ agent, and a script's stops the run for you ([Approval](running.md#approval)).
 
 ```json
 {"ok": true, "issue": "demo-a1b", "job": "review"}
+```
+
+## answer
+
+```sh
+agent-workflow answer ISSUE JOB OPTION... [--note NOTE|-]
+```
+
+The question of JOB's [ask step](workflows.md#ask-steps): OPTION one of its options' labels, in any case (several, if
+it takes several), NOTE beside it (`-` reads it from stdin). Its job goes on: what you picked is its answer, your note
+its notes, the option's outcome its outcome. `status` says what a run's ask step asks: its `asking` has its
+`question`, `options` and `multiple`.
+
+```json
+{"ok": true, "issue": "demo-a1b", "job": "scope", "answer": ["The lexer"]}
 ```
 
 ## continue, cancel, pause, unpause

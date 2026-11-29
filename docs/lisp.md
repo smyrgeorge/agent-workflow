@@ -90,7 +90,8 @@ tracker ([On a task](running.md#on-a-task)).
 ### Answering them
 
 The commands take a run, so they can be called from Lisp too: `(agent-workflow-approve RUN)`,
-`(agent-workflow-reject RUN NOTE)`, `(agent-workflow-confirm RUN CHOICE &optional NOTES MORE)` (NOTES
+`(agent-workflow-reject RUN NOTE)`, `(agent-workflow-answer RUN JOB PICKS &optional NOTE)` (an ask step's: PICKS its
+options' labels, a list), `(agent-workflow-confirm RUN CHOICE &optional NOTES MORE)` (NOTES
 `((JOB . NOTE)...)`, MORE `(:cost N :tokens N :time SECONDS)`), `(agent-workflow-back RUN JOB STEP NOTE &optional
 DISCARD)` (STEP from 0). `(agent-workflow-cancel RUN)` and `(agent-workflow-remove-worktree RUN)` ask you first, as
 the commands do.

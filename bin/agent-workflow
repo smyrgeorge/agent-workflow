@@ -70,6 +70,12 @@
 #                                approved (the run goes on), or rejected with
 #                                NOTE (back to its agent, or the run stopped)
 #                                -> {"ok": true, "issue", "job"}
+#   agent-workflow answer ISSUE JOB OPTION... [--note NOTE|-]
+#                                the question of JOB of ISSUE's run (its
+#                                ask: step) answered: OPTION one of its
+#                                options' labels (any case; several, if it
+#                                takes several), NOTE beside it -> {"ok":
+#                                true, "issue", "job", "answer": [labels]}
 #   agent-workflow continue [ISSUE] [--current]
 #                                interrupted runs continued (Emacs stopped, or
 #                                paused at once): ISSUE's, or every one of the
@@ -271,6 +277,27 @@ case "$op" in
     note=$2
     [ "$note" = "-" ] && note=$(cat)
     payload=$(printf '{"issue":%s,"note":%s}' "$(json_string "$1")" "$(json_string "$note")") ;;
+  answer)
+    issue="" job="" choices="" note=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --note)
+          [ $# -lt 2 ] && fail 2 "--note: its text (- reads it from stdin)"
+          note=$2
+          [ "$note" = "-" ] && note=$(cat)
+          shift 2 ;;
+        -*) fail 2 "answer: unknown argument \"$1\"; agent-workflow answer ISSUE JOB OPTION... [--note NOTE]" ;;
+        *)
+          if [ -z "$issue" ]; then issue=$1
+          elif [ -z "$job" ]; then job=$1
+          else choices="$choices${choices:+,}$(json_string "$1")"
+          fi
+          shift ;;
+      esac
+    done
+    [ -z "$choices" ] && fail 2 "answer: which issue, job and option? agent-workflow answer ISSUE JOB OPTION... [--note NOTE]"
+    payload=$(printf '{"issue":%s,"job":%s,"choices":[%s],"note":%s}' "$(json_string "$issue")" "$(json_string "$job")" \
+                     "$choices" "$(json_string "$note")") ;;
   continue)
     issue="" current=false
     for arg in "$@"; do
@@ -322,7 +349,7 @@ case "$op" in
     payload=$(printf '{"workflow":%s,"issue":%s,"outcomes":{%s},"exits":{%s}}' \
                      "$(json_string "$workflow")" "$(json_string "$issue")" "$outcomes" "$exits") ;;
   *)
-    fail 2 "unknown operation \"$op\"; operations: run, done, back, confirm, approve, reject, continue, cancel, pause, unpause, dry-run, check, logs, status" ;;
+    fail 2 "unknown operation \"$op\"; operations: run, done, back, confirm, approve, reject, answer, continue, cancel, pause, unpause, dry-run, check, logs, status" ;;
 esac
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/agent-workflow.XXXXXXXXXX") || fail 3 "no temp folder"
