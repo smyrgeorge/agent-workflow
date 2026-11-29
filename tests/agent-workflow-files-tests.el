@@ -1074,8 +1074,8 @@ jobs:
 ")
 
 (defun agent-workflow-test-awf--dry-run (outcomes exits &optional type)
-  "The dry run of `agent-workflow-test-awf--dry' with OUTCOMES and EXITS, its issue a
-TYPE (default feature): its result."
+  "The dry run of `agent-workflow-test-awf--dry' with OUTCOMES and EXITS,
+its issue a TYPE (default feature): its result."
   (let* ((workflow (car (agent-workflow-test-awf--workflow agent-workflow-test-awf--dry '("build" "reader") "dry.yml")))
          (definitions (list (cons "build" (list :name "build"))
                          (cons "reader" (list :name "reader" :deny '("Edit" "Write"))))))

@@ -22,6 +22,9 @@
 (when agent-workflow-test-awk--vertico
   (setq completion-styles '(orderless basic)))  ; as Doom
 
+;; Required above only when the tests run, not to compile them.
+(declare-function vertico-mode "vertico")
+
 ;; ====== HELPERS ======
 
 (defun agent-workflow-test-awk--issue (id title type &rest more)
