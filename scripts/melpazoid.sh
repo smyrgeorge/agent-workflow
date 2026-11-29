@@ -88,7 +88,10 @@ def with_agent_ui(name, files):
     with open('_requirements.el', 'w', encoding='utf-8') as f:
         f.write(text.replace(marker, marker + install, 1))
 melpazoid._write_requirements = with_agent_ui
-melpazoid._main()
+# Its entry point: main() now (no arguments: RECIPE and LOCAL_REPO from the
+# environment, as before), _main() in its older versions.
+sys.argv = sys.argv[:1]
+(getattr(melpazoid, 'main', None) or melpazoid._main)()
 sys.exit(melpazoid._return_code())
 EOF
 
