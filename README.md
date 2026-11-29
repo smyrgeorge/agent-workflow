@@ -89,16 +89,16 @@ instructions. The package ships starters of both: the workflows `feature`, `bugf
 
 ### Examples
 
-This repository has two workflows of its own, in [`.agent-workflow/workflows/`](.agent-workflow/workflows/). Both
-take no ticket: `M-x agent-workflow-run`, or `agent-workflow run --workflow NAME`.
+This repository has two workflows of its own, in [`.agent-workflow/workflows/`](.agent-workflow/workflows/), samples
+to look at a run's pane with. Both take no ticket: `M-x agent-workflow-run`, or `agent-workflow run --workflow NAME`.
 
-- [`docs-sweep`](.agent-workflow/workflows/docs-sweep.yml): the docs checked against the code by an agent that only
-  reads, what disagrees fixed by the docs agent, a script ([`docs-only.sh`](.agent-workflow/scripts/docs-only.sh))
-  sending back any change that isn't documentation, then a review and a merge. Its fix and review run only when the
-  check reports drift (an `if:` on an outcome).
-- [`ui-sample`](.agent-workflow/workflows/ui-sample.yml): does nothing. Three scripts that print a line every 2
+- [`sample-ui`](.agent-workflow/workflows/sample-ui.yml): does nothing. Three scripts that print a line every 2
   seconds for 20 seconds, one then two at once, in your checkout (`runs-in: checkout`: no worktree, no branch), and no
   agent: a run of about 40 seconds, to look at its pane.
+- [`sample-agent`](.agent-workflow/workflows/sample-agent.yml): the same with an agent,
+  [`fruit`](.agent-workflow/agents/fruit.md), that asks you which fruits are your favourites, a list to pick from:
+  its question is the first thing in the pane's jobs' box while a script counts beside it. Its agent may do nothing
+  else, on Haiku.
 
 ## Screenshots
 

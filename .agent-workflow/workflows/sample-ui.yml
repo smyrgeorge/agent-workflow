@@ -1,4 +1,4 @@
-name: ui-sample
+name: sample-ui
 description: >-
   Does nothing: three scripts that print a line every 2 seconds for 20 seconds, in your checkout (no
   worktree, no branch), no agent, no ticket. A run to watch its pane with, while redesigning it.

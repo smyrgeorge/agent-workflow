@@ -35,7 +35,7 @@
 ;; wide as it, one column of side windows; under agent-workspace's crew if
 ;; it's there) shows them, two lines a run:
 ;;
-;;    ● ui-sample · run 2         12s
+;;    ● sample-ui · run 2         12s
 ;;      ■■□ 1/3 · second, third
 ;;
 ;; its state's mark (● running, ◆ needs you, ○ queued; over, ✓ done, ✗

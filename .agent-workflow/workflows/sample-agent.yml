@@ -1,0 +1,37 @@
+name: sample-agent
+description: >-
+  A sample with an agent: a script warms up, then an agent asks you which fruits are your
+  favourites (a list to pick from, in the run's pane) while a script counts beside it, and a
+  script wraps up. In your checkout (no worktree, no branch), no ticket.
+ticket: false
+runs-in: checkout
+
+jobs:
+  warm-up:
+    name: hello
+    run: |
+      echo "Getting the fruit basket ready."
+      for i in $(seq 1 5); do echo "warming up $i/5"; sleep 2; done
+
+  ask:
+    needs: warm-up
+    agent: fruit
+    prompt: |
+      Ask the user which fruits are their favourites, with your AskUserQuestion tool: one question,
+      several answers allowed (multiSelect), its options Apple, Banana, Cherry, Mango, Orange and
+      Strawberry, each with a few words about it.
+
+      Wait for their answer, then end your step with it in your notes, its first line
+      "Favourite fruits: " and their picks.
+
+  count:
+    needs: warm-up
+    name: count
+    run: |
+      for i in $(seq 1 15); do echo "counting the basket: $i"; sleep 2; done
+
+  wrap-up:
+    needs: [ask, count]
+    name: done
+    run: |
+      echo "Basket put away."

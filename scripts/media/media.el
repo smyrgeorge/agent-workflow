@@ -491,8 +491,8 @@ running; a bug's, waiting for your OK; a chore's, queued; another done,
 its pane still open."
   (let ((now (float-time)))
     (list (agent-workflow-run--make
-           :project project :issue "ui-sample" :n 2 :state 'running :active 3 :active-since now
-           :workflow '(:name "ui-sample" :ticketless t)
+           :project project :issue "sample-ui" :n 2 :state 'running :active 3 :active-since now
+           :workflow '(:name "sample-ui" :ticketless t)
            :jobs (list (cons "first" (list :status 'done)) (cons "second" (list :status 'running))
                        (cons "third" (list :status 'running))))
           (agent-workflow-run--make

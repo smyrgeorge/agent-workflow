@@ -321,7 +321,7 @@ workspace's). Two lines a run:
 
 ```text
  WORKFLOWS                  ● 1  ◆ 1  ✓ 1
- ● ui-sample · run 2                     12s
+ ● sample-ui · run 2                     12s
    ■■□ 1/3 · second, third
  ◆ demo-a1b · feature                 4m 10s
    ■■■□ 3/4 · review: its result waits for your OK
