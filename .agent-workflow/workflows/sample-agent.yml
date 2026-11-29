@@ -1,8 +1,8 @@
 name: sample-agent
 description: >-
   A sample with an agent: a script warms up, then an agent asks you which fruits are your
-  favourites (a list to pick from, in the run's pane) while a script counts beside it, and a
-  script wraps up. In your checkout (no worktree, no branch), no ticket.
+  favourites and how you like them (two questions to pick from, in the run's pane) while a script
+  counts beside it, and a script wraps up. In your checkout (no worktree, no branch), no ticket.
 ticket: false
 runs-in: checkout
 
@@ -17,7 +17,7 @@ jobs:
     needs: warm-up
     agent: fruit
     prompt: |
-      Ask the user which fruits are their favourites, as your instructions say.
+      Ask the user which fruits are their favourites, and how they like them, as your instructions say.
 
   count:
     needs: warm-up

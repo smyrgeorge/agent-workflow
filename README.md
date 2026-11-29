@@ -96,9 +96,9 @@ to look at a run's pane with. Both take no ticket: `M-x agent-workflow-run`, or 
   seconds for 20 seconds, one then two at once, in your checkout (`runs-in: checkout`: no worktree, no branch), and no
   agent: a run of about 40 seconds, to look at its pane.
 - [`sample-agent`](.agent-workflow/workflows/sample-agent.yml): the same with an agent,
-  [`fruit`](.agent-workflow/agents/fruit.md), that asks you which fruits are your favourites, a list to pick from:
-  its question is the first thing in the pane's jobs' box while a script counts beside it. Its agent may do nothing
-  else, on Haiku.
+  [`fruit`](.agent-workflow/agents/fruit.md), that asks you which fruits are your favourites and how you like them,
+  two questions to pick from: in the pane's jobs' box, right under its agent's box, a choice each, while a script
+  counts beside it. Its agent may do nothing else, on Haiku.
 
 ## Screenshots
 

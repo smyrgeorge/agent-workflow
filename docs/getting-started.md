@@ -229,8 +229,8 @@ The run's pane opens in the window you're in: `demo-a1b · quick`. The issue goe
 session starts there, and its box in the pane shows what it does. When it ends its step, the tests run, then the review,
 then the merge. The issue is closed, the worktree removed, and the branch deleted once merged.
 
-When the run needs you (an approval, a question, a loop that goes round too often), the pane says so under
-**Needs you**, with the answers as buttons ([A run's pane](running.md#a-runs-pane)).
+When the run needs you (an approval, a question, a loop that goes round too often), the pane says so in its jobs'
+box, under the job's live box if it has one, with the answers as buttons ([A run's pane](running.md#a-runs-pane)).
 
 From a shell, the same run:
 

@@ -68,12 +68,13 @@ on it does (`agent-ui-button-press': its component's key Agent UI's)."
     (goto-char (match-beginning 0))
     (agent-ui-button-press)))
 
-(defun agent-workflow-test-awp--answer (pane label &optional note)
+(defun agent-workflow-test-awp--answer (pane label &optional note id)
   "PANE's question answered: its button LABEL pressed, NOTE the note it asks
-\(a label ending in …)."
+\(a label ending in …); ID its element's (default ask: ask-2, the second
+of several)."
   (with-current-buffer pane
     (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (or note ""))))
-      (let ((agent-ui-pressed "run/ask"))
+      (let ((agent-ui-pressed (concat "run/" (or id "ask"))))
         (funcall agent-ui-action-function label t)))))
 
 (defun agent-workflow-test-awp--line (line)
@@ -182,10 +183,12 @@ stays, nothing counting down, until closed (q)."
           (should (equal (plist-get box :type) "activity"))
           (should (equal (plist-get box :owner) "build"))
           (should (equal (agent-workflow-test-awp--labels box) '("Show session"))))
-        ;; Its live box in its jobs' box, last.
+        ;; Its live box in its jobs' box, last (what it asks you under it,
+        ;; its stand-in's turn ended without done: asking-build, both).
         (should (equal (agent-workflow--pane-ids pane "run") '("jobs-box")))
-        (should (equal (car (last (plist-get (agent-ui-get "jobs-box" :canvas pane :section "run") :children)))
-                       (agent-ui-get "now-build" :canvas pane :section "run")))
+        (let ((last (car (last (plist-get (agent-ui-get "jobs-box" :canvas pane :section "run") :children)))))
+          (should (equal (if (equal (plist-get last :id) "asking-build") (car (plist-get last :children)) last)
+                         (agent-ui-get "now-build" :canvas pane :section "run"))))
         ;; What it shows on its canvas: there, no pane of its own, not in the run's.
         (agent-ui-show '(:id "plan" :type "steps" :steps ("Read" "Write")) :canvas name)
         (should (get-buffer (agent-ui-canvas-buffer-name name)))
@@ -224,7 +227,7 @@ stays, nothing counting down, until closed (q)."
           (should (eq (plist-get box :dividers) t))
           (let ((ids (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children))))
             (should (equal (seq-filter (lambda (id) (member id '("jobs-row" "rounds"))) ids) '("jobs-row" "rounds")))
-            (should (member (car ids) '("ask" "jobs-row"))))
+            (should (equal (car ids) "jobs-row")))
           (let ((row (seq-find (lambda (c) (equal (plist-get c :id) "jobs-row")) (plist-get box :children))))
             (should (equal (plist-get row :layout) "row"))
             (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get row :children)) '("jobs" "graph")))))
@@ -286,10 +289,11 @@ stays, nothing counting down, until closed (q)."
 
 (ert-deftest agent-workflow-pane/needs-you-answered-there ()
   "Started from the shell: no pane, made when you look (not shown). Its
-result waiting for your OK: its jobs' box, first, the question (needs you
-· its job) and what to look at, its title saying who, said once; rejected
-with a note (none: refused), back to its agent; asked again, approved: the
-run done, the question gone."
+result waiting for your OK: in its jobs' box, under its job's live box (its
+agent's, still there), the question (needs you · its job) and what to look
+at, its title saying who, said once; rejected with a note (none: refused),
+back to its agent; asked again, approved (its button pressed): the run
+done, the question gone."
   (agent-workflow-test-awp "needs"
     (let* ((issue (agent-workflow-test-awr--issue project "A gate" "--type" "task"))
            (said nil)
@@ -304,8 +308,14 @@ run done, the question gone."
         (should (equal (agent-workflow-test-awp--sections pane t) '("run" "notes" "log")))
         (let ((box (agent-ui-get "jobs-box" :canvas pane :section "run")))
           (should (string-suffix-p " · ◆ build needs you" (plist-get box :title)))
-          (should (equal (seq-take (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children)) 3)
-                         '("ask" "look" "jobs-row"))))
+          (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children))
+                         '("jobs-row" "rounds" "asking-build")))
+          ;; Right under build's box, no line between them.
+          (let ((asking (car (last (plist-get box :children)))))
+            (should (eq (plist-get asking :border) :false))
+            (should-not (plist-get asking :dividers))
+            (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get asking :children))
+                           '("now-build" "ask" "look")))))
         (let ((ask (agent-ui-get "ask" :canvas pane :section "run")))
           (should (equal (plist-get ask :type) "text"))
           (should (equal (plist-get ask :caption) "needs you · build"))
@@ -332,7 +342,8 @@ run done, the question gone."
         (should (agent-workflow-test-awr--wait (lambda () (eq (plist-get (cdr (agent-workflow-asking run)) :kind) 'approve))))
         (should (equal (agent-workflow-test-awp--labels (agent-ui-get "ask" :canvas pane :section "run")) '("Approve" "Reject…")))
         (should (= (seq-count (lambda (s) (string-match-p "your OK" (cdr s))) said) 2))
-        (agent-workflow-test-awp--answer pane "Approve")
+        ;; Its button pressed, under build's box: its key the question's own.
+        (agent-workflow-test-awp--press pane "Approve")
         (agent-workflow-test-awp--settle)
         (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done))))
         (should-not (agent-workflow-test-awp--ask pane))
@@ -676,7 +687,7 @@ its select's answer, a note its free answer's."
       (should (equal (mapcar (lambda (f) (list (map-elt f :key) (map-elt f :custom-key)))
                              (agent-workflow--pane-elicitation-fields elicitation))
                      '(("question_0" "question_0_custom"))))
-      (let ((ask (agent-workflow--pane-elicitation-question nil "ask" '(:request 0))))
+      (let ((ask (car (agent-workflow--pane-elicitation-question nil "ask" '(:request 0)))))
         (should (equal (plist-get ask :type) "choice"))
         (should (eq (plist-get ask :multiple) t))
         (should (eq (plist-get ask :note) t))
@@ -693,8 +704,10 @@ its select's answer, a note its free answer's."
 (ert-deftest agent-workflow-pane/its-agent-s-form-answered-there ()
   "Its agent's question, its form in its session (AskUserQuestion's), in
 the pane as Agent UI's own: one with options a choice (its free answer the
-note), several a form; answered there as its Submit does, the run goes
-on; Go to it, beside."
+note); several, each with options or a yes or no, a choice each, the first
+answered kept until the last is, then all sent together; a text among
+them, a form; answered there as its Submit does, the run goes on; Go to
+it, beside."
   (agent-workflow-test-awp "agent-form"
     (let* ((issue (agent-workflow-test-awr--issue project "Ask a question"))
            (run (car (car (agent-workflow-run-ticket (list issue) nil project))))
@@ -735,22 +748,50 @@ on; Go to it, beside."
       (agent-workflow-test-awp--answer pane "the answer")
       (agent-workflow-test-awp--settle)
       (should (equal (agent-workflow-test-awp--form-answered agent 42) '(answered (("question_0_custom" . "only \\x, for now")))))
-      ;; Two questions: a form, its select and its yes or no.
+      ;; Two questions, its select and its yes or no: a choice each, in
+      ;; order (1 of 2, 2 of 2), Go to it beside the first.
       (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'running))))
       (agent-workflow-test-awp--form agent 43 `((properties . ((question_0 . ,select)
                                                  (tests . ((type . "boolean") (title . "With tests?")))))
                                   (required . ["question_0" "tests"])))
-      (should (agent-workflow-test-awr--wait (lambda () (equal (plist-get (agent-workflow-test-awp--ask pane) :type) "form"))))
-      (should (equal (mapcar (lambda (field) (list (plist-get field :name) (plist-get field :type)))
-                             (plist-get (agent-workflow-test-awp--ask pane) :fields))
-                     '(("question_0" "select") ("tests" "boolean"))))
-      (agent-ui-update "ask" '(:values (:question_0 "Both forms" :tests t)) :canvas pane :section "run")
+      (should (agent-workflow-test-awr--wait (lambda () (equal (plist-get (agent-workflow-test-awp--ask pane) :type) "choice"))))
+      (let ((first (agent-workflow-test-awp--ask pane))
+            (second (agent-ui-get "ask-2" :canvas pane :section "run")))
+        (should (equal (plist-get first :caption) "needs you · build · 1 of 2"))
+        (should (equal (plist-get second :caption) "2 of 2"))
+        (should (equal (plist-get second :options) '((:label "Yes") (:label "No"))))
+        (should (equal (agent-workflow-test-awp--labels first) (list agent-workflow--pane-go-to-it)))
+        (should-not (plist-get second :actions)))
+      ;; The first answered: kept, nothing sent, the second still asked.
+      (agent-ui-update "ask" '(:selected ("Both forms")) :canvas pane :section "run")
       (agent-workflow-test-awp--answer pane "the answer")
+      (agent-workflow-test-awp--settle)
+      (should (equal (car (agent-workflow-test-awp--form-answered agent 43)) 'pending))
+      (should (agent-ui-get "ask-2" :canvas pane :section "run"))
+      ;; The second: both sent, as its Submit does.
+      (agent-ui-update "ask-2" '(:selected ("Yes")) :canvas pane :section "run")
+      (agent-workflow-test-awp--answer pane "the answer" nil "ask-2")
       (agent-workflow-test-awp--settle)
       (should (equal (car (agent-workflow-test-awp--form-answered agent 43)) 'answered))
       (should (equal (sort (copy-sequence (cadr (agent-workflow-test-awp--form-answered agent 43)))
                            (lambda (a b) (string< (car a) (car b))))
                      '(("question_0" . "both") ("tests" . t))))
+      ;; A text among them: a form, its select and its text.
+      (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'running))))
+      (agent-workflow-test-awp--form agent 45 `((properties . ((question_0 . ,select)
+                                                 (why . ((type . "string") (title . "Why?")))))
+                                  (required . ["question_0"])))
+      (should (agent-workflow-test-awr--wait (lambda () (equal (plist-get (agent-workflow-test-awp--ask pane) :type) "form"))))
+      (should (equal (mapcar (lambda (field) (list (plist-get field :name) (plist-get field :type)))
+                             (plist-get (agent-workflow-test-awp--ask pane) :fields))
+                     '(("question_0" "select") ("why" "text"))))
+      (agent-ui-update "ask" '(:values (:question_0 "Only braced" :why "simpler")) :canvas pane :section "run")
+      (agent-workflow-test-awp--answer pane "the answer")
+      (agent-workflow-test-awp--settle)
+      (should (equal (car (agent-workflow-test-awp--form-answered agent 45)) 'answered))
+      (should (equal (sort (copy-sequence (cadr (agent-workflow-test-awp--form-answered agent 45)))
+                           (lambda (a b) (string< (car a) (car b))))
+                     '(("question_0" . "braced") ("why" . "simpler"))))
       ;; Go to it, beside it: its session shown, the form still asked.
       (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'running))))
       (agent-workflow-test-awp--form agent 44 `((properties . ((question_0 . ,select)))))
@@ -1305,6 +1346,66 @@ a pane drawn before (a box on its own): gone, in the box."
       (when (timerp agent-workflow--pane-boxes-timer) (cancel-timer agent-workflow--pane-boxes-timer))
       (kill-buffer pane)
       (kill-buffer session))))
+
+(ert-deftest agent-workflow-pane/what-it-asks-under-its-job-s-box ()
+  "What a run asks you, right under the live box of the job it's about: a
+panel of both, no line between them; its box drawn again in its place, the
+question under it as it was; a button of the question's, its key its own.
+The job asking at work on nothing (no box): the question last."
+  (let* ((session (generate-new-buffer " *test agent session*"))
+         (agent (agent-workflow-agent--make :issue "github" :job "docs" :definition "docs" :buffer session))
+         (run (agent-workflow-run--make :project "/p/" :issue "github" :n 1 :state 'waiting
+                                        :workflow '(:name "github" :jobs (("docs" :name "docs" :steps ((:kind agent :agent "docs")))
+                                                                          ("merge" :name "merge" :steps ((:kind run :run "true")))))
+                                        :spent '(:cost 0 :tokens 0)
+                                        :jobs (list (cons "docs" (list :status 'waiting :step 0 :agent agent))
+                                                    (cons "merge" (list :status 'pending)))))
+         (asks '((:id "ask" :type "text" :caption "needs you · docs" :text "◆ docs asks you"
+                      :actions ((:label "Go to it" :prompt "Go to it")))))
+         (agent-ui-display-function #'ignore)
+         (agent-workflow--pane-activity (make-hash-table :test #'eq :weakness 'key))
+         (agent-workflow--pane-boxes-timer nil)
+         (pane (agent-ui-canvas (make-temp-name "asking-"))))
+    (cl-flet ((ids (component) (mapcar (lambda (c) (plist-get c :id)) (plist-get component :children))))
+      (unwind-protect
+          (with-current-buffer pane
+            (setq-local agent-workflow--pane-run run
+                        agent-workflow--pane-times (make-hash-table :test #'equal)
+                        agent-workflow--pane-asked '("docs" agent "docs asks you")
+                        agent-workflow--pane-asks asks)
+            (agent-ui-section pane "run" :title "Run" :divider nil)
+            (agent-workflow--pane-show-jobs-box run pane asks)
+            (let ((box (agent-ui-get "jobs-box" :canvas pane :section "run"))
+                  (asking (agent-ui-get "asking-docs" :canvas pane :section "run")))
+              (should (equal (plist-get box :title) "Jobs · 2 · ◆ docs needs you"))
+              (should (equal (ids box) '("jobs-row" "asking-docs")))
+              (should (eq (plist-get asking :border) :false))
+              (should-not (plist-get asking :dividers))
+              (should (equal (ids asking) '("now-docs" "ask"))))
+            ;; Its box changed: drawn again in its place, the question under it.
+            (puthash agent (list :turn (float-time) :count 1 :actions (list '("t1" "read" "Read docs/strings.md")))
+                     agent-workflow--pane-activity)
+            (agent-workflow--pane-show-boxes run pane)
+            (should (member "Read docs/strings.md"
+                            (mapcar (lambda (line) (if (stringp line) line (plist-get line :text)))
+                                    (plist-get (agent-ui-get "now-docs" :canvas pane :section "run") :lines))))
+            (should (equal (ids (agent-ui-get "asking-docs" :canvas pane :section "run")) '("now-docs" "ask")))
+            ;; The question's Go to it: its own key, not its panel's.
+            (agent-ui--flush)
+            (goto-char (point-min))
+            (search-forward "◆ docs asks you")
+            (search-forward "⏵ Go to it")
+            (should (equal (agent-ui--key-at (match-beginning 0)) "run/ask"))
+            ;; Docs done, merge asking (no box at work): the question last.
+            (setf (alist-get "docs" (agent-workflow-run-jobs run) nil nil #'equal) (list :status 'done)
+                  (alist-get "merge" (agent-workflow-run-jobs run) nil nil #'equal) (list :status 'waiting))
+            (setq agent-workflow--pane-asked '("merge" confirm "merge waits"))
+            (agent-workflow--pane-show-jobs-box run pane asks)
+            (should (equal (ids (agent-ui-get "jobs-box" :canvas pane :section "run")) '("jobs-row" "ask")))
+            (should-not (ignore-errors (agent-ui-get "asking-docs" :canvas pane :section "run"))))
+        (when (timerp agent-workflow--pane-boxes-timer) (cancel-timer agent-workflow--pane-boxes-timer))
+        (kill-buffer pane)
+        (kill-buffer session)))))
 
 (ert-deftest agent-workflow-pane/its-branch-in-a-box ()
   "Under its header, a box titled with its branch: its way and buttons,

@@ -88,6 +88,7 @@
 (declare-function agent-workflow--sidebar-changed "agent-workflow-sidebar" (run))
 (declare-function agent-workflow--pane-boxes-tick "agent-workflow-pane-boxes" ())
 (declare-function agent-workflow--pane-boxes-of "agent-workflow-pane-boxes" (run))
+(declare-function agent-workflow--pane-box-id "agent-workflow-pane-boxes" (job))
 (declare-function agent-workflow--pane-asks-now "agent-workflow-pane-answer" (pane))
 (declare-function agent-ui-canvas-asks-p "agent-ui-ask" (canvas))
 
@@ -141,6 +142,11 @@ LAST) in seconds; nil before its first.")
 
 (defvar-local agent-workflow--pane-asked nil
   "In a run's pane: the question its jobs' box shows, (JOB KIND WHY).")
+
+(defvar-local agent-workflow--pane-answers nil
+  "In a run's pane: an agent's questions answered so far, each its choice.
+\((ID . VALUES)...), ID the choice's, VALUES its question's answer; sent
+all together once the last is answered.")
 
 (defvar-local agent-workflow--pane-asks nil
   "In a run's pane: what it asks you, as its jobs' box shows it.
@@ -1159,24 +1165,41 @@ Jobs · 3 · ◆ build needs you."
                   (t (format "Jobs · %d of %d done" done all)))
             (if asking (format " · ◆ %s needs you" asking) ""))))
 
+(defun agent-workflow--pane-asking-id (job)
+  "The id of JOB's live box with what it asks you under it: asking-JOB."
+  (concat "asking-" (string-remove-prefix "now-" (agent-workflow--pane-box-id job))))
+
 (defun agent-workflow--pane-jobs-box (run &optional asks boxes asking)
   "RUN's jobs in a box (`agent-workflow--pane-jobs-title' its title, ASKING:
-the job it asks you of): ASKS first (what it asks you, Needs you's), then
-its checklist and its graph side by side, each half its width (one under
-the other where it's too narrow), its rounds, if any, then BOXES (its jobs
-at work, live); a line between each."
-  (append (apply #'agent-workflow--pane-boxed
-                 "jobs-box" (agent-workflow--pane-jobs-title run asking)
-                 (append asks
-                         (list (list :id "jobs-row" :type "panel" :layout "row" :border :false :min-width 20
-                                     :children (list (agent-workflow--pane-jobs run) (agent-workflow--pane-graph run)))
-                               (agent-workflow--pane-rounds-element))
-                         boxes))
-          (list :dividers t)))
+the job it asks you of).
+
+RUN's jobs in a box (`agent-workflow--pane-jobs-title' its title, ASKING:
+the job it asks you of): its checklist and its graph side by side, each
+half its width (one under the other where it's too narrow), its rounds, if
+any, then BOXES (its jobs at work, live: (JOB . BOX) each); a line between
+each.  ASKS (what it asks you) right under ASKING's box, no line between
+them (what its agent asks, part of what it's at: asking-JOB, a panel of
+both); else last (the run's own question, of a job at work on nothing)."
+  (let* ((under (and asks (assoc asking boxes)))
+         (boxes (mapcar (lambda (box)
+                          (if (eq box under)
+                              (list :id (agent-workflow--pane-asking-id (car box)) :type "panel" :border :false
+                                    :children (cons (cdr box) asks))
+                            (cdr box)))
+                        boxes)))
+    (append (apply #'agent-workflow--pane-boxed
+                   "jobs-box" (agent-workflow--pane-jobs-title run asking)
+                   (append (list (list :id "jobs-row" :type "panel" :layout "row" :border :false :min-width 20
+                                       :children (list (agent-workflow--pane-jobs run) (agent-workflow--pane-graph run)))
+                                 (agent-workflow--pane-rounds-element))
+                           boxes
+                           (and (not under) asks)))
+            (list :dividers t))))
 
 (defun agent-workflow--pane-show-jobs-box (run pane asks)
-  "RUN's jobs' box shown in PANE: ASKS first, its live boxes last.
-ASKS what it asks you (`agent-workflow--pane-needs'); its live boxes
+  "RUN's jobs' box shown in PANE: its live boxes last, ASKS under its job's.
+ASKS what it asks you (`agent-workflow--pane-needs'), placed by
+`agent-workflow--pane-jobs-box'; its live boxes
 \(`agent-workflow--pane-boxes-of') noted, each drawn again in its place as
 it changes (`agent-workflow--pane-show-boxes').  A pane drawn before: its
 live boxes on their own gone."
@@ -1185,7 +1208,7 @@ live boxes on their own gone."
       (dolist (id (agent-workflow--pane-ids pane "run"))
         (when (string-prefix-p "now-" id)
           (agent-ui-remove id :canvas pane :section "run")))
-      (agent-ui-show (agent-workflow--pane-jobs-box run asks (mapcar #'cdr boxes)
+      (agent-ui-show (agent-workflow--pane-jobs-box run asks boxes
                                                     (and asks (car agent-workflow--pane-asked)))
                      :canvas pane :section "run")
       (setq agent-workflow--pane-boxes boxes)

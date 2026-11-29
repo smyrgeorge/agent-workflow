@@ -19,8 +19,8 @@
 ;;              boxes (the e2e script's output, the docs agent at work),
 ;;              Notes and its Log: pane.png
 ;;   needs-you  the same run, its review done and waiting for your OK: the
-;;              question first in its jobs' box, answered there:
-;;              needs-you.png
+;;              question in its jobs' box, under its review agent's box,
+;;              answered there: needs-you.png
 ;;   dry-run    a dry run of the feature starter, review sending the work
 ;;              back once: dry-run.png
 ;;   sidebar    treemacs on the compiler project, a file open, and under
@@ -425,30 +425,48 @@ stretch began (its time goes on), else none."
           (>= (length (plist-get box :lines)) 6))))))
 
 (defun media-needs-you ()
-  "The same run, review approved by its agent, waiting for your OK."
+  "The same run, review approved by its agent, waiting for your OK.
+Its agent still there (sent back to it if you reject): its box, the
+question under it."
   (pcase-let* ((`(,project . ,base) (media--project "compiler-reviewed"))
                (now (float-time))
+               (session (get-buffer-create "*review agent*"))
+               (review (agent-workflow-agent--make :project project :issue media--issue
+                                                   :job "review" :definition "review" :buffer session))
                (run (media--run project base
                                 (list (cons "build" (list :status 'done :round 1 :outcome "done"))
                                       (cons "test" (list :status 'done :round 1 :outcome "done"
                                                          :tries '((0 . 1) (1 . 2) (2 . 1))))
                                       (cons "docs" (list :status 'done :round 1 :outcome "done"))
                                       (cons "review" (list :status 'waiting :step 0 :round 1 :outcome "approved"
+                                                           :agent review
                                                            :why "review: its result waits for your OK: approve it, or reject it with a note"
                                                            :ask (list :kind 'approve :step 0)))
                                       (cons "merge" (list :status 'pending)))
                                 'waiting 2.87)))
+    (with-current-buffer session
+      (setq-local agent-shell--state media--session-state))
+    (puthash review (list :count 3
+                          :actions (list '("t3" "execute" "agent-workflow done approved \"Reads well; …\"")
+                                         '("t2" "read" "Read docs/strings.md")
+                                         '("t1" "search" "Search \"escape\" in test/")))
+             agent-workflow--pane-activity)
     (media--journal-file (agent-workflow-run-dir run) now (append media--journal media--journal-reviewed))
     (let ((pane (agent-workflow--pane-make run)))
       (switch-to-buffer pane)
-      (goto-char (point-min))
-      ;; The question first in its jobs' box, on the left; beside it, the
-      ;; same pane from its Notes down.
-      (let ((right (split-window-right)))
+      ;; Its jobs' box on the left, from its top: the question under
+      ;; review's box, at its end; beside it, the same pane from its Notes
+      ;; down.
+      (let ((left (selected-window))
+            (right (split-window-right)))
         (set-window-buffer right pane)
         (with-current-buffer pane
           (agent-ui--flush)
           (save-excursion
+            (goto-char (point-min))
+            (when (re-search-forward "Jobs ·" nil t)
+              (set-window-start left (line-beginning-position))
+              (set-window-point left (line-beginning-position)))
             (goto-char (point-min))
             (when (re-search-forward "Notes ·" nil t)
               (set-window-start right (line-beginning-position))

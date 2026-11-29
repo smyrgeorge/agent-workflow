@@ -169,9 +169,43 @@ without that mark): its select's :custom-key it too, itself not asked."
   "An elicitation's OPTION as its label: its title, else its value."
   (format "%s" (or (map-elt option :title) (map-elt option :value))))
 
+(defun agent-workflow--pane-ask-id (index)
+  "The id of an agent's question's INDEXth element (from 0): ask, ask-2..."
+  (if (= index 0) "ask" (format "ask-%d" (1+ index))))
+
+(defun agent-workflow--pane-ask-index (id)
+  "The index (from 0) of the question element ID (`agent-workflow--pane-ask-id')."
+  (if (and (stringp id) (string-match "\\`ask-\\([0-9]+\\)\\'" id))
+      (1- (string-to-number (match-string 1 id)))
+    0))
+
+(defun agent-workflow--pane-field-choice (field index count question)
+  "FIELD, the INDEXth (from 0) of COUNT an agent asks, as a choice.
+QUESTION its words (the first's: who asks); a yes or no, Yes and No.
+Several: each its place (1 of 2), the first Go to it beside."
+  (append (list :id (agent-workflow--pane-ask-id index) :type "choice")
+          (and (> count 1) (list :caption (format "%d of %d" (1+ index) count)))
+          (and (map-elt field :title) (list :title (map-elt field :title)))
+          (list :question question
+                :options (if (eq (map-elt field :type) 'boolean)
+                             '((:label "Yes") (:label "No"))
+                           (mapcar (lambda (option)
+                                     (append (list :label (agent-workflow--pane-option-label option))
+                                             (and (map-elt option :description)
+                                                  (list :detail (map-elt option :description)))))
+                                   (map-elt field :options)))
+                :multiple (if (eq (map-elt field :type) 'multi-select) t :false)
+                :note (if (map-elt field :custom-key) t :false))
+          (and (= index 0)
+               (list :actions (list (list :label agent-workflow--pane-go-to-it
+                                          :prompt agent-workflow--pane-go-to-it))))))
+
 (defun agent-workflow--pane-elicitation-question (run job asks)
-  "JOB of RUN's agent's form (ASKS)
-as Agent UI's question (see above), or nil if it can't be drawn."
+  "JOB of RUN's agent's form (ASKS) as Agent UI's: its elements, or nil.
+One question with options (or a yes or no): a choice; several, each a
+select or a yes or no: a choice each, in order, answered together once
+the last is; else (a text, a number among them) a form, its selects
+single.  Nil if it can't be drawn."
   (when-let* ((found (agent-workflow--pane-elicitation run job asks))
               (elicitation (nth 2 found))
               (fields (agent-workflow--pane-elicitation-fields elicitation)))
@@ -180,22 +214,21 @@ as Agent UI's question (see above), or nil if it can't be drawn."
            (actions (list (list :label agent-workflow--pane-go-to-it :prompt agent-workflow--pane-go-to-it)))
            (one (car fields)))
       (cond
-       ((and (null (cdr fields)) (memq (map-elt one :type) '(single-select multi-select)))
-        (list :id "ask" :type "choice" :title (map-elt one :title)
-              :question (if (and (map-elt one :description) (not message))
-                            (concat job " asks: " (map-elt one :description))
-                          question)
-              :options (mapcar (lambda (option)
-                                 (append (list :label (agent-workflow--pane-option-label option))
-                                         (and (map-elt option :description)
-                                              (list :detail (map-elt option :description)))))
-                               (map-elt one :options))
-              :multiple (if (eq (map-elt one :type) 'multi-select) t :false)
-              :note (if (map-elt one :custom-key) t :false)
-              :actions actions))
+       ((and (null (cdr fields)) (memq (map-elt one :type) '(single-select multi-select boolean)))
+        (list (agent-workflow--pane-field-choice
+               one 0 1 (if (and (map-elt one :description) (not message))
+                           (concat job " asks: " (map-elt one :description))
+                         question))))
+       ((seq-every-p (lambda (field) (memq (map-elt field :type) '(single-select multi-select boolean))) fields)
+        (cl-loop for field in fields for index from 0
+                 collect (agent-workflow--pane-field-choice
+                          field index (length fields)
+                          (let ((words (or (map-elt field :description) (map-elt field :title)
+                                           (map-elt field :key))))
+                            (if (= index 0) (concat job " asks: " words) words)))))
        ((seq-every-p (lambda (field) (memq (map-elt field :type) '(single-select boolean string number integer)))
                      fields)
-        (list :id "ask" :type "form" :question question
+        (list (list :id "ask" :type "form" :question question
               :fields (mapcar (lambda (field)
                                 (append (list :name (map-elt field :key)
                                               :label (or (map-elt field :title) (map-elt field :description)
@@ -208,7 +241,7 @@ as Agent UI's question (see above), or nil if it can't be drawn."
                                                                     (map-elt field :options))))
                                         (and (map-elt field :required) (list :required t))))
                               fields)
-              :actions actions))))))
+              :actions actions)))))))
 
 (defun agent-workflow--pane-elicitation-answer (elicitation element)
   "ELEMENT's answer (a choice's, a form's: see above)
@@ -222,7 +255,9 @@ none."
                     (map-elt option :value)
                   label)))
       (if (equal (plist-get element :type) "choice")
-          (let* ((field (car fields))
+          ;; Its question: the field of its place (ask, ask-2...).
+          (let* ((field (or (nth (agent-workflow--pane-ask-index (plist-get element :id)) fields)
+                            (car fields)))
                  (selected (plist-get element :selected))
                  (note (let ((note (plist-get element :note-text)))
                          (and (stringp note) (not (string-blank-p note)) (string-trim note)))))
@@ -230,7 +265,10 @@ none."
                   (selected
                    (let ((values (mapcar (lambda (label) (value-of field label)) selected)))
                      (list (cons (map-elt field :key)
-                                 (if (eq (map-elt field :type) 'multi-select) values (car values))))))
+                                 (pcase (map-elt field :type)
+                                   ('multi-select values)
+                                   ('boolean (if (equal (car selected) "Yes") t :false))
+                                   (_ (car values)))))))
                   (t (user-error "Choose one first"))))
         (let ((values (plist-get element :values)))
           (or (delq nil
@@ -270,8 +308,19 @@ argument (see `agent-workflow--pane-answer-action')."
              (not (equal pressed agent-workflow--pane-go-to-it)))
         (let* ((found (or (agent-workflow--pane-elicitation run job asks)
                           (user-error "%s's agent no longer asks that" job)))
-               (answer (agent-workflow--pane-elicitation-answer (nth 2 found) element)))
-          (lambda () (agent-workflow--pane-answer-elicitation run job asks answer)))
+               (answer (agent-workflow--pane-elicitation-answer (nth 2 found) element))
+               (choices (seq-filter (lambda (ask) (equal (plist-get ask :type) "choice"))
+                                    agent-workflow--pane-asks)))
+          (if (not (cdr choices))
+              (lambda () (agent-workflow--pane-answer-elicitation run job asks answer))
+            ;; Several, each its choice: kept until the last is answered,
+            ;; then all sent together.
+            (setf (alist-get (plist-get element :id) agent-workflow--pane-answers nil nil #'equal) answer)
+            (if (seq-every-p (lambda (ask) (assoc (plist-get ask :id) agent-workflow--pane-answers)) choices)
+                (let ((all (mapcan (lambda (ask) (copy-sequence (cdr (assoc (plist-get ask :id) agent-workflow--pane-answers))))
+                                   choices)))
+                  (lambda () (agent-workflow--pane-answer-elicitation run job asks all)))
+              'kept)))
       (lambda () (agent-workflow--pane-answer-agent run job (plist-get asks :kind) pressed)))))
 
 (defun agent-workflow--pane-agent-question (run job asks why)
@@ -282,18 +331,17 @@ What JOB of RUN's agent asks you in its session (ASKS, as
 UI's own (see above); else a line, a permission's options agent-shell's
 own buttons, and Go to it."
   (ignore why)
-  (if-let* ((question (agent-workflow--pane-elicitation-question run job asks)))
-      (list question)
-    (let* ((agent (plist-get (agent-workflow--job run job) :agent))
+  (or (agent-workflow--pane-elicitation-question run job asks)
+      (let* ((agent (plist-get (agent-workflow--job run job) :agent))
            (buffer (and agent (agent-workflow-agent-buffer agent)))
            (what (plist-get asks :what))
            (buttons (and (eq (plist-get asks :kind) 'permission)
                          (buffer-live-p buffer)
                          (mapcar #'car (agent-ui-permission-buttons buffer)))))
-      (list (agent-workflow--pane-ask-line
-             (concat job (if (eq (plist-get asks :kind) 'permission) " asks for your permission" " asks you")
-                     (if what (concat ": " what) ""))
-             (append buttons (list agent-workflow--pane-go-to-it)))))))
+        (list (agent-workflow--pane-ask-line
+               (concat job (if (eq (plist-get asks :kind) 'permission) " asks for your permission" " asks you")
+                       (if what (concat ": " what) ""))
+               (append buttons (list agent-workflow--pane-go-to-it)))))))
 
 (defun agent-workflow--pane-answer-agent (run job kind picked)
   "JOB of RUN's agent's question (KIND: permission, question)
@@ -349,13 +397,18 @@ Needs you's section gone."
       (cond
        ((not asked)
         (setq agent-workflow--pane-asked nil
-              agent-workflow--pane-asks nil))
+              agent-workflow--pane-asks nil
+              agent-workflow--pane-answers nil))
        ((not (equal asked agent-workflow--pane-asked))
-        (let ((elements (if agent-asking
-                            (agent-workflow--pane-agent-question run job (cdr agent-asking) why)
-                          (agent-workflow--pane-question run job ask why))))
+        (let* ((elements (if agent-asking
+                             (agent-workflow--pane-agent-question run job (cdr agent-asking) why)
+                           (agent-workflow--pane-question run job ask why)))
+               (first (car elements))
+               (caption (concat "needs you · " job
+                                (if-let* ((place (plist-get first :caption))) (concat " · " place) ""))))
           (setq agent-workflow--pane-asked asked
-                agent-workflow--pane-asks (cons (append (car elements) (list :caption (format "needs you · %s" job)))
+                agent-workflow--pane-answers nil
+                agent-workflow--pane-asks (cons (plist-put (copy-sequence first) :caption caption)
                                                 (cdr elements)))))
        (t (setq agent-workflow--pane-asks (agent-workflow--pane-asks-now pane))))
       agent-workflow--pane-asks)))
@@ -446,17 +499,19 @@ element (see `agent-workflow--pane-answer')."
          (kind (nth 1 asked))
          (by "you, in its pane")
          (give (progn
-                 (unless (and run asked (equal (agent-ui-key-id key) "ask"))
+                 (unless (and run asked (string-match-p "\\`ask\\(-[0-9]+\\)?\\'" (or (agent-ui-key-id key) "")))
                    (user-error "This run asks nothing here"))
                  (agent-workflow--pane-answer-action run job kind (agent-ui-get key :canvas pane) by prompt))))
-    ;; Answered: the next question shown, even if it's the same again.
-    (setq agent-workflow--pane-asked nil)
-    (run-at-time 0 nil (lambda ()
+    (unless (eq give 'kept)
+      ;; Answered: the next question shown, even if it's the same again.
+      ;; One of several kept: the others still asked, as they are.
+      (setq agent-workflow--pane-asked nil)
+      (run-at-time 0 nil (lambda ()
                          (condition-case err
                              (funcall give)
                            (error (message "%s: %s" (agent-workflow-run-name run) (error-message-string err))
                                   (when (buffer-live-p pane)
-                                    (agent-workflow--pane-changed run))))))))
+                                    (agent-workflow--pane-changed run)))))))))
 
 (defun agent-workflow--pane-answer-action (run job kind element by &optional pressed)
   "What answering RUN's question on JOB.

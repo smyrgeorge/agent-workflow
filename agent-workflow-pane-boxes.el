@@ -369,8 +369,9 @@ Each `agent-workflow--pane-box', in the current pane."
   "RUN's live boxes in PANE's jobs' box, a box each job running, last.
 
 RUN's live boxes in PANE's jobs' box, a box each job running
-\(`agent-workflow--pane-box'), at its end: the same jobs at work, each
-drawn again in its place only once it changed; one starting or ending,
+\(`agent-workflow--pane-box'), at its end (what it asks you under its
+job's): the same jobs at work, each drawn again in its place only once it
+changed; one starting or ending,
 the box drawn again with them (`agent-workflow--pane-show-jobs-box', what
 it asks you as shown).  Its old sections of its jobs' agents (a pane drawn
 before): gone."
