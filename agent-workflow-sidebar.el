@@ -300,13 +300,13 @@ Made the first time."
           (current-buffer)))))
 
 (defun agent-workflow--sidebar-wanted-p (frame)
-  "Whether the runs go under treemacs in FRAME (THE RUNS UNDER TREEMACS)."
+  "The runs that go under treemacs in FRAME, or nil: none, or not there.
+See THE RUNS UNDER TREEMACS."
   (and agent-workflow-sidebar
        (fboundp 'treemacs-get-local-window)
        (frame-live-p frame)
        (not (frame-parent frame))
-       (agent-workflow--sidebar-runs frame)
-       t))
+       (agent-workflow--sidebar-runs frame)))
 
 (defun agent-workflow--sidebar-height (runs)
   "The lines RUNS (a count) take under treemacs, its header line's too.
@@ -358,16 +358,20 @@ it can give.  Its height kept then (`window-preserve-size')."
       window)))
 
 (defun agent-workflow--sidebar-sync (&optional frame)
-  "FRAME's runs under treemacs as they should be: shown, or gone."
+  "FRAME's runs under treemacs as they should be: shown, or gone.
+Shown already, as tall as they are there and then: a workspace switched
+back puts its window back as it was saved (half its column), a border
+dragged."
   (let* ((frame (or frame (selected-frame)))
-         (wanted (agent-workflow--sidebar-wanted-p frame))
+         (runs (agent-workflow--sidebar-wanted-p frame))
          (window (seq-find (lambda (window) (eq (window-frame window) frame))
                            (agent-workflow--sidebar-windows))))
-    (cond ((and window (not wanted))
+    (cond ((and window (not runs))
            (let ((buffer (window-buffer window)))
              (ignore-errors (delete-window window))
              (unless (get-buffer-window buffer t) (kill-buffer buffer))))
-          ((and wanted (not window))
+          (window (agent-workflow--sidebar-fit window (length runs)))
+          (runs
            (when (agent-workflow--sidebar-show frame)
              (agent-workflow--sidebar-draw))))))
 

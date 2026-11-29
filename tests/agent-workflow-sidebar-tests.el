@@ -104,7 +104,15 @@ with the option off (M-x agent-workflow-toggle-sidebar: there and then)."
         (should (= (window-total-height window) (agent-workflow--sidebar-height 1)))
         (should (string-match-p (regexp-quote (format "%s · feature" issue))
                                 (with-current-buffer (window-buffer window) (buffer-string))))
-        (should (memq #'agent-workflow--sidebar-state-h window-state-change-functions)))
+        (should (memq #'agent-workflow--sidebar-state-h window-state-change-functions))
+        ;; Put back taller (a workspace switched back, its windows as saved):
+        ;; as tall as its runs there and then, as its frame's windows change.
+        (let ((window-resize-pixelwise nil))
+          (window-preserve-size window nil nil)
+          (window-resize window 4 nil t))
+        (should (> (window-total-height window) (agent-workflow--sidebar-height 1)))
+        (agent-workflow--sidebar-state-h (selected-frame))
+        (should (= (window-total-height window) (agent-workflow--sidebar-height 1))))
       ;; Treemacs hidden: gone; shown again: back.
       (let ((saved treemacs))
         (setq treemacs nil)
