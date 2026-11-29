@@ -17,12 +17,7 @@ jobs:
     needs: warm-up
     agent: fruit
     prompt: |
-      Ask the user which fruits are their favourites, with your AskUserQuestion tool: one question,
-      several answers allowed (multiSelect), its options Apple, Banana, Cherry, Mango, Orange and
-      Strawberry, each with a few words about it.
-
-      Wait for their answer, then end your step with it in your notes, its first line
-      "Favourite fruits: " and their picks.
+      Ask the user which fruits are their favourites, as your instructions say.
 
   count:
     needs: warm-up

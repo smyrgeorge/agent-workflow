@@ -140,8 +140,30 @@ in its session, still waiting: (BUFFER STATE ELICITATION), or nil."
     (list buffer state elicitation)))
 
 (defun agent-workflow--pane-elicitation-fields (elicitation)
-  "ELICITATION's fields asked (a free answer's own folded into its select's)."
-  (seq-remove (lambda (field) (map-elt field :folded-into)) (map-elt elicitation :fields)))
+  "ELICITATION's fields asked, a free answer's own folded into its select's.
+Folded by `agent-shell' (its select's :custom-key, its :folded-into: its
+schema marked it); else one named as its select's free answer, KEY_custom
+beside the select KEY (Claude Code's AskUserQuestion's \"Other\", sent
+without that mark): its select's :custom-key it too, itself not asked."
+  (let* ((fields (map-elt elicitation :fields))
+         (named (delq nil (mapcar (lambda (field)
+                                    (when-let* (((memq (map-elt field :type) '(single-select multi-select)))
+                                                 ((not (map-elt field :custom-key)))
+                                                 (key (concat (map-elt field :key) "_custom"))
+                                                 ((seq-find (lambda (other)
+                                                              (and (eq (map-elt other :type) 'string)
+                                                                   (not (map-elt other :folded-into))
+                                                                   (equal (map-elt other :key) key)))
+                                                            fields)))
+                                      (cons (map-elt field :key) key)))
+                                  fields))))
+    (delq nil (mapcar (lambda (field)
+                        (cond ((map-elt field :folded-into) nil)
+                              ((rassoc (map-elt field :key) named) nil)
+                              ((assoc (map-elt field :key) named)
+                               (cons (cons :custom-key (cdr (assoc (map-elt field :key) named))) field))
+                              (t field)))
+                      fields))))
 
 (defun agent-workflow--pane-option-label (option)
   "An elicitation's OPTION as its label: its title, else its value."

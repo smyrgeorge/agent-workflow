@@ -659,6 +659,37 @@ AskUserQuestion does: drawn there, said."
     (let ((form (agent-shell-elicitation--get (agent-shell--state) id)))
       (list (map-elt form :status) (map-elt form :values)))))
 
+(ert-deftest agent-workflow-pane/its-agent-s-other-unmarked ()
+  "Claude Code's AskUserQuestion, one multi-select and its free answer sent
+as a field of its own (question_0_custom, without agent-shell's mark): one
+question all the same, a choice of several picks and a note; the picks
+its select's answer, a note its free answer's."
+  (let* ((field (lambda (&rest pairs) (cl-loop for (k v) on pairs by #'cddr collect (cons k v))))
+         (elicitation
+          (list (cons :status 'pending) (cons :message "Which fruits are your favourites?")
+                (cons :fields
+                      (list (funcall field :key "question_0" :type 'multi-select :title "Fruits"
+                                     :options (list (funcall field :value "Apple" :title "Apple")
+                                                    (funcall field :value "Mango" :title "Mango")))
+                            (funcall field :key "question_0_custom" :type 'string :title "Other"))))))
+    (cl-letf (((symbol-function 'agent-workflow--pane-elicitation) (lambda (&rest _) (list nil nil elicitation))))
+      (should (equal (mapcar (lambda (f) (list (map-elt f :key) (map-elt f :custom-key)))
+                             (agent-workflow--pane-elicitation-fields elicitation))
+                     '(("question_0" "question_0_custom"))))
+      (let ((ask (agent-workflow--pane-elicitation-question nil "ask" '(:request 0))))
+        (should (equal (plist-get ask :type) "choice"))
+        (should (eq (plist-get ask :multiple) t))
+        (should (eq (plist-get ask :note) t))
+        (should (equal (mapcar (lambda (o) (plist-get o :label)) (plist-get ask :options)) '("Apple" "Mango")))
+        (should (equal (agent-workflow--pane-elicitation-answer elicitation (append ask '(:selected ("Apple" "Mango"))))
+                       '(("question_0" "Apple" "Mango"))))
+        (should (equal (agent-workflow--pane-elicitation-answer elicitation (append ask '(:note-text "Kiwi")))
+                       '(("question_0_custom" . "Kiwi"))))))
+    ;; Marked by agent-shell already: as it says.
+    (let ((marked (list (cons :fields (list (list (cons :key "q") (cons :type 'single-select) (cons :custom-key "q_other"))
+                                            (list (cons :key "q_other") (cons :type 'string) (cons :folded-into "q")))))))
+      (should (equal (mapcar (lambda (f) (map-elt f :key)) (agent-workflow--pane-elicitation-fields marked)) '("q"))))))
+
 (ert-deftest agent-workflow-pane/its-agent-s-form-answered-there ()
   "Its agent's question, its form in its session (AskUserQuestion's), in
 the pane as Agent UI's own: one with options a choice (its free answer the
