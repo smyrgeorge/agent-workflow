@@ -337,7 +337,7 @@ their lines."
 (defun agent-workflow--variables-said ()
   "The variables, as a problem lists them."
   (concat (mapconcat (lambda (name) (concat "{" name "}")) agent-workflow-variables ", ")
-          ", {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer}"))
+          ", {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer}, {inputs.NAME}"))
 
 (defun agent-workflow-definition-edits-p (definition)
   "Non-nil if DEFINITION (a plist) lets its agent change files:

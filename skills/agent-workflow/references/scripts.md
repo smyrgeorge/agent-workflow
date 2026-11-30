@@ -9,6 +9,7 @@ job's snapshot of the branch. One line naming a file of `.agent-workflow/` runs 
 branch's: an agent can't change the check it's run against (a file elsewhere is warned about by the check).
 
 Its environment: `ISSUE`, `BRANCH`, `MAIN` (the user's checkout), `MAIN_BRANCH`, `WORKTREE`, `JOB`, `ROUND`, `TRY`;
+its run's inputs, `INPUT_NAME` each (`-` as `_`: `INPUT_DRY_RUN`);
 on an issue of the project's tracker, the tracker's own variables too (its `:environment`). Its output is kept in the
 run's `logs/`.
 

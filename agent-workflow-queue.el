@@ -134,10 +134,11 @@ blocked issue's run is queued until its blockers close."
       (agent-workflow--check-trust project spec ask)
       (agent-workflow--new-run project issue spec info by))))
 
-(defun agent-workflow--new-run (project id spec info by)
+(defun agent-workflow--new-run (project id spec info by &optional inputs)
   "A new run of PROJECT on ID (an issue's id; a workflow's own run: its name)
-with the workflow SPEC, INFO its issue (a plist), started BY: made,
-journaled, queued.  Its issue in progress, if it's on one."
+with the workflow SPEC, INFO its issue (a plist), started BY, given INPUTS
+\(a workflow's own run: ((NAME . VALUE)...), checked): made, journaled,
+queued.  Its issue in progress, if it's on one."
   ;; An older run's worktree removal waiting: not this one's, which
   ;; reuses its folder.
   (dolist (old (agent-workflow-runs-of project))
@@ -147,7 +148,7 @@ journaled, queued.  Its issue in progress, if it's on one."
   (let* ((n (agent-workflow--next-run-number project id))
          (dir (file-name-as-directory (expand-file-name (format "%s/%d" id n) (agent-workflow--runs-directory project))))
          (run (agent-workflow-run--make
-               :project project :issue id :n n :dir dir :workflow spec :info info :state 'queued
+               :project project :issue id :n n :dir dir :workflow spec :info info :inputs inputs :state 'queued
                :jobs (mapcar (lambda (job) (cons (car job) (list :status 'pending :step 0)))
                              (plist-get spec :jobs))
                :order (cl-incf agent-workflow--run-count))))
@@ -156,11 +157,12 @@ journaled, queued.  Its issue in progress, if it's on one."
     (agent-workflow--keep-out-of-git project)
     (make-directory dir t)
     (copy-file (plist-get spec :file) (expand-file-name "workflow.yml" dir) t)
-    (agent-workflow--journal run "run-started" :workflow (plist-get spec :name) :by by
-                             :ticket (if (agent-workflow-run-ticket-p run) t :false)
-                             :task (if (plist-get info :task) t :false)
-                             :main (let ((default-directory project))
-                                     (car (agent-workflow--git-lines "rev-parse" "HEAD"))))
+    (apply #'agent-workflow--journal run "run-started" :workflow (plist-get spec :name) :by by
+           :ticket (if (agent-workflow-run-ticket-p run) t :false)
+           :task (if (plist-get info :task) t :false)
+           :main (let ((default-directory project))
+                   (car (agent-workflow--git-lines "rev-parse" "HEAD")))
+           (and inputs (list :inputs (agent-workflow--inputs-json inputs))))
     (setq agent-workflow--runs (append agent-workflow--runs (list run)))
     (agent-workflow--issue-write run :status "in_progress")
     (agent-workflow--issue-summary run)
@@ -174,23 +176,28 @@ its name for an id, its description for a title; no type, no labels."
   (list :id (plist-get spec :name) :title (or (plist-get spec :description) (plist-get spec :name))
         :description "" :acceptance "" :notes "" :type nil :priority 2 :status "open" :labels nil :blockers nil))
 
-(cl-defun agent-workflow-start-workflow-run (project workflow &key (by "you") ask)
+(cl-defun agent-workflow-start-workflow-run (project workflow &key (by "you") ask inputs)
   "Start a run of WORKFLOW (a name) in PROJECT, on no ticket (no ticket:
-true), started BY (you, shell): the run.  Its workflow's name stands for an
-issue's id (its folder, worktree, log), its branch run/NAME-N made from your
-checkout's HEAD; no issue.  A user error, nothing started, if it can't: no
-such workflow, one on tickets, a run of it already, its last run's worktree
-left with changes not committed, the project busy
-\(`agent-workflow-project-busy'), a project's
-workflow you don't trust (ASK: you're asked, trust.el)."
+true), started BY (you, shell), given INPUTS: the run.  Its workflow's
+name stands for an issue's id (its folder, worktree, log), its branch
+run/NAME-N made from your checkout's HEAD; no issue.  INPUTS: an alist of
+an input's name and its value (a string, or as Lisp has it), checked
+against its workflow's inputs, their defaults filled in
+\(`agent-workflow-inputs-given').  A user error, nothing started, if it
+can't: no such workflow, one on tickets, an input wrong or missing, a run
+of it already, its last run's worktree left with changes not committed,
+the project busy (`agent-workflow-project-busy'), a project's workflow you
+don't trust (ASK: you're asked, trust.el)."
   (let* ((project (file-name-as-directory project))
          (workflows (agent-workflow-workflows project))
          (spec (or (cdr (assoc workflow workflows))
-                   (user-error "No workflow %s (%s)" workflow (agent-workflow--listed (mapcar #'car workflows))))))
+                   (user-error "No workflow %s (%s)" workflow (agent-workflow--listed (mapcar #'car workflows)))))
+         (given (if (plist-get spec :ticketless)
+                    ;; Its inputs checked before anything else is done.
+                    (agent-workflow-inputs-given spec inputs)
+                  (user-error "%s runs on a ticket: M-x agent-workflow-run-ticket, or agent-workflow run ISSUE --workflow %s"
+                              workflow workflow))))
     (cond
-     ((not (plist-get spec :ticketless))
-      (user-error "%s runs on a ticket: M-x agent-workflow-run-ticket, or agent-workflow run ISSUE --workflow %s"
-                  workflow workflow))
      ((agent-workflow-run-of project workflow)
       (user-error "%s has a run already (%s)" workflow (agent-workflow-run-name (agent-workflow-run-of project workflow))))
      ((and (plist-get spec :checkout) (agent-workflow--checkout-run project))
@@ -201,7 +208,7 @@ workflow you don't trust (ASK: you're asked, trust.el)."
     (agent-workflow--check-trust project spec ask)
     (unless (plist-get spec :checkout)
       (agent-workflow--fresh-worktree project workflow))
-    (agent-workflow--new-run project workflow spec (agent-workflow--workflow-info spec) by)))
+    (agent-workflow--new-run project workflow spec (agent-workflow--workflow-info spec) by given)))
 
 (defun agent-workflow--checkout-run (project)
   "PROJECT's run not over that works in your checkout, or nil."
@@ -885,20 +892,57 @@ where it comes from: its name."
     (agent-workflow--read-from-rows "Run the workflow: "
                                     (lambda (width) (agent-workflow--rows workflows width)))))
 
-(defun agent-workflow-run (workflow &optional project)
+(defun agent-workflow--read-input (input)
+  "INPUT's value (INPUT a plist, read), asked in the minibuffer:
+a choice of its options, a boolean y or n, else text, its default
+offered (its text not read for keys and quotes, a pattern's as it is);
+asked again while it isn't one INPUT takes, or a required one is empty.
+A string, as `agent-workflow-input-value' gives it; empty: none given."
+  (let* ((name (plist-get input :name))
+         (default (plist-get input :default))
+         (what (if-let* ((description (plist-get input :description))) (format "%s (%s)" name description) name))
+         (wrong nil))
+    (catch 'value
+      (while t
+        (let* ((prompt (concat (if wrong (format "[%s] " wrong) "") what))
+               (value (pcase (plist-get input :type)
+                        ('boolean (if (y-or-n-p (concat prompt "? ")) "true" "false"))
+                        ((guard (plist-get input :options))
+                         (completing-read (format-prompt "%s" default prompt) (plist-get input :options)
+                                          nil t nil nil default))
+                        ('text (read-string (format-prompt "%s, C-q C-j a new line" default prompt)
+                                            nil nil default))
+                        (_ (read-string (format-prompt "%s" default prompt) nil nil default)))))
+          (setq wrong
+                (cond ((and (string-empty-p value) (plist-get input :required)) "required")
+                      ((string-empty-p value) (throw 'value ""))
+                      (t (condition-case err
+                             (throw 'value (agent-workflow-input-value input value))
+                           (user-error (error-message-string err)))))))))))
+
+(defun agent-workflow--read-inputs (project workflow)
+  "The inputs of WORKFLOW (a name) of PROJECT, each asked in turn.
+See `agent-workflow--read-input'.  ((NAME . VALUE)...); nil if it has none."
+  (mapcar (lambda (input) (cons (car input) (agent-workflow--read-input (cdr input))))
+          (plist-get (cdr (assoc workflow (agent-workflow-workflows project))) :inputs)))
+
+(defun agent-workflow-run (workflow &optional project inputs)
   "Start a run of WORKFLOW (a name)
 of PROJECT (default: the current one's), on no ticket: a workflow that
-doesn't say ticket: true (see `agent-workflow-start-workflow-run').
-Interactively, picked among them.  Return (STARTED . REFUSED), as
+doesn't say ticket: true (see `agent-workflow-start-workflow-run'), given
+INPUTS (an alist of an input's name and its value).  Interactively, picked
+among them, then each of its inputs asked.  Return (STARTED . REFUSED), as
 `agent-workflow-run-ticket' does.  On a ticket:
 \[agent-workflow-run-ticket]."
-  (interactive (let ((project (or (agent-workflow-project) (user-error "Not in a git repository"))))
-                 (list (agent-workflow--read-ticketless project) project)))
+  (interactive (let* ((project (or (agent-workflow-project) (user-error "Not in a git repository")))
+                      (workflow (agent-workflow--read-ticketless project)))
+                 (list workflow project (agent-workflow--read-inputs project workflow))))
   (let ((project (or project (agent-workflow-project) (user-error "Not in a git repository")))
         started refused)
     (agent-workflow--ensure-restored project)
     (condition-case err
-        (push (agent-workflow-start-workflow-run project workflow :by "you" :ask (called-interactively-p 'any))
+        (push (agent-workflow-start-workflow-run project workflow :by "you" :ask (called-interactively-p 'any)
+                                                 :inputs inputs)
               started)
       (user-error (push (cons workflow (error-message-string err)) refused)))
     (agent-workflow--started started refused)

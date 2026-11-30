@@ -103,6 +103,7 @@
 (declare-function agent-workflow--tries "agent-workflow-steps")
 (declare-function agent-workflow-run-spent-now "agent-workflow-budget")
 (declare-function agent-workflow-run-ticket "agent-workflow-queue")
+(declare-function agent-workflow-input-lisp "agent-workflow-workflows")
 (defvar agent-workflow--paused)
 
 (declare-function agent-shell-insert "agent-shell")
@@ -119,6 +120,7 @@
   dir                    ; its folder: its journal, state, workflow
   workflow               ; its workflow, as it started (a plist)
   info                   ; its issue as it started (a plist: tracker.el; a task's, :task t)
+  inputs                 ; what it was given, a workflow's own run: ((NAME . VALUE)...), VALUE a string
   state                  ; queued, running, waiting (for you), done, cancelled, failed
   why                    ; what it waits for, in words; nil
   jobs                   ; each job's state: ((NAME . PLIST)...)
@@ -326,6 +328,26 @@ too (:name), if it has one."
     :why :tries :user-note :back :head :own :agent-asks :finished :answer)
   "What of a job's state state.json keeps: all it needs to come back.")
 
+(defun agent-workflow--inputs-json (inputs)
+  "INPUTS ((NAME . VALUE)...) as JSON keeps them, in order:
+a vector of objects, each its name and value."
+  (vconcat (mapcar (lambda (input) (list :name (car input) :value (cdr input))) inputs)))
+
+(defun agent-workflow--inputs-from-json (inputs)
+  "INPUTS as JSON kept them (`agent-workflow--inputs-json'), read:
+\((NAME . VALUE)...)."
+  (mapcar (lambda (input) (cons (plist-get input :name) (or (plist-get input :value) "")))
+          (append inputs nil)))
+
+(defun agent-workflow--inputs-text (inputs)
+  "INPUTS ((NAME . VALUE)...) in words: version 1.4.0 · dry true.
+A value's first line, 40 columns at most; empty, (empty)."
+  (mapconcat (lambda (input)
+               (format "%s %s" (car input)
+                       (if (string-empty-p (cdr input)) "(empty)"
+                         (agent-ui-truncate (car (split-string (cdr input) "\n")) 40))))
+             inputs " · "))
+
 (defun agent-workflow--save-state (run)
   "RUN as it stands written to its state.json:
 what the views read, and all it needs to come back after Emacs stops
@@ -349,6 +371,7 @@ what the views read, and all it needs to come back after Emacs stops
                       :base (agent-workflow-run-base run)
                       :branch-end (agent-workflow-run-branch-end run)
                       :info (agent-workflow-run-info run)
+                      :inputs (agent-workflow--inputs-json (agent-workflow-run-inputs run))
                       :edges (vconcat (mapcar (lambda (edge) (list :edge (car edge)
                                                                    :count (plist-get (cdr edge) :count)
                                                                    :notes (vconcat (plist-get (cdr edge) :notes))))
@@ -434,7 +457,9 @@ JOB), STATE and STATUS strings, JOB the one running, or nil."
   "BODY with RUN's helpers, as if: and elisp: steps have them:
 \(issue-id), (issue-type) (a symbol), (issue-labels), (issue-priority),
 \(issue-title), (job-outcome \='JOB), (job-status \='JOB), (job-answer
-\='JOB) (what you picked of its ask: step's options, a list)."
+\='JOB) (what you picked of its ask: step's options, a list), (input
+\='NAME) (its input's value: a boolean t or nil, a number a number, empty
+nil)."
   (declare (indent 1))
   (let ((info (make-symbol "info")) (run-var (make-symbol "run")))
     `(let* ((,run-var ,run)
@@ -449,7 +474,12 @@ JOB), STATE and STATUS strings, JOB the one running, or nil."
                  ((symbol-function 'job-status)
                   (lambda (name) (plist-get (agent-workflow--job ,run-var (format "%s" name)) :status)))
                  ((symbol-function 'job-answer)
-                  (lambda (name) (plist-get (agent-workflow--job ,run-var (format "%s" name)) :answer))))
+                  (lambda (name) (plist-get (agent-workflow--job ,run-var (format "%s" name)) :answer)))
+                 ((symbol-function 'input)
+                  (lambda (name)
+                    (let ((name (format "%s" name)))
+                      (agent-workflow-input-lisp (agent-workflow-run-workflow ,run-var) name
+                                                 (cdr (assoc name (agent-workflow-run-inputs ,run-var))))))))
          ,@body))))
 
 (defun agent-workflow--if-holds (run job)
@@ -458,7 +488,7 @@ JOB), STATE and STATUS strings, JOB the one running, or nil."
 Non-nil if JOB of RUN has no if:, or its Lisp holds, evaluated now with
 the run's helpers: (issue-id), (issue-type) (a symbol), (issue-labels),
 \(issue-priority), (issue-title), (job-outcome \='JOB), (job-status \='JOB),
-\(job-answer \='JOB).
+\(job-answer \='JOB), (input \='NAME).
 An error in it: the run waits for you, saying so."
   (let ((form (plist-get (agent-workflow--job-spec run job) :if)))
     (or (null form)
@@ -537,7 +567,8 @@ Its journal's line names the step it's at (its log's hint, `back' to it)."
   (agent-workflow--refresh run))
 
 (defun agent-workflow--run-values (run)
-  "RUN's variables' values for an agent step: its issue's, what its jobs said."
+  "RUN's variables' values for an agent step.
+Its issue's, its inputs, what its jobs said."
   (let ((info (agent-workflow-run-info run)))
     (append (and (not (agent-workflow-run-ticket-p run))
                  ;; No ticket: {issue} is the run's name; its fields empty.
@@ -547,6 +578,8 @@ Its journal's line names the step it's at (its log's hint, `back' to it)."
                   (cons "issue.acceptance" (plist-get info :acceptance))
                   (cons "issue.notes" (plist-get info :notes))
                   (cons "diff.stat" (agent-workflow--diff-stat run)))
+            (mapcar (lambda (input) (cons (concat "inputs." (car input)) (cdr input)))
+                    (agent-workflow-run-inputs run))
             (cl-loop for (job . state) in (agent-workflow-run-jobs run)
                      append (list (cons (format "jobs.%s.outcome" job) (or (plist-get state :outcome) ""))
                                   (cons (format "jobs.%s.notes" job) (or (plist-get state :notes) ""))

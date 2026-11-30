@@ -180,7 +180,8 @@ as seconds, or nil if it isn't one."
     "output" "note" "round" "try")
   "The variables a step's prompt and an agent may name, as {NAME};
 and {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer} (its ask:
-step's), JOB one of the workflow's jobs.")
+step's), JOB one of the workflow's jobs; {inputs.NAME}, one of its
+inputs (workflows.el).")
 
 (defconst agent-workflow--variable-regexp "{\\([a-z][a-z0-9-]*\\(?:\\.[a-z0-9-]+\\)*\\)}"
   "A {variable} in a text: what looks like one ({ \"a\": 1 } doesn't).")
@@ -200,23 +201,34 @@ another: nil."
   (when (string-match "\\`jobs\\.\\([a-z][a-z0-9-]*\\)\\.\\(outcome\\|notes\\|answer\\)\\'" name)
     (match-string 1 name)))
 
+(defun agent-workflow--variable-input (name)
+  "The input NAME (a variable, inputs.INPUT) is about, INPUT; else nil."
+  (let ((case-fold-search nil))
+    (when (string-match "\\`inputs\\.\\([a-z][a-z0-9-]*\\)\\'" name)
+      (match-string 1 name))))
+
 (defun agent-workflow-variable-p (name)
   "Non-nil if NAME is a variable:
-one of `agent-workflow-variables', or a job's outcome, notes or answer."
-  (or (member name agent-workflow-variables) (agent-workflow--variable-job name)))
+one of `agent-workflow-variables', a job's outcome, notes or answer, or
+an input."
+  (or (member name agent-workflow-variables) (agent-workflow--variable-job name)
+      (agent-workflow--variable-input name)))
 
 (defun agent-workflow-fill (text values)
   "TEXT, its variables filled in from VALUES.
 
 TEXT, its variables filled in from VALUES (an alist of a variable's name
-and its value, a string or nil: empty); one VALUES lacks left as it is."
+and its value, a string or nil: empty); one VALUES lacks left as it is,
+but an input's: empty (an agent's file naming one its run's workflow
+doesn't have)."
   (replace-regexp-in-string
    agent-workflow--variable-regexp
    (lambda (match)
      (let ((name (match-string 1 match)))
        (if-let* ((value (assoc name values)))
            (or (cdr value) "")
-         match)))
+         ;; Its match data kept: replace-regexp-in-string replaces with it.
+         (if (save-match-data (agent-workflow--variable-input name)) "" match))))
    text t t))
 
 ;; ====== A LINE OF A YAML FILE ======

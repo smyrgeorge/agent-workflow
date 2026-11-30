@@ -54,13 +54,20 @@
 (require 'agent-workflow-queue)
 
 
-(cl-defun agent-workflow--dry-run (workflow &key info outcomes exits (pool agent-workflow-pool) definitions project)
-  "WORKFLOW (a plist, as read) walked, nothing run:
-a plist (:waves :end :stopped :branch), :waves a list of waves, each a
-list of lines (what happened), :end the jobs' statuses, :stopped why it
-would stop, or nil, :branch what happens to its issue's branch once it
-ends (words; nil if it stops).  INFO: the issue its if: reads (a plist,
-as `agent-workflow-issue' gives it).  OUTCOMES: ((JOB . (OUTCOME...))
+(cl-defun agent-workflow--dry-run (workflow &key info outcomes exits (pool agent-workflow-pool) definitions project
+                                             inputs)
+  "WORKFLOW (a plist, as read) walked, nothing run.
+
+WORKFLOW (a plist, as read) walked, nothing run:
+a plist (:waves :end :stopped :branch :inputs), :waves a list of waves,
+each a list of lines (what happened), :end the jobs' statuses, :stopped
+why it would stop, or nil, :branch what happens to its issue's branch
+once it ends (words; nil if it stops), :inputs its inputs' values
+\(((NAME . VALUE)...)).  INFO: the issue its if: reads (a plist, as
+`agent-workflow-issue' gives it).  INPUTS: the values given its inputs
+\(an alist), read by its if: with (input \='NAME); one not given, its
+default (`agent-workflow-inputs-given'; a user error if one is wrong).
+OUTCOMES: ((JOB . (OUTCOME...))
 ...), an agent job's outcome each round (none: done); an ask: job's
 answer (an option's label, or an option's outcome; none: its first).  EXITS:
 \((\"JOB.N\" . (CODE...))...), step N's (from 1) exit code each try
@@ -70,6 +77,7 @@ the current one): a workflow of its own, not trusted
 \(`agent-ui-project-trusted-p'), has its if: not evaluated (its Lisp
 would run), taken as true, said."
   (let* ((jobs (plist-get workflow :jobs))
+         (given (agent-workflow-inputs-given workflow inputs t))
          (lisp (or (not (eq (plist-get workflow :origin) 'project))
                    (let ((project (or project (agent-workflow-project))))
                      (and project (agent-ui-project-trusted-p project)))))
@@ -101,7 +109,11 @@ would run), taken as true, said."
                            ((symbol-function 'issue-title) (lambda () (plist-get info :title)))
                            ((symbol-function 'job-outcome) (lambda (name) (get (format "%s" name) :outcome)))
                            ((symbol-function 'job-status) (lambda (name) (get (format "%s" name) :status)))
-                           ((symbol-function 'job-answer) (lambda (name) (get (format "%s" name) :answer))))
+                           ((symbol-function 'job-answer) (lambda (name) (get (format "%s" name) :answer)))
+                           ((symbol-function 'input)
+                            (lambda (name)
+                              (let ((name (format "%s" name)))
+                                (agent-workflow-input-lisp workflow name (cdr (assoc name given)))))))
                    (condition-case err (eval (car (read-from-string form)) t)
                      (error (setq stopped (format "%s: its if failed: %s" job (error-message-string err))) nil))))))
          (chosen (job)
@@ -265,6 +277,7 @@ would run), taken as true, said."
                     (car lines))))
           (push (nreverse (car lines)) waves)))
       (list :waves (nreverse waves)
+            :inputs given
             :end (mapcar (lambda (job) (cons (car job) (plist-get (cdr job) :status))) state)
             :stopped stopped
             ;; Its branch, the run done (queue.el's `agent-workflow--branch-end').
@@ -306,6 +319,14 @@ would run), taken as true, said."
                             (split-string (or (cadr parts) "") "," t)))))
           (split-string (or text "") "[ \t]+" t)))
 
+(defun agent-workflow--parse-inputs (text)
+  "TEXT, \"version=1.4.0 dry=true\", as ((NAME . VALUE)...)."
+  (mapcar (lambda (pair)
+            (if (string-match "\\`\\([^=]*\\)=\\(.*\\)\\'" pair)
+                (cons (match-string 1 pair) (match-string 2 pair))
+              (user-error "%s: NAME=VALUE" pair)))
+          (split-string (or text "") "[ \t]+" t)))
+
 (defun agent-workflow--dry-info (project spec issue)
   "The issue a dry run of SPEC in PROJECT reads:
 ISSUE's (an id), else one of the first type it's for; SPEC with no
@@ -314,10 +335,12 @@ ticket: its own (ISSUE left)."
         (issue (agent-workflow-issue project issue))
         (t (list :id "(none)" :title "(a dry run)" :type (or (car (plist-get spec :for)) "task")))))
 
-(defun agent-workflow-dry-run (workflow issue outcomes exits)
+(defun agent-workflow-dry-run (workflow issue outcomes exits &optional inputs)
   "Show a dry run of WORKFLOW on ISSUE: what would happen, in a buffer.
 ISSUE is its id, or nil (one of the first type it's for); OUTCOMES and
-EXITS as typed (\"review=changes,approved\", \"build.2=1,0\")."
+EXITS as typed (\"review=changes,approved\", \"build.2=1,0\"); INPUTS, a
+workflow with no ticket's, as typed too (\"version=1.4.0 dry=true\"; one
+not given: its default)."
   (interactive
    (let* ((project (or (agent-workflow-project) (user-error "Not in a git repository")))
           (workflows (agent-workflow-workflows project))
@@ -337,7 +360,11 @@ EXITS as typed (\"review=changes,approved\", \"build.2=1,0\")."
            (unless (plist-get (cdr (assoc name workflows)) :ticketless)
              (let ((id (read-string "On the issue (empty: none): "))) (and (not (string-empty-p id)) id)))
            (read-string "Agents' outcomes, ask: steps' answers, a round each (review=changes,approved): ")
-           (read-string "Scripts' exit codes, a try each (build.2=1,0): "))))
+           (read-string "Scripts' exit codes, a try each (build.2=1,0): ")
+           ;; Its inputs, if it has some: one not given, its default.
+           (when-let* ((inputs (plist-get (cdr (assoc name workflows)) :inputs)))
+             (read-string (format "Its inputs (%s; empty: their defaults): "
+                                  (mapconcat (lambda (input) (concat (car input) "=")) inputs " ")))))))
   (let* ((project (or (agent-workflow-project) (user-error "Not in a git repository")))
          (spec (or (alist-get workflow (agent-workflow-workflows project) nil nil #'equal)
                    (user-error "No workflow %s" workflow)))
@@ -345,12 +372,16 @@ EXITS as typed (\"review=changes,approved\", \"build.2=1,0\")."
          (result (agent-workflow--dry-run spec :info info :outcomes (agent-workflow--parse-chosen outcomes)
                                          :exits (agent-workflow--parse-chosen exits)
                                          :definitions (agent-workflow-agent-definitions project)
-                                         :project project))
+                                         :project project
+                                         :inputs (agent-workflow--parse-inputs inputs)))
          (buffer (get-buffer-create "*agent-workflow dry run*")))
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (erase-buffer)
-        (insert (format "A dry run of %s on %s: nothing runs, nothing changes.\n\n" workflow (plist-get info :id))
+        (insert (format "A dry run of %s on %s%s: nothing runs, nothing changes.\n\n" workflow (plist-get info :id)
+                        (if (plist-get result :inputs)
+                            (concat ", given " (agent-workflow--inputs-text (plist-get result :inputs)))
+                          ""))
                 (agent-workflow--dry-text result)))
       (special-mode)
       (goto-char (point-min)))

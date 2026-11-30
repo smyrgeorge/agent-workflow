@@ -150,6 +150,7 @@ Emacs starting, every run of every project is looked at)."
            :project project :issue (plist-get saved :issue) :n (plist-get saved :run)
            :dir (file-name-as-directory dir) :workflow workflow
            :info (plist-get saved :info)
+           :inputs (agent-workflow--inputs-from-json (plist-get saved :inputs))
            :state (intern (plist-get saved :state)) :why (plist-get saved :why)
            :order (or (plist-get saved :order) (cl-incf agent-workflow--run-count))
            :total (or (plist-get saved :total) 0)

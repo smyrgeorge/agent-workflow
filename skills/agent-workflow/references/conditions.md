@@ -18,6 +18,7 @@ only reads it.
 | `(job-outcome 'review)` | what a job said: `"approved"`, `"changes"`, `"done"`; nil before it |
 | `(job-status 'build)` | `done`, `skipped`, `running`, `pending`... |
 | `(job-answer 'scope)` | what the user picked of a job's `ask` step's options, a list: `("The lexer")`; nil before it |
+| `(input 'version)` | its run's input ([format.md](format.md#inputs)): a string; a boolean `t` or `nil`; a number a number; empty `nil` |
 
 ```yaml
 if: (member "security" (issue-labels))
@@ -40,6 +41,7 @@ shell-quoted). Anything else in braces that looks like one (`{word}`, `{a.b}`) i
 | `{diff.stat}` | the branch's changes against the main branch |
 | `{jobs.JOB.outcome}`, `{jobs.JOB.notes}` | what an earlier job said (JOB one of the workflow's) |
 | `{jobs.JOB.answer}` | what the user picked of its `ask` step's options, commas between |
+| `{inputs.NAME}` | what its run was given for its input NAME (a workflow with no ticket); empty if none |
 | `{output}` | a failing script's output |
 | `{note}` | the user's, when it sent the work back |
 | `{round}`, `{try}` | how many times round, how many tries |

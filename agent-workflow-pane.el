@@ -979,7 +979,9 @@ some), its jobs done."
 (defun agent-workflow--pane-header (run)
   "RUN, above its sections:
 its issue's title (a ticket's run; its name, ISSUE · WORKFLOW, not: its
-tab and buffer say it), then its state, time, spending and jobs as tiles
+tab and buffer say it), or its inputs (a workflow's own run given some:
+Inputs: version 1.4.0 · dry false), then its state, time, spending and
+jobs as tiles
 \(`agent-workflow--pane-figures'); under them, while it isn't over, Cancel
 \(asked first: `agent-workflow-cancel-asked'), once it's over, Close (its
 pane closed, as q: `agent-workflow--pane-close')."
@@ -988,10 +990,13 @@ pane closed, as q: `agent-workflow--pane-close')."
    (list :id "run" :type "stats")
    ;; Its name (ISSUE · WORKFLOW) its tab's, its buffer's: not again.  A
    ;; ticket's run, its issue's title, said nowhere else.
-   (when-let* (((agent-workflow-run-ticket-p run))
-               (title (plist-get (agent-workflow-run-info run) :title))
-               ((not (string-blank-p title))))
-     (list :title title))
+   (if (agent-workflow-run-ticket-p run)
+       (when-let* ((title (plist-get (agent-workflow-run-info run) :title))
+                   ((not (string-blank-p title))))
+         (list :title title))
+     ;; A workflow's own run: what it was given, said nowhere else.
+     (when-let* ((inputs (agent-workflow-run-inputs run)))
+       (list :title (concat "Inputs: " (agent-workflow--inputs-text inputs)))))
    (list :figures (agent-workflow--pane-figures run))
    ;; Its own (`agent-workflow--pane-answer').
    (list :actions (if (memq (agent-workflow-run-state run) agent-workflow--ended)

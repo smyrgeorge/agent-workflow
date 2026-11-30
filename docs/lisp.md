@@ -44,9 +44,10 @@ Only `agent-workflow.el` is loaded with Emacs. These functions are autoloaded fr
 
 A run's fields are read with `agent-workflow-run-` and the field's name: `project`, `issue` (its issue's id; a run with
 no ticket, its workflow's name), `n` (which run of the issue), `dir` (its folder), `workflow` (as it started, a plist),
-`info` (its issue as it started, a plist; a task's has `:task t`), `state` (`queued`, `running`, `waiting`, `done`,
-`cancelled`, `failed`), `why` (what it waits for, in words), `jobs` (each job's state, `((NAME . PLIST)...)`, its
-`:status`, `:outcome`, `:round`...) and `pane`.
+`info` (its issue as it started, a plist; a task's has `:task t`), `inputs` (what a run with no ticket was given,
+`((NAME . VALUE)...)`, every input of its workflow in order, each VALUE a string), `state` (`queued`, `running`,
+`waiting`, `done`, `cancelled`, `failed`), `why` (what it waits for, in words), `jobs` (each job's state,
+`((NAME . PLIST)...)`, its `:status`, `:outcome`, `:round`...) and `pane`.
 
 ```elisp
 ;; Every run of this project waiting for you, and why.
@@ -62,10 +63,11 @@ no ticket, its workflow's name), `n` (which run of the issue), `dir` (its folder
 |---|---|
 | `(agent-workflow-start-run PROJECT ISSUE &key workflow by ask)` | Starts a run on ISSUE with the workflow WORKFLOW (a name; default: its label's, else the one for its type), started BY (`"you"` by default): returns the run. A user error, nothing started, if it can't: closed, an epic, a run already, no workflow or several, a project's workflow you don't trust. ASK: ask you about the trust instead of refusing. A blocked issue's run is queued. |
 | `(agent-workflow-start-task-run PROJECT TEXT &key workflow by ask)` | Starts a run on the task TEXT (its first line its title, the rest its description) with WORKFLOW (default: the one for a task): returns the run. A user error, nothing started, if it can't: no text, no workflow or several, a workflow that takes no ticket, a project's workflow you don't trust. |
-| `(agent-workflow-start-workflow-run PROJECT WORKFLOW &key by ask)` | Starts the run of WORKFLOW, a workflow that takes no ticket: returns the run, or a user error as above. |
+| `(agent-workflow-start-workflow-run PROJECT WORKFLOW &key by ask inputs)` | Starts the run of WORKFLOW, a workflow that takes no ticket, given INPUTS (an alist of an input's name and its value, a string or as Lisp has it: `'(("version" . "1.4.0") ("dry" . t))`): returns the run, or a user error as above, or saying each input missing or wrong. |
 | `(agent-workflow-run-ticket ISSUES &optional WORKFLOW PROJECT)` | The command: runs on ISSUES (ids), each with WORKFLOW, else its own. Returns `(STARTED . REFUSED)`: runs, and `(ISSUE . WHY)` each. Runs `agent-workflow-started-functions`, so their panes open. Interactively, in a project no tracker serves, it asks for a task instead. |
 | `(agent-workflow-run-task TEXT &optional WORKFLOW PROJECT)` | The command: a run on the task TEXT, with WORKFLOW, else the one for a task. Returns `(STARTED . REFUSED)`, as `agent-workflow-run-ticket` does. |
-| `(agent-workflow-run WORKFLOW &optional PROJECT)` | The command: the run of WORKFLOW, no ticket. Returns `(STARTED . REFUSED)`. |
+| `(agent-workflow-run WORKFLOW &optional PROJECT INPUTS)` | The command: the run of WORKFLOW, no ticket, given INPUTS (interactively, each asked). Returns `(STARTED . REFUSED)`. |
+| `(agent-workflow-inputs-given WORKFLOW GIVEN)` | WORKFLOW's inputs (a plist, as `agent-workflow-workflows` gives it) given GIVEN, as a run would have them: `((NAME . VALUE)...)`, checked, defaults filled in; a user error saying each one missing or wrong. |
 
 `agent-workflow-start-run`, `agent-workflow-start-task-run` and `agent-workflow-start-workflow-run` start the run and
 nothing more: no pane opens, and `agent-workflow-started-functions` isn't run. To open a run's pane,

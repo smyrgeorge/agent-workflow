@@ -255,9 +255,14 @@ fixed and run again, while its retries last; used up, the run asks you."
 
 ;; ====== A SCRIPT ======
 
+(defun agent-workflow-input-variable (name)
+  "The environment variable of the input NAME: INPUT_NAME, - as _."
+  (concat "INPUT_" (upcase (replace-regexp-in-string "-" "_" name))))
+
 (defun agent-workflow--script-environment (run job)
   "A script's environment for JOB of RUN (\"NAME=VALUE\"...).
-On its tracker's issue, the tracker's too
+Its run's inputs, INPUT_NAME each (`agent-workflow-input-variable').  On
+its tracker's issue, the tracker's too
 \(`agent-workflow-tracker-environment')."
   (let* ((project (agent-workflow-run-project run))
          (state (agent-workflow--job run job)))
@@ -271,6 +276,8 @@ On its tracker's issue, the tracker's too
                   (concat "JOB=" job)
                   (format "ROUND=%d" (or (plist-get state :round) 1))
                   (format "TRY=%d" (max 1 (agent-workflow--tries run job (plist-get state :step)))))
+            (mapcar (lambda (input) (concat (agent-workflow-input-variable (car input)) "=" (cdr input)))
+                    (agent-workflow-run-inputs run))
             (and (agent-workflow-run-tracked-p run)
                  (agent-workflow-tracker-environment project (agent-workflow-run-issue run) job)))))
 

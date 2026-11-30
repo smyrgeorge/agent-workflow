@@ -41,6 +41,12 @@
 ;;   max-rounds: 10                 a job sending the work back, then asked
 ;;   branch: keep                   its issue's branch once its run is done:
 ;;                                  delete (the default: once merged) or keep
+;;   inputs:                        what its run is given (no ticket only):
+;;     version:                     a name, then its keys: description:,
+;;       required: true             type: (string, the default; text,
+;;       pattern: '^[0-9.]+$'       number, boolean), options: (a choice),
+;;     kind: {options: [a, b]}      default:, required:, pattern: (an
+;;                                  Emacs regexp); {inputs.NAME} in prompts
 ;;   jobs:
 ;;     build:                       a job: a lowercase letter, then letters,
 ;;       steps:                     digits or -
@@ -72,7 +78,9 @@
 ;; WORKFLOW, read: a plist (:name :file :description :ticketless (no ticket:
 ;; true) :checkout (runs-in: checkout) :for :concurrency
 ;; :budget (:cost :tokens :time) :max-rounds :branch (delete|keep; nil:
-;; delete) :jobs ((NAME . JOB)...)), JOB (:name :needs
+;; delete) :inputs ((NAME . INPUT)...) :jobs ((NAME . JOB)...)), INPUT
+;; (:name :description :type string|text|number|boolean :options (LABEL...)
+;; :default (as a run keeps it: a string) :required :pattern), JOB (:name :needs
 ;; :if :concurrency :approve :outcomes ((OUTCOME . continue|(rerun JOB))...)
 ;; :max-rounds :steps (STEP...)), STEP (:kind agent|run|elisp|uses|ask :agent
 ;; :name :prompt :agent-kind (its kind:) :model :effort :run :shell :elisp :uses
@@ -98,7 +106,12 @@
 ;; merge in one that runs in your checkout, an ask: without two options or
 ;; more (each a label, unique), options:, multiple: or note: on a step not
 ;; an ask:, an option's outcome: not done nor one of its job's outcomes:,
-;; or with multiple: true.  Warnings: an unknown key, a for:
+;; or with multiple: true, inputs: in a workflow on a ticket, an input's
+;; name not a name, a type: not one there is, options: (fewer than two, or
+;; two the same) or pattern: (not a regexp) on an input not a string's, a
+;; default: its input doesn't take, {inputs.X} of no input.  Warnings: an
+;; unknown key, required: with a default: or on a boolean, (input 'X) in an
+;; if: or elisp: of no input, a for:
 ;; type the project's tracker doesn't have (if it says its types), a for:
 ;; in a workflow with no ticket, a {jobs.X...} of a job not before it, retries:,
 ;; retry-from: or on-fail: on an agent step, a model: or effort: not one there
@@ -127,6 +140,13 @@
 (defvar agent-workflow--reading-types nil
   "While a project's workflows are read: its tracker's issue types, or nil.
 A for: naming another is warned about (`agent-workflow-issue-types').")
+
+(defconst agent-workflow-input-types '("string" "text" "number" "boolean")
+  "The types a workflow's input may have (its type:), string the default.")
+
+(defvar agent-workflow--reading-inputs :any
+  "While a workflow's jobs are read: the names of its inputs, a list.
+:any otherwise: {inputs.NAME} not checked (an agent's file).")
 
 (defconst agent-workflow--step-keys
   '("name" "agent" "prompt" "kind" "model" "effort" "run" "shell" "elisp" "uses" "with" "timeout" "retries"
@@ -340,6 +360,8 @@ project's workflows."
                  (setq workflow (plist-put workflow :branch (intern value)))
                (problem 'error '("branch") "branch %s: delete (once merged: the default) or keep"
                         (agent-workflow--shown value))))
+            ("inputs"
+             (setq workflow (plist-put workflow :inputs (agent-workflow--inputs-read value #'problem))))
             ("jobs")
             (_ (problem 'warning (list key) "unknown key %s: ignored" key))))
         (unless (plist-get workflow :description)
@@ -348,7 +370,18 @@ project's workflows."
         ;; Its for: offers it for issues of those types: on a ticket.
         (when (and (plist-get workflow :ticketless) (plist-get workflow :for))
           (problem 'warning '("for") "for: ignored: it runs on no ticket (ticket: true, to run on one)"))
-        (let ((jobs (cdr (assoc "jobs" data))))
+        ;; Its inputs are its run's arguments: on a ticket, its issue says
+        ;; what to do.
+        (when (and (assoc "inputs" data) (not (plist-get workflow :ticketless)))
+          (problem 'error '("inputs") "inputs: only in a workflow with no ticket (on a ticket, its issue says what to do)"))
+        (let ((jobs (cdr (assoc "jobs" data)))
+              ;; {inputs.NAME} and (input 'NAME) checked against them: every
+              ;; name it declares, read well or not (said once, there).
+              (agent-workflow--reading-inputs
+               (let ((inputs (cdr (assoc "inputs" data))))
+                 (cond ((not (assoc "inputs" data)) nil)
+                       ((and inputs (agent-workflow--mapping-p inputs)) (mapcar #'car inputs))
+                       (t :any)))))
           (cond
            ((not (assoc "jobs" data))
             (problem 'error 1 "no jobs: a workflow does its work in jobs (jobs: ...)"))
@@ -438,7 +471,8 @@ not checked); PROBLEM, COUNT, DURATION and BOOL report as
                (funcall problem 'error at "needs %s: a job, or a list of them" (agent-workflow--shown value))))
             ("if"
              (if (and (stringp value) (agent-workflow--one-form-p value))
-                 (setq read (plist-put read :if (string-trim value)))
+                 (progn (agent-workflow--inputs-named value at "if" problem)
+                        (setq read (plist-put read :if (string-trim value))))
                (funcall problem 'error at "if %s: one Lisp form, as (eq (issue-type) 'bug)"
                         (agent-workflow--shown value))))
             ("concurrency" (setq read (plist-put read :concurrency (funcall count at value 1 "concurrency"))))
@@ -630,11 +664,16 @@ the rest."
                (funcall problem 'error at "prompt: only for an agent: step"))
              (dolist (found (agent-workflow-variables-in value))
                (let* ((variable (car found))
-                      (other (agent-workflow--variable-job variable)))
+                      (other (agent-workflow--variable-job variable))
+                      (input (agent-workflow--variable-input variable)))
                  (cond
                   ((not (agent-workflow-variable-p variable))
                    (funcall problem 'error at "prompt: {%s} isn't a variable (%s)" variable
                             (agent-workflow--variables-said)))
+                  ((and input (listp agent-workflow--reading-inputs)
+                        (not (member input agent-workflow--reading-inputs)))
+                   (funcall problem 'error at "prompt: {%s}: no such input (%s)" variable
+                            (agent-workflow--inputs-said)))
                   ((and other (not (assoc other needs)))
                    (funcall problem 'error at "prompt: {%s}: no such job (%s)" variable
                             (string-join (mapcar #'car needs) ", ")))
@@ -686,7 +725,8 @@ the rest."
                  (t (setq step (plist-put step :shell value)))))
           ("elisp"
            (if (and (stringp value) (agent-workflow--lisp-p value))
-               (setq step (plist-put step :elisp value))
+               (progn (agent-workflow--inputs-named value at "elisp" problem)
+                      (setq step (plist-put step :elisp value)))
              (funcall problem 'error at "elisp %s: Lisp (in YAML, a form with \": \" in it goes under elisp: |)"
                       (agent-workflow--shown value))))
           ("uses"
@@ -834,6 +874,199 @@ the rest."
          ((/= (length (seq-uniq labels (lambda (a b) (string-equal-ignore-case a b)))) (length labels))
           (funcall problem 'error at "options: each its own label (%s)" (string-join labels ", "))))))
     options))
+
+;; ====== INPUTS ======
+;; A workflow with no ticket takes inputs: its run's arguments, given as
+;; it starts (M-x agent-workflow-run asks each; run --input NAME=VALUE),
+;; checked then, kept with the run as strings: {inputs.NAME} in its
+;; prompts, (input 'NAME) in its if: and elisp:, INPUT_NAME in its
+;; scripts' environment.
+
+(defun agent-workflow--inputs-read (value problem)
+  "A workflow's inputs, VALUE as read (PROBLEM reports):
+\((NAME . INPUT)...), in order; those with errors left out."
+  (if (not (and value (agent-workflow--mapping-p value)))
+      (progn (funcall problem 'error '("inputs")
+                      "inputs: each a name, then its keys (description:, type:, options:, default:, required:, pattern:)")
+             nil)
+    (let (inputs)
+      (pcase-dolist (`(,name . ,spec) value)
+        (let ((at (list "inputs" name)))
+          (cond
+           ((not (string-match-p agent-workflow--name-regexp name))
+            (funcall problem 'error at "input %s: a lowercase letter, then lowercase letters, digits or -" name))
+           ((not (or (eq spec :null) (agent-workflow--mapping-p spec)))
+            (funcall problem 'error at "input %s: its keys (description:, type:, options:...), or none (a text)"
+                     name))
+           (t (when-let* ((input (agent-workflow--input-read name (and (listp spec) spec) at problem)))
+                (push (cons name input) inputs))))))
+      (nreverse inputs))))
+
+(defun agent-workflow--input-read (name spec at problem)
+  "The input NAME, SPEC its keys as read at AT (PROBLEM reports):
+a plist (see the top of this file), nil if it has an error."
+  (let* ((type (cdr (assoc "type" spec)))
+         (type (cond ((null type) "string")
+                     ((member type agent-workflow-input-types) type)))
+         (input (list :name name :type (and type (intern type))))
+         (ok t))
+    (cl-flet ((bad (key format &rest args)
+                (apply problem 'error (if key (append at (list key)) at) format args)
+                (setq ok nil)))
+      (unless type
+        (bad "type" "type %s: one of %s" (agent-workflow--shown (cdr (assoc "type" spec)))
+             (string-join agent-workflow-input-types ", ")))
+      (pcase-dolist (`(,key . ,value) spec)
+        (pcase key
+          ("type")
+          ("description"
+           (if (and (stringp value) (not (string-blank-p value)))
+               (setq input (plist-put input :description (string-trim value)))
+             (bad key "description %s: text" (agent-workflow--shown value))))
+          ("options"
+           (if (not (member type '(nil "string")))
+               (bad key "options: only for a string input (type: %s)" type)
+             (let ((labels (and (proper-list-p value) (not (agent-workflow--mapping-p value))
+                                (mapcar (lambda (option) (cond ((stringp option)
+                                                                (and (not (string-blank-p option)) (string-trim option)))
+                                                               ((numberp option) (number-to-string option))))
+                                        value))))
+               (cond
+                ((or (null labels) (memq nil labels))
+                 (bad key "options: a list of choices, each a label (quoted, if it reads as true, false or null)"))
+                ((< (length labels) 2) (bad key "options: two or more"))
+                ((/= (length (seq-uniq labels #'string-equal-ignore-case)) (length labels))
+                 (bad key "options: each its own (%s)" (string-join labels ", ")))
+                (t (setq input (plist-put input :options labels)))))))
+          ("pattern"
+           (cond ((not (member type '(nil "string" "text")))
+                  (bad key "pattern: only for a string or text input (type: %s)" type))
+                 ((not (and (stringp value) (not (string-empty-p value))
+                            (condition-case nil (progn (string-match-p value "") t) (invalid-regexp nil))))
+                  (bad key "pattern %s: an Emacs regexp (as ^[0-9]+\\.[0-9]+$)" (agent-workflow--shown value)))
+                 (t (setq input (plist-put input :pattern value)))))
+          ("required"
+           (pcase value
+             ('t (setq input (plist-put input :required t)))
+             (:false nil)
+             (_ (bad key "required %s: true or false" (agent-workflow--shown value)))))
+          ("default")
+          (_ (funcall problem 'warning (append at (list key))
+                      "unknown key %s: ignored (description, type, options, default, required, pattern)" key))))
+      ;; Its default last: taken as given, its options and pattern known.
+      (when-let* ((default (assoc "default" spec))
+                  ((not (eq (cdr default) :null)))
+                  (ok))
+        (condition-case err
+            (setq input (plist-put input :default (agent-workflow-input-value input (cdr default))))
+          (user-error (bad "default" "default: %s" (error-message-string err)))))
+      (when (plist-get input :required)
+        (cond ((eq (plist-get input :type) 'boolean)
+               (funcall problem 'warning (append at '("required")) "required: ignored: a boolean is false unless given")
+               (cl-remf input :required))
+              ((plist-member input :default)
+               (funcall problem 'warning (append at '("required")) "required: ignored: its default stands for it")
+               (cl-remf input :required))))
+      (and ok input))))
+
+(defun agent-workflow-input-value (input value)
+  "VALUE given for INPUT (a plist, read), as a run keeps it: a string.
+
+VALUE given for INPUT (a plist, read), as a run keeps it: a string; a
+boolean true or false.  VALUE a string (as typed), or as YAML or Lisp
+gives it (a number, t, :false, nil).  A user error saying why if INPUT
+doesn't take it: not a number, not one of its options (taken in any
+case), not matching its pattern."
+  (let ((shown (agent-workflow--shown value)))
+    (pcase (plist-get input :type)
+      ('boolean
+       (pcase (if (stringp value) (downcase (string-trim value)) value)
+         ((or 't "true" "yes" "y" "on" "1") "true")
+         ((or :false 'nil "false" "no" "n" "off" "0") "false")
+         (_ (agent-workflow--refuse "%s: true or false" shown))))
+      ('number
+       (cond ((numberp value) (number-to-string value))
+             ((and (stringp value) (string-match-p "\\`[-+]?[0-9]+\\(?:\\.[0-9]+\\)?\\'" (string-trim value)))
+              (string-trim value))
+             (t (agent-workflow--refuse "%s: a number" shown))))
+      (_
+       (let ((text (cond ((stringp value) value)
+                         ((numberp value) (number-to-string value))
+                         (t (agent-workflow--refuse "%s: text (quoted, if it reads as true, false or null)" shown))))
+             (options (plist-get input :options))
+             (pattern (plist-get input :pattern)))
+         (when options
+           (setq text (or (seq-find (lambda (option) (string-equal-ignore-case option (string-trim text))) options)
+                          (agent-workflow--refuse "%s: one of %s" text (string-join options ", ")))))
+         (when (and pattern (not (let ((case-fold-search nil)) (string-match-p pattern text))))
+           (agent-workflow--refuse "%s: doesn't match its pattern, %s" text pattern))
+         text)))))
+
+(defun agent-workflow-inputs-given (workflow given &optional dry)
+  "WORKFLOW's inputs (a plist, read), GIVEN the values given:
+\((NAME . VALUE)...), every one of its inputs in order, VALUE a string
+\(`agent-workflow-input-value'): the one given, else its default, else
+empty (a boolean false).  GIVEN an alist of a name and a value (a
+string, or as Lisp gives it); one empty or nil isn't given.  A user error,
+saying each, if a name isn't one of its inputs, a value isn't one its
+input takes, or a required input isn't given (DRY, a dry run's: empty)."
+  (let* ((inputs (plist-get workflow :inputs))
+         (unknown (seq-remove (lambda (name) (assoc name inputs)) (delete-dups (mapcar #'car given))))
+         (wrong nil)
+         (missing nil)
+         (filled
+          (mapcar (lambda (pair)
+                    (let* ((input (cdr pair))
+                           (value (cdr (assoc (car pair) given)))
+                           (value (if (and (stringp value) (string-empty-p value)) nil value)))
+                      (cons (car pair)
+                            (cond
+                             ((and (null value) (plist-member input :default)) (plist-get input :default))
+                             ((and (null value) (plist-get input :required) (not dry)) (push (car pair) missing) "")
+                             ((and (null value) (eq (plist-get input :type) 'boolean)) "false")
+                             ((null value) "")
+                             (t (condition-case err
+                                    (agent-workflow-input-value input value)
+                                  (user-error (push (format "%s %s" (car pair) (error-message-string err)) wrong)
+                                              "")))))))
+                  inputs))
+         (said (append (and unknown
+                            (list (if inputs
+                                      (format "no input %s (%s)" (string-join unknown ", ")
+                                              (string-join (mapcar #'car inputs) ", "))
+                                    (format "it takes no input (%s given)" (string-join unknown ", ")))))
+                       (nreverse wrong)
+                       (and missing (list (format "%s not given (required)" (string-join (nreverse missing) ", ")))))))
+    (when said
+      (agent-workflow--refuse "%s: %s" (plist-get workflow :name) (string-join said "; ")))
+    filled))
+
+(defun agent-workflow-input-lisp (workflow name value)
+  "VALUE (a string, as a run keeps it) of WORKFLOW's input NAME, as Lisp has it:
+a boolean t or nil, a number a number; empty, nil; else the string."
+  (let ((type (plist-get (cdr (assoc name (plist-get workflow :inputs))) :type)))
+    (cond ((eq type 'boolean) (equal value "true"))
+          ((or (null value) (string-empty-p value)) nil)
+          ((eq type 'number) (string-to-number value))
+          (t value))))
+
+(defun agent-workflow--inputs-said ()
+  "The inputs of the workflow read, as a problem lists them."
+  (if agent-workflow--reading-inputs
+      (string-join agent-workflow--reading-inputs ", ")
+    "it has none: inputs:"))
+
+(defun agent-workflow--inputs-named (text at key problem)
+  "Warn with PROBLEM of each (input \\='NAME) in TEXT (at AT, its KEY:)
+that isn't one of the inputs of the workflow read: nil."
+  (when (listp agent-workflow--reading-inputs)
+    (let ((start 0))
+      (while (string-match "(input[ \t\n]+'\\([a-z][a-z0-9-]*\\))" text start)
+        (let ((name (match-string 1 text)))
+          (setq start (match-end 0))
+          (unless (member name agent-workflow--reading-inputs)
+            (funcall problem 'warning at "%s: (input '%s): no such input (%s): nil" key name
+                     (agent-workflow--inputs-said))))))))
 
 ;; ====== A PROJECT'S WORKFLOWS ======
 

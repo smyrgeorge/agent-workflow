@@ -169,6 +169,12 @@ agent's session (PID, the command's, in one)."
           :started (vector (agent-workflow--run-reply run))
           :refused [])))
 
+(defun agent-workflow--request-inputs (payload)
+  "PAYLOAD's inputs ([{\"name\", \"value\"}...]) as an alist.
+Each a name and its value; one given twice, its last."
+  (reverse (mapcar (lambda (input) (cons (plist-get input :name) (plist-get input :value)))
+                   (append (plist-get payload :inputs) nil))))
+
 (defun agent-workflow--request-issues (directory payload)
   "Start runs on PAYLOAD's issues in DIRECTORY's project: the reply.
 See `agent-workflow--request-run'."
@@ -190,11 +196,14 @@ See `agent-workflow--request-run'."
                                issues)))
     (unless (or issues workflow)
       (agent-workflow--refuse "run: which issues? agent-workflow run ISSUE..., or a workflow with no ticket: agent-workflow run --workflow NAME"))
+    (when (and issues (agent-workflow--request-inputs payload))
+      (agent-workflow--refuse "run: --input only for a workflow with no ticket (run --workflow NAME --input NAME=VALUE)"))
     (pcase-let ((`(,started . ,more) (let ((inhibit-message t)
                                            (agent-workflow-from-shell t))
                                        (if issues
                                            (agent-workflow-run-ticket expanded workflow project)
-                                         (agent-workflow-run workflow project)))))
+                                         (agent-workflow-run workflow project
+                                                             (agent-workflow--request-inputs payload))))))
       (setq refused (append (nreverse refused) more))
       (list :ok (if started t :false)
             :error (if started :null (format "nothing started: %s"
@@ -206,13 +215,14 @@ See `agent-workflow--request-run'."
 
 (defun agent-workflow--run-reply (run)
   "RUN as a reply says it:
-its issue, workflow, number, state, what it waits for, its files
-\(log.txt, made if it's gone; its journal; its state.json)."
+its issue, workflow, number, state, what it waits for, its inputs, its
+files (log.txt, made if it's gone; its journal; its state.json)."
   (list :issue (agent-workflow-run-issue run)
         :workflow (plist-get (agent-workflow-run-workflow run) :name)
         :run (agent-workflow-run-n run)
         :state (symbol-name (agent-workflow-run-state run))
         :why (or (agent-workflow-run-why run) :null)
+        :inputs (agent-workflow--inputs-json (agent-workflow-run-inputs run))
         :log (agent-workflow-log-file run)
         :journal (expand-file-name "journal.jsonl" (agent-workflow-run-dir run))
         :state_file (expand-file-name "state.json" (agent-workflow-run-dir run))))
@@ -466,8 +476,10 @@ DIRECTORY's project): the reply."
          (result (agent-workflow--dry-run spec :info info :outcomes (funcall chosen (plist-get payload :outcomes))
                                          :exits (funcall chosen (plist-get payload :exits))
                                          :definitions (agent-workflow-agent-definitions project)
-                                         :project project)))
+                                         :project project
+                                         :inputs (agent-workflow--request-inputs payload))))
     (list :ok t
+          :inputs (agent-workflow--inputs-json (plist-get result :inputs))
           :waves (vconcat (mapcar #'vconcat (plist-get result :waves)))
           :end (cl-loop for (job . status) in (plist-get result :end)
                         append (list (intern (concat ":" job)) (symbol-name status)))

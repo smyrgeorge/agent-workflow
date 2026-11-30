@@ -5,7 +5,7 @@
 #
 #   agent-workflow run ISSUE... [--workflow NAME] [--detach] [--json]
 #   agent-workflow run --task TEXT|- [--workflow NAME] [--detach] [--json]
-#   agent-workflow run --workflow NAME [--detach] [--json]
+#   agent-workflow run --workflow NAME [--input NAME=VALUE]... [--detach] [--json]
 #                                runs started on the issues of the project's
 #                                tracker (an epic's id: its open issues),
 #                                each with NAME, else its own workflow; on
@@ -13,7 +13,9 @@
 #                                first line its title, the rest its
 #                                description; its id task-N); no issue:
 #                                NAME's own run (a workflow that doesn't
-#                                say ticket: true); their logs printed as they go (a
+#                                say ticket: true), given its inputs (--input,
+#                                once each; VALUE - from stdin; one not
+#                                given: its default); their logs printed as they go (a
 #                                line an event: time, issue, job, what
 #                                happened; what needs you says how to answer),
 #                                until they all end. Ctrl-C stops following,
@@ -21,8 +23,8 @@
 #                                journals' lines, each with its "issue".
 #                                --detach: the reply only -> {"ok": true when
 #                                one started, "started": [{"issue",
-#                                "workflow", "run", "state", "why", "log",
-#                                "journal", "state_file"}...], "refused":
+#                                "workflow", "run", "state", "why", "inputs",
+#                                "log", "journal", "state_file"}...], "refused":
 #                                [{"issue", "error"}...]}. Exit 0 all done, 1
 #                                one cancelled or failed (or none started)
 #   agent-workflow logs ISSUE [-f] [--json]
@@ -32,6 +34,7 @@
 #                                ISSUE's latest run, or every run of the
 #                                project not over -> {"ok": true, "runs":
 #                                [{"issue", "workflow", "run", "state", "why",
+#                                "inputs": [{"name", "value"}...],
 #                                "jobs": [{"name", "status", "outcome",
 #                                "round", "why"}...], "asking", "spent",
 #                                "budget", "log"...}...]}
@@ -88,13 +91,15 @@
 #                                stopped, interrupted -> {"ok": true, "paused"}
 #   agent-workflow unpause       on again -> {"ok": true, "paused": false}
 #   agent-workflow dry-run WORKFLOW [--issue ID] [--outcome JOB=OUT,OUT]...
-#                          [--exit JOB.N=CODE,CODE]...
+#                          [--exit JOB.N=CODE,CODE]... [--input NAME=VALUE]...
 #                                WORKFLOW walked, nothing run or changed: its
 #                                agents' outcomes a round each (none: done),
 #                                step N's exit codes a try each (none: 0), its
 #                                if: read from ID (none: one of its first
-#                                type) -> {"ok": true, "waves": [[lines]...],
-#                                "end": {job: status}, "stopped": why|null}
+#                                type) and its inputs (none: their defaults)
+#                                -> {"ok": true, "inputs": [{"name",
+#                                "value"}...], "waves": [[lines]...], "end":
+#                                {job: status}, "stopped": why|null}
 #   agent-workflow check [FILE]  this folder's project's workflows and
 #                                agents read anew and checked, or only FILE
 #                                (a workflow, .yml, or an agent, .md,
@@ -141,6 +146,17 @@ fail() {  # fail STATUS MESSAGE: the reply for an error, and exit
   exit "$1"
 }
 
+inputs=""
+add_input() {  # add_input NAME=VALUE: an input given (VALUE -: from stdin), into $inputs
+  case "$1" in
+    [a-z]*=*) ;;
+    *) fail 2 "--input $1: NAME=VALUE (- reads its value from stdin)" ;;
+  esac
+  local value=${1#*=}
+  [ "$value" = "-" ] && value=$(cat)
+  inputs="$inputs${inputs:+,}$(printf '{"name":%s,"value":%s}' "$(json_string "${1%%=*}")" "$(json_string "$value")")"
+}
+
 [ $# -eq 0 ] && { usage >&2; exit 2; }
 detach="" json="" follow=""
 case "$1" in -h|--help|help) usage; exit 0 ;; esac
@@ -169,18 +185,24 @@ case "$op" in
           if [ "$2" = "-" ]; then task=$(cat); else task=$2; fi
           have_task=1; shift 2 ;;
         --task=*) task=${1#--task=}; have_task=1; shift ;;
+        --input)
+          [ $# -lt 2 ] && fail 2 "--input: NAME=VALUE (- reads its value from stdin)"
+          add_input "$2"; shift 2 ;;
+        --input=*) add_input "${1#--input=}"; shift ;;
         --detach) detach=1; shift ;;
         --json) json=1; shift ;;
-        -*) fail 2 "run: unknown argument \"$1\"; agent-workflow run ISSUE... [--workflow NAME] [--detach] [--json], or run --task TEXT" ;;
+        -*) fail 2 "run: unknown argument \"$1\"; agent-workflow run ISSUE... [--workflow NAME] [--detach] [--json], run --task TEXT, or run --workflow NAME [--input NAME=VALUE]..." ;;
         *) issues="$issues${issues:+,}$(json_string "$1")"; shift ;;
       esac
     done
     [ -n "$have_task" ] && [ -n "$issues" ] && fail 2 "run: issues or --task, not both"
+    [ -n "$inputs" ] && { [ -n "$issues" ] || [ -n "$have_task" ]; } &&
+      fail 2 "run: --input only for a workflow with no ticket: run --workflow NAME --input NAME=VALUE"
     [ -z "$issues" ] && [ -z "$have_task" ] && [ -z "$workflow" ] && fail 2 "run: which issues? agent-workflow run ISSUE... [--workflow NAME], run --task TEXT (a task you describe), or run --workflow NAME (a workflow with no ticket)"
     if [ -n "$have_task" ]; then
       payload=$(printf '{"task":%s,"workflow":%s}' "$(json_string "$task")" "$(json_string "$workflow")")
     else
-      payload=$(printf '{"issues":[%s],"workflow":%s}' "$issues" "$(json_string "$workflow")")
+      payload=$(printf '{"issues":[%s],"workflow":%s,"inputs":[%s]}' "$issues" "$(json_string "$workflow")" "$inputs")
     fi ;;
   logs)
     issue=""
@@ -326,6 +348,10 @@ case "$op" in
     while [ $# -gt 0 ]; do
       case "$1" in
         --issue) [ $# -lt 2 ] && fail 2 "--issue: which?"; issue=$2; shift 2 ;;
+        --input)
+          [ $# -lt 2 ] && fail 2 "--input: NAME=VALUE (- reads its value from stdin)"
+          add_input "$2"; shift 2 ;;
+        --input=*) add_input "${1#--input=}"; shift ;;
         --outcome|--exit)
           [ $# -lt 2 ] && fail 2 "$1: JOB=A,B"
           case "$2" in *=*) ;; *) fail 2 "$1 $2: JOB=A,B" ;; esac
@@ -346,8 +372,8 @@ case "$op" in
         *) fail 2 "dry-run: unknown argument \"$1\"" ;;
       esac
     done
-    payload=$(printf '{"workflow":%s,"issue":%s,"outcomes":{%s},"exits":{%s}}' \
-                     "$(json_string "$workflow")" "$(json_string "$issue")" "$outcomes" "$exits") ;;
+    payload=$(printf '{"workflow":%s,"issue":%s,"outcomes":{%s},"exits":{%s},"inputs":[%s]}' \
+                     "$(json_string "$workflow")" "$(json_string "$issue")" "$outcomes" "$exits" "$inputs") ;;
   *)
     fail 2 "unknown operation \"$op\"; operations: run, done, back, confirm, approve, reject, answer, continue, cancel, pause, unpause, dry-run, check, logs, status" ;;
 esac

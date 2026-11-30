@@ -18,7 +18,7 @@ The project is the git repository of the folder it's run in: its main checkout, 
 ```sh
 agent-workflow run demo-a1b demo-c3d          # runs on these issues, each with its own workflow, followed
 agent-workflow run demo-epic --workflow quick --detach   # an epic's open issues, with quick: started only
-agent-workflow run --workflow release         # a workflow with no ticket: its own run
+agent-workflow run --workflow release --input version=1.4.0   # a workflow with no ticket: its own run, its inputs
 agent-workflow run --task - < task.md         # a run on a task you type (--task TEXT: its text given)
 agent-workflow logs demo-a1b -f               # its run's log, followed until it ends (--json: its journal)
 agent-workflow status                         # every run not over (status ISSUE: its latest)
@@ -37,7 +37,7 @@ agent-workflow check draft.yml                # one file: a workflow (.yml) or a
 |---|---|---|
 | `run` | `ISSUE... [--workflow NAME] [--detach] [--json]` | Starts runs on the issues, and follows them ([below](#run)) |
 | `run` | `--task TEXT\|- [--workflow NAME] [--detach] [--json]` | Starts a run on a task you type, and follows it |
-| `run` | `--workflow NAME [--detach] [--json]` | Starts the run of a workflow that takes no ticket |
+| `run` | `--workflow NAME [--input NAME=VALUE]... [--detach] [--json]` | Starts the run of a workflow that takes no ticket, given its inputs |
 | `logs` | `ISSUE [-f] [--json]` | Prints the issue's latest run's log; `-f`: followed until the run ends |
 | `status` | `[ISSUE]` | The issue's latest run, or every run of the project not over, as JSON |
 | `done` | `[OUTCOME] [NOTES\|-]` | From an agent of a run, in its session: its step is done |
@@ -50,7 +50,7 @@ agent-workflow check draft.yml                # one file: a workflow (.yml) or a
 | `cancel` | `ISSUE` | Cancels the issue's run: its agents stopped, its work kept |
 | `pause` | `[--now]` | Nothing new starts; `--now`: running steps stopped, interrupted |
 | `unpause` | | On again |
-| `dry-run` | `WORKFLOW [--issue ID] [--outcome JOB=OUT,OUT]... [--exit JOB.N=CODE,CODE]...` | Walks a workflow, nothing run or changed |
+| `dry-run` | `WORKFLOW [--issue ID] [--outcome JOB=OUT,OUT]... [--exit JOB.N=CODE,CODE]... [--input NAME=VALUE]...` | Walks a workflow, nothing run or changed |
 | `check` | `[FILE]` | Checks the project's workflows and agents, or one file |
 
 A NOTE or NOTES of `-` is read from stdin. `agent-workflow --help` prints the command's own summary.
@@ -76,7 +76,7 @@ The reply is JSON on stdout, errors included:
 ```sh
 agent-workflow run ISSUE... [--workflow NAME] [--detach] [--json]
 agent-workflow run --task TEXT|- [--workflow NAME] [--detach] [--json]
-agent-workflow run --workflow NAME [--detach] [--json]
+agent-workflow run --workflow NAME [--input NAME=VALUE]... [--detach] [--json]
 ```
 
 Starts a run on each issue of the project's tracker: an epic's id stands for its open issues. Each runs with
@@ -90,6 +90,15 @@ every issue is refused, saying to run on a task.
 and `-` reads it from stdin. It runs with `--workflow NAME`, else the one whose `for` has `task`. Its id is `task-N`,
 the project's next, and stands for the issue in `logs`, `status` and the others ([On a task](running.md#on-a-task)).
 Issues and `--task` don't go together.
+
+`--input NAME=VALUE` gives a workflow with no ticket one of its [inputs](workflows.md#inputs), once for each; a name
+given twice, its last. `--input NAME=-` reads its value from stdin. They're checked before anything starts: one it
+doesn't have, a value its input doesn't take, or a required one missing refuses the run, `"error": "nothing started:
+..."` saying each. One not given takes its default. `--input` on issues or a task is a wrong use (2).
+
+```sh
+agent-workflow run --workflow release --input version=1.4.0 --input kind=minor --detach
+```
 
 Without `--detach`, it prints its runs' logs as they go, until they all end, a line per event: the time, the issue,
 the job, and what happened. What needs you comes with the command that answers it. The issues refused, if any, are
@@ -110,7 +119,7 @@ With `--detach`, it prints the reply only, at once. An agent starting a run shou
 
 ```json
 {"ok": true,
- "started": [{"issue": "demo-a1b", "workflow": "feature", "run": 1, "state": "queued", "why": null,
+ "started": [{"issue": "demo-a1b", "workflow": "feature", "run": 1, "state": "queued", "why": null, "inputs": [],
               "log": "/home/you/src/demo/.agent-shell/agent-workflow/runs/demo-a1b/1/log.txt",
               "journal": "/home/you/src/demo/.agent-shell/agent-workflow/runs/demo-a1b/1/journal.jsonl",
               "state_file": "/home/you/src/demo/.agent-shell/agent-workflow/runs/demo-a1b/1/state.json"}],
@@ -124,8 +133,8 @@ On a task, `started` has its run and `refused` is empty. When it can't start, `o
 
 ```json
 {"ok": true,
- "started": [{"issue": "task-1", "workflow": "feature", "run": 1, "state": "queued", "why": null, "log": "...",
-              "journal": "...", "state_file": "..."}],
+ "started": [{"issue": "task-1", "workflow": "feature", "run": 1, "state": "queued", "why": null, "inputs": [],
+              "log": "...", "journal": "...", "state_file": "..."}],
  "refused": []}
 ```
 
@@ -151,7 +160,7 @@ The issue's latest run, or every run of the project not over:
 
 ```json
 {"ok": true, "runs": [{"issue": "demo-a1b", "workflow": "feature", "run": 1, "state": "waiting",
-  "why": "review: its result waits for your OK", "log": "...", "journal": "...", "state_file": "...",
+  "why": "review: its result waits for your OK", "inputs": [], "log": "...", "journal": "...", "state_file": "...",
   "jobs": [{"name": "build", "status": "done", "outcome": "done", "round": 1, "why": null}, ...],
   "asking": {"job": "review", "kind": "approve"},
   "where": {"worktree": "...", "branch": "feat/demo-a1b-lexer-escapes", "deleted": false,
@@ -164,6 +173,7 @@ The issue's latest run, or every run of the project not over:
 | Key | What |
 |---|---|
 | `state` | `queued`, `running`, `waiting` (for you, saying why), `done`, `cancelled`, `failed` |
+| `inputs` | What a workflow's own run was given, in its workflow's order, defaults filled in: `[{"name": "version", "value": "1.4.0"}, ...]`; empty on a ticket |
 | `jobs` | Each job's `status` (`pending`, `running`, `waiting`, `done`, `skipped`, `failed`, `cancelled`), `outcome`, `round` and `why` |
 | `asking` | What it asks, or null: `kind` is `approve`, `loop`, `retries`, `broke`, `interrupted`, `merge`, `protected`, `budget`, `closed`, `moved`; or `agent` (its agent asks in its session), with its `question` and `session` |
 | `where` | Where its work is: its `worktree` (null once gone), its `branch` (`deleted` once the run deleted it), the `base` it started from, what it merges `into`, its `own` commits, the base branch's commits it takes `with` it, its `uncommitted` changes, whether it's `merged`, and whether it works in your `checkout` |
@@ -276,11 +286,13 @@ agent-workflow unpause                        # -> {"ok": true, "paused": false}
 
 ```sh
 agent-workflow dry-run WORKFLOW [--issue ID] [--outcome JOB=OUT,OUT]... [--exit JOB.N=CODE,CODE]...
+                       [--input NAME=VALUE]...
 ```
 
 Walks WORKFLOW as a run would, nothing run or changed ([A dry run](running.md#a-dry-run)). `--outcome` gives a job's
-agent's outcome each round (none: `done`), `--exit` step N's exit code each try (none: 0), and `--issue` the issue its
-`if:` reads (none: one of the first type it's for).
+agent's outcome each round (none: `done`), `--exit` step N's exit code each try (none: 0), `--issue` the issue its
+`if:` reads (none: one of the first type it's for), and `--input` its [inputs](workflows.md#inputs) (none: their
+defaults; a required one, empty). The reply's `inputs` are those it read.
 
 ```sh
 agent-workflow dry-run quick --outcome review=changes,approved
@@ -288,6 +300,7 @@ agent-workflow dry-run quick --outcome review=changes,approved
 
 ```json
 {"ok": true,
+ "inputs": [],
  "waves": [["build: its agent (build) works", "build: done (done)"],
            ["review: its agent (review) works", "review: changes: build and every job after it again"],
            ["build: its agent (build) works, round 2", "build: done (done)"],

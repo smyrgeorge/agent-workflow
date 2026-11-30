@@ -274,4 +274,31 @@ grouped, the tickets each takes said (for its types; no ticket)."
     (should (string-search "for feature, task" (nth 2 (nth (seq-position names "feature") rows))))
     (should (equal (substring-no-properties (nth 1 (car rows))) "▶ "))))
 
+(ert-deftest agent-workflow-pick/inputs-asked ()
+  "M-x agent-workflow-run asks each of its workflow's inputs: a choice of
+its options and text with its default offered, a boolean y or n; asked
+again, saying why, while it isn't one its input takes or a required one
+is empty; one left empty, none given."
+  (let* ((inputs '(("version" :name "version" :type string :description "The version" :required t
+                    :pattern "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+                   ("kind" :name "kind" :type string :options ("patch" "minor") :default "patch")
+                   ("dry" :name "dry" :type boolean)
+                   ("notes" :name "notes" :type text)))
+         (answers (list "" "1.4" "1.4.0" "MINOR" ""))
+         (asked nil))
+    (cl-letf (((symbol-function 'read-string)
+               (lambda (prompt &rest _) (push prompt asked) (pop answers)))
+              ((symbol-function 'completing-read)
+               (lambda (prompt collection &rest _) (push (cons prompt collection) asked) (pop answers)))
+              ((symbol-function 'y-or-n-p) (lambda (prompt) (push prompt asked) t)))
+      (should (equal (mapcar (lambda (input) (agent-workflow--read-input (cdr input))) inputs)
+                     '("1.4.0" "minor" "true" "")))
+      (should (equal (nreverse asked)
+                     '("version (The version): "
+                       "[required] version (The version): "
+                       "[1.4: doesn't match its pattern, ^[0-9]+\\.[0-9]+\\.[0-9]+$] version (The version): "
+                       ("kind (default patch): " "patch" "minor")
+                       "dry? "
+                       "notes, C-q C-j a new line: "))))))
+
 ;;; agent-workflow-pick-tests.el ends here

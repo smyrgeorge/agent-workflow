@@ -100,7 +100,11 @@ nil for one the log leaves out.  KIND: what a wait asks
                                  (format " (%s)" name)
                                ""))))
     (pcase event
-      ("run-started" (format "started, with %s, by %s" (get :workflow) (or (get :by) "you")))
+      ("run-started" (format "started, with %s, by %s%s" (get :workflow) (or (get :by) "you")
+                             (if-let* ((inputs (get :inputs))
+                                       (inputs (agent-workflow--inputs-from-json inputs)))
+                                 (concat ", given " (agent-workflow--inputs-text inputs))
+                               "")))
       ("state" (and (equal (get :state) "queued") (get :why) (format "queued: %s" (get :why))))
       ("job-started" "started")
       ("job-skipped" (if (get :if) (format "skipped (if: %s)" (string-trim (format "%s" (get :if)))) "skipped"))

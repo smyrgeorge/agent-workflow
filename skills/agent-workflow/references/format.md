@@ -17,7 +17,37 @@ A workflow is `NAME.yml` (or `.yaml`): `NAME` a lowercase letter, then lowercase
 | `budget` | `cost` (dollars), `tokens`, `time` (`3h`, `90m`, `1h30m`) a run may spend | numbers above 0, a duration |
 | `max-rounds` | how many times a job may send the work back before the run asks | a whole number above 0 |
 | `branch` | its issue's branch once a run is done: `delete` (the default: once merged into the main branch, else kept, its log saying why) or `keep` | another value: an error |
+| `inputs` | what its run is given as it starts, in a workflow with no ticket: each a name, then its keys ([below](#inputs)) | in a workflow on a ticket: an error |
 | `jobs` | its jobs, each a name, then its keys | none: an error |
+
+## Inputs
+
+A workflow with no ticket takes inputs: its run's arguments, given as it starts (`M-x agent-workflow-run` asks each;
+`agent-workflow run --workflow NAME --input version=1.4.0`), all checked before anything starts.
+
+```yaml
+inputs:
+  version:
+    description: The version to release
+    required: true
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+  kind: {options: [patch, minor, major], default: patch}
+  dry: {type: boolean}
+  notes:                  # no keys: a text, optional
+```
+
+| Key | Value |
+|---|---|
+| `description` | what it is, shown where it's asked |
+| `type` | `string` (the default), `text` (several lines), `number`, `boolean` (`true`, `false`, `yes`, `no`...: false unless given) |
+| `options` | a string input's choices, two or more: its value one of them (taken in any case) |
+| `default` | its value when none is given; one its input takes |
+| `required` | `true`: a run isn't started without it (ignored with a `default`, or on a boolean) |
+| `pattern` | an Emacs regexp a string's or text's value must match (`string-match-p`: anchor it with `^`, `$`) |
+
+Read as `{inputs.NAME}` in prompts and agents, `(input 'NAME)` in `if:` and `elisp:` (a boolean `t` or `nil`, a number
+a number, empty `nil`), `INPUT_NAME` in its scripts' environment (`-` as `_`). One not given and with no default is
+empty. A dry run takes them too (`--input`), its `if:` reading them; one not given, its default.
 
 ## A job
 
@@ -64,10 +94,13 @@ agent's; a `kind` not one there is; an agent other than Claude Code in a workflo
 `if` that isn't one Lisp form; `elisp` that isn't Lisp; a variable that isn't one; `jobs.X.notes` of no job; an
 outcome's `rerun` naming no job; a number, duration or `true`/`false` that isn't one; an `ask` without two options or
 more, or two the same label; `options`, `multiple` or `note` on a step not an `ask`; an option's `outcome` not `done`
-nor one of its job's `outcomes`, or with `multiple: true`.
+nor one of its job's `outcomes`, or with `multiple: true`; `inputs` in a workflow on a ticket; an input's name that
+isn't one, a `type` not one there is, `options` (fewer than two, or two the same) or `pattern` (not a regexp) on an
+input not a string's, a `default` its input doesn't take; `{inputs.X}` of no input.
 
 A warning keeps it: an unknown key; a `for` type the project's tracker doesn't list; a `for` with no `ticket: true`;
 `{jobs.X.notes}` of a job not before it (empty then); `retries`, `retry-from` or `on-fail` on an agent step (or an
 `ask`, with `timeout` and `approve`); a `model`
 or `effort` not one there is, or on an agent step after its job's first (its session goes on, as it started); no
-description; a `run:` of a file outside `.agent-workflow/`.
+description; a `run:` of a file outside `.agent-workflow/`; `required` with a `default` or on a boolean; `(input 'X)`
+in an `if` or `elisp` of no input (nil then).

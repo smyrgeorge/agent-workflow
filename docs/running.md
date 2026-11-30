@@ -15,6 +15,7 @@ whichever way they were started, and keeps each one's journal.
 | `M-x agent-workflow-toggle-sidebar` | Show or hide the runs under treemacs ([Under treemacs](#under-treemacs)) |
 | `agent-workflow run ISSUE...` | Start runs from the shell, each issue with its own workflow (`--workflow NAME`: with that one) |
 | `agent-workflow run --task TEXT` | Start a run on a task from the shell (`-`: its text from stdin) |
+| `agent-workflow run --workflow NAME` | Start a workflow's own run from the shell, with no ticket (`--input NAME=VALUE`: its inputs) |
 
 ```sh
 agent-workflow run demo-a1b demo-c3d           # each with its own workflow
@@ -67,7 +68,13 @@ those for `task` first. From the shell: `agent-workflow run --task TEXT`, `-` re
 ### Without a ticket
 
 `M-x agent-workflow-run` starts a workflow that takes no ticket (one that doesn't say `ticket: true`). It asks which, in rows as an
-issue's workflow is asked, each marked ▶. From the shell: `agent-workflow run --workflow NAME`.
+issue's workflow is asked, each marked ▶, then each of its [inputs](workflows.md#inputs), if it has some. From the
+shell: `agent-workflow run --workflow NAME`, its inputs given with `--input NAME=VALUE`, once each.
+
+```sh
+agent-workflow run --workflow release --input version=1.4.0 --input kind=minor
+agent-workflow run --workflow release --input version=1.4.0 --input notes=- < notes.md
+```
 
 - The run is named by its workflow and its number: `release · run 3`. The workflow's name stands where an issue's id
   would: in its folder, its worktree, its log, and `logs NAME`, `status NAME`.
@@ -75,6 +82,9 @@ issue's workflow is asked, each marked ▶. From the shell: `agent-workflow run 
 - It uses no issue: nothing is written in a tracker, and its merge closes nothing.
 - A workflow has one run at a time. If its last run's worktree is still there (cancelled, failed), it's removed first,
   and its branch kept. If that worktree has uncommitted changes, the new run is refused, and nothing is lost.
+- Its inputs are checked before anything starts: one it doesn't have, a value its input doesn't take, or a required
+  one missing refuses the run, each said (`release: version 1.4: doesn't match its pattern, ^[0-9]+\.[0-9]+\.[0-9]+$`).
+  One not given takes its default. The run keeps them, and its pane says them at its top.
 
 ## How its jobs run
 
@@ -201,6 +211,8 @@ demo-a1b: Lexer escapes
 
 From the top:
 
+- **Its title**, over the tiles: its issue's title, for a run on a ticket; what its run was given, for a workflow's own
+  run with [inputs](workflows.md#inputs) (`Inputs: version 1.4.0 · kind minor`).
 - **Tiles:**
   - **State**, coloured by it: ● running, ◆ needs you, ○ queued, ✓ done, ✗ cancelled, ✗ failed. What it's at, what it
     waits for and why it ended are further down: its jobs' box (what it asks you), its Log.
@@ -500,9 +512,9 @@ the job's place: the issue's worktree, or a reading job's snapshot.
 
 - A single line naming a file of `.agent-workflow/` runs your checkout's copy of it, never the branch's. So an agent
   can't change the check it's run against.
-- Its environment has `ISSUE`, `BRANCH`, `MAIN` (your checkout), `MAIN_BRANCH`, `WORKTREE`, `JOB`, `ROUND` and `TRY`.
-  On your tracker's issue, it has the tracker's variables too (its `:environment`:
-  [Issue trackers](trackers.md#what-an-agent-is-told-and-given)).
+- Its environment has `ISSUE`, `BRANCH`, `MAIN` (your checkout), `MAIN_BRANCH`, `WORKTREE`, `JOB`, `ROUND` and `TRY`,
+  and its run's [inputs](workflows.md#inputs), `INPUT_NAME` each. On your tracker's issue, it has the tracker's
+  variables too (its `:environment`: [Issue trackers](trackers.md#what-an-agent-is-told-and-given)).
 - It may run for its `timeout`, else `agent-workflow-script-timeout` (30 minutes).
 - Its output is kept in the run's `logs/`.
 
@@ -620,7 +632,7 @@ operation: [The command line](command-line.md).
 | Where | What |
 |---|---|
 | `.agent-shell/agent-workflow/runs/ISSUE/N/journal.jsonl` | Every event of the issue's run N, one JSON line each, as it happens |
-| `state.json` beside it | The run as it stands, made again from the journal |
+| `state.json` beside it | The run as it stands, made again from the journal: its inputs too |
 | `workflow.yml` beside it | The workflow as the run started |
 | `log.txt` beside it | The journal as lines to read. If it's gone, it's made again from the journal |
 | `logs/` beside it | The scripts' output |
@@ -678,7 +690,9 @@ branch, issue or session. It walks the workflow as a run would, wave by wave.
 - An ask step's answer is chosen the same way, a round each: an option's label (any case) or its outcome
   (`verdict=changes`). Without a choice, it's its first option.
 - An `if` reads the issue you give (`--issue ID`, your tracker's), or else an issue of the first type the workflow is
-  for.
+  for. A workflow with [inputs](workflows.md#inputs): its `if` reads those you give (`--input NAME=VALUE`; asked in
+  one line in Emacs, `version=1.4.0 dry=true`), each one not given its default. A required one not given is empty, not
+  refused.
 - A project's workflow you don't trust yet has its `if` not evaluated: each is taken as true, and it says so.
 
 ```sh

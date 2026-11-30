@@ -91,3 +91,34 @@ jobs:
     with: {suite: make test}
     on-fail: build
 ```
+
+## A release, given its version
+
+No ticket: the run is given its inputs as it starts (`agent-workflow run --workflow release --input version=1.4.0`,
+or asked in `M-x agent-workflow-run`), checked before anything starts ([format.md](format.md#inputs)).
+
+```yaml
+name: release
+description: A release, its version given as it starts, its changelog written, tagged unless it's a dry run.
+inputs:
+  version:
+    description: The version to release
+    required: true
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+  kind:
+    options: [patch, minor, major]
+    default: patch
+  dry:
+    type: boolean
+jobs:
+  changelog:
+    agent: docs
+    prompt: |
+      Write the changelog of {inputs.version}, a {inputs.kind} release, from the commits since the last tag.
+  tag:
+    needs: changelog
+    if: (not (input 'dry))
+    run: .agent-workflow/scripts/tag.sh
+```
+
+`tag.sh` reads `INPUT_VERSION` from its environment.

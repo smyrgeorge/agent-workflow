@@ -254,7 +254,7 @@ jobs:
              ("description: x\njobs:\n  a:\n    run: x\n    outcomes:\n      changes: again\n"
               (error 6 "changes again: continue, or rerun JOB"))
              ("description: x\njobs:\n  a:\n    agent: build\n    prompt: Do {issue.nope}\n"
-              (error 5 "prompt: {issue.nope} isn't a variable ({issue}, {issue.title}, {issue.description}, {issue.acceptance}, {issue.notes}, {branch}, {main}, {main-branch}, {worktree}, {project}, {diff.stat}, {output}, {note}, {round}, {try}, {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer})"))
+              (error 5 "prompt: {issue.nope} isn't a variable ({issue}, {issue.title}, {issue.description}, {issue.acceptance}, {issue.notes}, {branch}, {main}, {main-branch}, {worktree}, {project}, {diff.stat}, {output}, {note}, {round}, {try}, {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer}, {inputs.NAME})"))
              ("description: x\njobs:\n  a:\n    agent: build\n    prompt: As {jobs.b.notes}\n"
               (error 5 "prompt: {jobs.b.notes}: no such job (a)"))
              ("description: x\njobs:\n  a:\n    run: x\n    timeout: soon\n"
@@ -734,6 +734,134 @@ jobs:
     (should-not workflow)
     (should (equal (agent-workflow-test-awf--said problems) '((error 2 "ticket maybe: true or false"))))))
 
+(ert-deftest agent-workflow-files/inputs ()
+  "A workflow's inputs read: each its type (string by default), options,
+default (as a run keeps it, a string), required, pattern; none of its keys
+(version:) a string. Its problems at their lines: in one on a ticket, a
+name, a type, options and pattern on another type, a default its input
+doesn't take, {inputs.X} of no input (errors); required with a default or
+on a boolean, (input \\='X) of no input (warnings). {inputs.NAME} a
+variable, empty where it isn't given."
+  (pcase-let ((`(,workflow . ,problems) (agent-workflow-test-awf--workflow "description: x
+inputs:
+  version:
+    description: The version
+    required: true
+    pattern: '^[0-9.]+$'
+  kind:
+    options: [patch, Minor, 2]
+    default: minor
+  dry: {type: boolean, default: false}
+  count: {type: number, default: 3}
+  notes:
+jobs:
+  a:
+    agent: build
+    prompt: '{inputs.version} {inputs.kind}'
+    if: (and (input 'dry) (input 'count))
+" '("build"))))
+    (should-not problems)
+    (should (equal (plist-get workflow :inputs)
+                   '(("version" :name "version" :type string :description "The version" :required t :pattern "^[0-9.]+$")
+                     ("kind" :name "kind" :type string :options ("patch" "Minor" "2") :default "Minor")
+                     ("dry" :name "dry" :type boolean :default "false")
+                     ("count" :name "count" :type number :default "3")
+                     ("notes" :name "notes" :type string)))))
+  (pcase-let ((`(,workflow . ,problems) (agent-workflow-test-awf--workflow "description: x
+ticket: true
+inputs:
+  Version: {}
+  kind: {type: list}
+  dry: {type: boolean, options: [a, b], required: true}
+  count: {type: number, default: three, pattern: '[0-9]'}
+  size: {options: [s, S]}
+  name: {default: bob, required: true, pattern: '^[a-z]+$', color: red}
+  tag: {pattern: '[a-'}
+jobs:
+  a:
+    agent: build
+    prompt: '{inputs.version}'
+    if: (input 'nope)
+" '("build"))))
+    (should-not workflow)
+    (should (equal (agent-workflow-test-awf--said problems)
+                   '((error 3 "inputs: only in a workflow with no ticket (on a ticket, its issue says what to do)")
+                     (error 4 "input Version: a lowercase letter, then lowercase letters, digits or -")
+                     (error 5 "type list: one of string, text, number, boolean")
+                     (error 6 "options: only for a string input (type: boolean)")
+                     (warning 6 "required: ignored: a boolean is false unless given")
+                     (error 7 "pattern: only for a string or text input (type: number)")
+                     (error 8 "options: each its own (s, S)")
+                     (warning 9 "unknown key color: ignored (description, type, options, default, required, pattern)")
+                     (warning 9 "required: ignored: its default stands for it")
+                     (error 10 "pattern [a-: an Emacs regexp (as ^[0-9]+\\.[0-9]+$)")
+                     (error 14 "prompt: {inputs.version}: no such input (Version, kind, dry, count, size, name, tag)")
+                     (warning 15 "if: (input 'nope): no such input (Version, kind, dry, count, size, name, tag): nil")))))
+  ;; A default its input doesn't take; an input in a workflow with none.
+  (pcase-let ((`(,_ . ,problems) (agent-workflow-test-awf--workflow "description: x
+inputs:
+  count: {type: number, default: three}
+  kind: {options: [a, b], default: c}
+  version: {pattern: '^[0-9]+$', default: x1}
+jobs:
+  a:
+    run: x
+")))
+    (should (equal (agent-workflow-test-awf--said problems)
+                   '((error 3 "default: three: a number")
+                     (error 4 "default: c: one of a, b")
+                     (error 5 "default: x1: doesn't match its pattern, ^[0-9]+$")))))
+  (should (equal (agent-workflow-test-awf--said
+                  (cdr (agent-workflow-test-awf--workflow
+                        "description: x\njobs:\n  a:\n    agent: build\n    prompt: '{inputs.x}'\n" '("build"))))
+                 '((error 5 "prompt: {inputs.x}: no such input (it has none: inputs:)"))))
+  ;; A variable; filled in, empty where it isn't given (an agent's file
+  ;; naming one its run's workflow hasn't).
+  (should (agent-workflow-variable-p "inputs.version"))
+  (should-not (agent-workflow-variable-p "inputs.Version"))
+  (should (equal (agent-workflow-fill "{inputs.a}/{inputs.b}/{nope}" '(("inputs.a" . "1"))) "1//{nope}"))
+  (should (equal (cdr (agent-workflow-test-awf--definition
+                       "---\ndescription: x\n---\nRelease {inputs.version}.\n"))
+                 nil)))
+
+(ert-deftest agent-workflow-files/inputs-given ()
+  "The values given a workflow's inputs: each as its input takes it (a
+boolean true or false, an option as written, in any case), a default
+standing for one not given, empty otherwise; refused, each said: a name
+not its input's, a value its input doesn't take, a required one not given
+\(a dry run's: empty). As Lisp reads them: (input \\='NAME)."
+  (let ((workflow (car (agent-workflow-test-awf--workflow "description: x
+inputs:
+  version: {required: true, pattern: '^[0-9.]+$'}
+  kind: {options: [patch, minor], default: patch}
+  dry: {type: boolean}
+  count: {type: number}
+  notes: {type: text}
+jobs:
+  a:
+    run: x
+" nil "rel.yml"))))
+    (should (equal (agent-workflow-inputs-given workflow '(("version" . "1.4.0") ("kind" . "MINOR") ("dry" . "Yes")
+                                                           ("count" . " 12 ") ("notes" . "a\nb")))
+                   '(("version" . "1.4.0") ("kind" . "minor") ("dry" . "true") ("count" . "12") ("notes" . "a\nb"))))
+    (should (equal (agent-workflow-inputs-given workflow '(("version" . "2") ("kind" . "") ("dry" . :false)))
+                   '(("version" . "2") ("kind" . "patch") ("dry" . "false") ("count" . "") ("notes" . ""))))
+    (should (equal (cadr (should-error (agent-workflow-inputs-given
+                                        workflow '(("nope" . "1") ("dry" . "maybe") ("count" . "1e3")))
+                                       :type 'user-error))
+                   "rel: no input nope (version, kind, dry, count, notes); dry maybe: true or false; count 1e3: a number; version not given (required)"))
+    (should (equal (cdr (assoc "version" (agent-workflow-inputs-given workflow nil t))) ""))
+    (should (equal (cadr (should-error (agent-workflow-inputs-given '(:name "solo") '(("a" . "1"))) :type 'user-error))
+                   "solo: it takes no input (a given)"))
+    (should (equal (agent-workflow-inputs-given '(:name "solo") nil) nil))
+    (should (eq (agent-workflow-input-lisp workflow "dry" "true") t))
+    (should-not (agent-workflow-input-lisp workflow "dry" "false"))
+    (should (= (agent-workflow-input-lisp workflow "count" "12") 12))
+    (should-not (agent-workflow-input-lisp workflow "count" ""))
+    (should (equal (agent-workflow-input-lisp workflow "version" "1.4.0") "1.4.0"))
+    (should-not (agent-workflow-input-lisp workflow "notes" ""))
+    (should (equal (agent-workflow-input-variable "dry-run") "INPUT_DRY_RUN"))))
+
 (ert-deftest agent-workflow-files/runs-in ()
   "runs-in: checkout read (:checkout); worktree, or none: its own; another
 value an error. In your checkout: uses: merge an error, branch: a warning."
@@ -895,9 +1023,9 @@ Build it on {branch}.
                    (error 3 "mode yolo: not one of default, acceptEdits, plan, auto, dontAsk, bypassPermissions"))
                   ("---\ndescription: x\ntools: Read(\n---\nx\n" (error 3 "tools Read(: not a tool, Tool or Tool(pattern)"))
                   ("---\ndescription: x\ntools: Bash(cd {home}:*)\n---\nx\n"
-                   (error 3 "tools Bash(cd {home}:*): {home} isn't a variable ({issue}, {issue.title}, {issue.description}, {issue.acceptance}, {issue.notes}, {branch}, {main}, {main-branch}, {worktree}, {project}, {diff.stat}, {output}, {note}, {round}, {try}, {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer})"))
+                   (error 3 "tools Bash(cd {home}:*): {home} isn't a variable ({issue}, {issue.title}, {issue.description}, {issue.acceptance}, {issue.notes}, {branch}, {main}, {main-branch}, {worktree}, {project}, {diff.stat}, {output}, {note}, {round}, {try}, {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer}, {inputs.NAME})"))
                   ("---\ndescription: x\n---\nWork on {ticket}.\n"
-                   (error 4 "{ticket} isn't a variable ({issue}, {issue.title}, {issue.description}, {issue.acceptance}, {issue.notes}, {branch}, {main}, {main-branch}, {worktree}, {project}, {diff.stat}, {output}, {note}, {round}, {try}, {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer})"))
+                   (error 4 "{ticket} isn't a variable ({issue}, {issue.title}, {issue.description}, {issue.acceptance}, {issue.notes}, {branch}, {main}, {main-branch}, {worktree}, {project}, {diff.stat}, {output}, {note}, {round}, {try}, {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer}, {inputs.NAME})"))
                   ("---\nname: other\ndescription: x\n---\nx\n" (error 2 "its name is other, its file's build: they must agree"))
                   ("---\ndescription: x\ncolour: pink\n---\nx\n"
                    (error 3 "colour pink: not one of blue, magenta, green, yellow, cyan, red, white, black"))))
@@ -1122,13 +1250,29 @@ OUTPUT). Asynchronously: this Emacs, its server, answers it meanwhile."
 
 (ert-deftest agent-workflow-files/the-script ()
   "bin/agent-workflow check through Emacs's server: 0 without errors, 1
-with; a file of its folder alone; wrong uses: 2, without Emacs."
+with; a file of its folder alone; wrong uses: 2, without Emacs (an
+--input not NAME=VALUE, or on issues). A dry run given --input."
   (let ((starters (agent-workflow-test-awf--dir "script-starters"))
         (project (agent-workflow-test-awf--project "script")))
     (agent-workflow-test-awf--file starters "agents/build.md" agent-workflow-test-awf--definition-text)
+    (agent-workflow-test-awf--file starters "workflows/rel.yml" "description: x
+inputs:
+  kind: {options: [patch, minor], default: patch}
+  dry: {type: boolean}
+jobs:
+  skip:
+    if: (input 'dry)
+    run: x
+")
     (agent-workflow-test-awf--with-starters starters
       (let ((default-directory project))
         (should (equal (car (agent-workflow-test-awf--run)) 2))
+        (should (equal (agent-workflow-test-awf--run "run" "--workflow" "rel" "--input" "dry")
+                       '(2 . "{\"ok\":false,\"error\":\"--input dry: NAME=VALUE (- reads its value from stdin)\"}")))
+        (should (equal (agent-workflow-test-awf--run "run" "demo-1" "--input=dry=true")
+                       '(2 . "{\"ok\":false,\"error\":\"run: --input only for a workflow with no ticket: run --workflow NAME --input NAME=VALUE\"}")))
+        (should (equal (agent-workflow-test-awf--run "dry-run" "rel" "--input")
+                       '(2 . "{\"ok\":false,\"error\":\"--input: NAME=VALUE (- reads its value from stdin)\"}")))
         (should (equal (agent-workflow-test-awf--run "check" "a" "b")
                        '(2 . "{\"ok\":false,\"error\":\"check: unknown argument \\\"b\\\"; agent-workflow check [FILE]\"}")))
         (should (equal (agent-workflow-test-awf--run "confirm" "demo-1" "nope")
@@ -1146,6 +1290,11 @@ with; a file of its folder alone; wrong uses: 2, without Emacs."
             (should (= (car run) 0))
             (should (equal (plist-get (json-parse-string (cdr run) :object-type 'plist :array-type 'list) :agents)
                            '("build"))))
+          (let ((run (agent-workflow-test-awf--run "dry-run" "rel" "--input" "dry=yes" "--input=kind=MINOR")))
+            (should (= (car run) 0))
+            (let ((reply (json-parse-string (cdr run) :object-type 'plist :array-type 'list)))
+              (should (equal (plist-get reply :inputs) '((:name "kind" :value "minor") (:name "dry" :value "true"))))
+              (should (equal (plist-get (plist-get reply :end) :skip) "done"))))
           (agent-workflow-test-awf--file project "w.yml" "description: x\njobs:\n  a:\n    agent: who\n")
           (let ((run (agent-workflow-test-awf--run "check" "w.yml")))
             (should (= (car run) 1))

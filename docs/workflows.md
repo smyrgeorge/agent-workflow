@@ -101,6 +101,7 @@ A workflow's keys:
 | `budget` | What a run may spend: `cost` (dollars), `tokens`, `time` (`3h`, `90m`, `1h30m`) | Numbers above 0, a duration |
 | `max-rounds` | How many times a job may send the work back before the run asks you | A whole number above 0 |
 | `branch` | The issue's branch once a run is done: `delete` (the default, once its work is in the main branch) or `keep` | Another value: an error |
+| `inputs` | What its run is given as it starts, in a workflow with no ticket ([below](#inputs)) | In a workflow on a ticket: an error |
 | `jobs` | Its jobs, each its name, then its keys | None: an error |
 
 The types are your tracker's. One it doesn't list is warned about, if it lists them (its `:types`:
@@ -170,6 +171,7 @@ only reads it, and a dry run of a project you don't trust takes it as true.
 | `(job-outcome 'review)` | What a job said: `"approved"`, `"changes"`, `"done"`; nil before it |
 | `(job-status 'build)` | `done`, `skipped`, `running`, `pending`... |
 | `(job-answer 'scope)` | What you picked of a job's [ask step](#ask-steps)'s options, a list: `("The lexer")`; nil before it |
+| `(input 'version)` | What its run was given for an [input](#inputs): a string; a boolean `t` or `nil`; a number a number; empty, `nil` |
 
 ```yaml
 if: (member "security" (issue-labels))
@@ -382,6 +384,7 @@ shell-quoted.
 | `{diff.stat}` | The branch's changes against the main branch |
 | `{jobs.JOB.outcome}`, `{jobs.JOB.notes}` | What an earlier job said (JOB one of the workflow's) |
 | `{jobs.JOB.answer}` | What you picked of its [ask step](#ask-steps)'s options, with commas between |
+| `{inputs.NAME}` | What its run was given for the [input](#inputs) NAME; empty if nothing was |
 | `{output}` | A failing script's output |
 | `{note}` | Your note, when you send the work back or answer |
 | `{round}`, `{try}` | Which round, which try |
@@ -429,6 +432,75 @@ NAME`.
   serves too.
 - A workflow has one run at a time ([Without a ticket](running.md#without-a-ticket)).
 - `{issue.title}` and the other issue variables are empty: a prompt naming them is warned about.
+- It can take [inputs](#inputs): what you give its run as it starts.
+
+## Inputs
+
+A workflow with no ticket takes **inputs**: its run's arguments, given as it starts. A release takes its version:
+
+```yaml
+name: release
+description: A release, its changelog written, tagged unless it's a dry run.
+inputs:
+  version:
+    description: The version to release
+    required: true
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+  kind:
+    description: What it bumps
+    options: [patch, minor, major]
+    default: patch
+  notes:
+    description: Anything the agents should know
+    type: text
+  dry:
+    type: boolean
+jobs:
+  changelog:
+    agent: docs
+    prompt: |
+      Write the changelog of {inputs.version}, a {inputs.kind} release.
+      {inputs.notes}
+  tag:
+    needs: changelog
+    if: (not (input 'dry))
+    run: .agent-workflow/scripts/tag.sh
+```
+
+Each input is a name (a lowercase letter, then lowercase letters, digits or `-`), then its keys, or none (`notes:`
+alone is an optional text):
+
+| Key | What |
+|---|---|
+| `description` | What it is, said where it's asked |
+| `type` | `string` (the default), `text` (several lines), `number`, or `boolean` |
+| `options` | A string input's choices, two or more: its value is one of them, taken in any case and kept as written |
+| `default` | Its value when none is given. One its input takes |
+| `required` | `true`: a run isn't started without it. Ignored with a `default`, or on a boolean |
+| `pattern` | An Emacs regexp a string's or text's value must match (`string-match-p`, case counting: anchor it with `^` and `$`) |
+
+They're given as the run starts:
+
+- `M-x agent-workflow-run` asks each in turn, once you've picked the workflow: a choice of its options, a boolean as
+  y or n, text with its default offered (`C-q C-j` for a new line in a text). A value it doesn't take is asked again,
+  saying why.
+- From the shell, `--input NAME=VALUE`, once for each: `agent-workflow run --workflow release --input version=1.4.0
+  --input kind=minor`. `--input notes=-` reads its value from stdin.
+- From Lisp, `:inputs` ([Emacs Lisp interface](lisp.md#starting-them)).
+
+They're all checked before anything starts: an input it doesn't have, a value its input doesn't take (a boolean is
+`true` or `false`, `yes` or `no`; a number is digits), or a required one missing refuses the run, each said. An input
+not given takes its default, else is empty (a boolean, `false`).
+
+The run keeps them (its `state.json`, and its journal's first event). Its log's first line says them, and its pane at
+its top, over its tiles (`Inputs: version 1.4.0 · kind minor · dry false`). They're read:
+
+- As `{inputs.NAME}` in prompts and agents ([Variables](#variables)). An agent's file naming one its run's workflow
+  doesn't have gets it empty.
+- As `(input 'NAME)` in `if:` and `elisp:`: a boolean `t` or `nil`, a number a number, empty `nil`.
+- As `INPUT_NAME` in its scripts' environment, `-` as `_` (`INPUT_DRY_RUN` for `dry-run`).
+
+A [dry run](running.md#a-dry-run) takes them too, and its `if:` reads them; one not given, its default.
 
 ## In your checkout
 
@@ -521,6 +593,9 @@ Errors:
 - A variable that isn't one; `jobs.X...` of no job; an outcome's `rerun` naming no job.
 - A number, duration or `true`/`false` that isn't one; `branch` neither `delete` nor `keep`; `ticket` neither `true`
   nor `false`; `runs-in` neither `worktree` nor `checkout`.
+- `inputs` in a workflow on a ticket; an input's name that isn't one; a `type` that isn't one; `options` (fewer than
+  two, or two the same) or `pattern` (not a regexp) on an input that isn't a string's; a `default` its input doesn't
+  take; `{inputs.X}` of no input.
 
 Warnings:
 
@@ -531,5 +606,6 @@ Warnings:
   on an `ask` step.
 - A `model` or `effort` that isn't one there is; `kind`, `model` or `effort` on an agent step after its job's first.
 - A `run:` of a file outside `.agent-workflow/`; `branch:` in a workflow that runs in your checkout.
+- `required` with a `default`, or on a boolean; `(input 'X)` in an `if` or `elisp` of no input (nil then).
 
 Neither `if` nor `elisp` is run to check them.

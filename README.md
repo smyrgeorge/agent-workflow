@@ -36,7 +36,7 @@ tools, rules and instructions a Markdown file. Emacs is the engine. Each run has
 - **Your issue tracker**: runs on its issues and epics, in priority order, waiting for their blockers. A run moves its
   issue and writes what each job said on it. A tracker is a few functions you add ([Issue trackers](docs/trackers.md)).
 - **Tasks**: a run on a task you type, in any project, kept in its run. Workflows that take no ticket need no tracker
-  either.
+  either, and take inputs as they start: a release, its version (`--input version=1.4.0`), checked before it starts.
 - **Driven from the shell** with one command, `bin/agent-workflow` (JSON replies): for you, your scripts, and the agents.
 - **Safe by default**: a project's own workflows run only once you trust the project, and agents are denied editing
   what runs them.

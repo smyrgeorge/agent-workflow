@@ -998,6 +998,111 @@ jobs:
             (agent-workflow--cancel next)))
         (should-not called)))))
 
+(ert-deftest agent-workflow-steps/a-run-with-inputs ()
+  "A workflow with no ticket given its inputs: refused, nothing started,
+when one is missing, wrong or not its own; checked, their defaults filled
+in: {inputs.NAME} in its prompts, INPUT_NAME in its scripts, (input
+\\='NAME) in its if: and elisp:; said in its pane's header, journaled, kept
+in state.json, read back; in status. From the shell: --input (the last
+of a name), refused on issues; a dry run's if: reading them."
+  (agent-workflow-test-awr "inputs"
+    (let ((env (agent-workflow-test-tmp-file "awr-inputs-env.txt")))
+      (ignore-errors (delete-file env))
+      (write-region (format "description: x
+inputs:
+  version:
+    required: true
+    pattern: '^[0-9]+\\.[0-9]+\\.[0-9]+$'
+  kind:
+    options: [patch, minor, major]
+    default: patch
+  dry:
+    type: boolean
+  notes:
+    type: text
+jobs:
+  check:
+    run: printf '%%s|%%s|%%s' \"$INPUT_VERSION\" \"$INPUT_KIND\" \"$INPUT_DRY\" > %s
+  build:
+    needs: check
+    agent: build
+    prompt: \"Release {inputs.version} ({inputs.kind}).{inputs.notes}\"
+  skip:
+    needs: check
+    if: (input 'dry)
+    run: echo skipped
+  minor:
+    needs: check
+    if: (equal (input 'kind) \"minor\")
+    elisp: (unless (equal (input 'version) \"1.4.0\") (signal 'agent-workflow-fail '(\"wrong\")))
+" (shell-quote-argument env))
+                    nil (expand-file-name ".agent-workflow/workflows/rel.yml" project))
+      (let ((agent-workflow-from-shell t))
+        ;; Refused before anything starts.
+        (dolist (case '((nil "rel: version not given (required)")
+                        ((("version" . "1.4") ("kind" . "huge"))
+                         "rel: version 1.4: doesn't match its pattern, ^[0-9]+\\.[0-9]+\\.[0-9]+$; kind huge: one of patch, minor, major")
+                        ((("version" . "1.4.0") ("nope" . "1")) "rel: no input nope (version, kind, dry, notes)")))
+          (should (equal (cdr (car (cdr (agent-workflow-run "rel" project (car case))))) (cadr case))))
+        (should-not (agent-workflow-runs-of project))
+        (let ((run (car (car (agent-workflow-run "rel" project '(("version" . "1.4.0") ("kind" . "MINOR")))))))
+          (should (equal (agent-workflow-run-inputs run)
+                         '(("version" . "1.4.0") ("kind" . "minor") ("dry" . "false") ("notes" . ""))))
+          (should (agent-workflow-test-awr--wait (lambda () (file-exists-p env))))
+          (should (equal (with-temp-buffer (insert-file-contents env) (buffer-string)) "1.4.0|minor|false"))
+          (should (agent-workflow-test-awr--wait
+                   (lambda () (member "Release 1.4.0 (minor)." (agent-workflow-test-awr--prompts "inputs")))))
+          (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-test-awr--job run "skip") 'skipped))))
+          (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-test-awr--job run "minor") 'done))))
+          (should (equal (plist-get (agent-workflow--pane-header run) :title)
+                         "Inputs: version 1.4.0 · kind minor · dry false · notes (empty)"))
+          (should (seq-some (lambda (line)
+                              (string-suffix-p "started, with rel, by you, given version 1.4.0 · kind minor · dry false · notes (empty)"
+                                               line))
+                            (agent-workflow-log-lines run)))
+          ;; Journaled as it started; kept, and read back.
+          (let ((started (with-temp-buffer
+                           (insert-file-contents (expand-file-name "journal.jsonl" (agent-workflow-run-dir run)))
+                           (json-parse-string (car (split-string (buffer-string) "\n" t))
+                                              :object-type 'plist :array-type 'list))))
+            (should (equal (plist-get started :ev) "run-started"))
+            (should (equal (car (plist-get started :inputs)) '(:name "version" :value "1.4.0"))))
+          (should (equal (agent-workflow-run-inputs (agent-workflow--read-run (agent-workflow-run-dir run)))
+                         (agent-workflow-run-inputs run)))
+          (should (equal (plist-get (aref (plist-get (agent-workflow--request-status project (list :issue "rel")) :runs) 0)
+                                    :inputs)
+                         [(:name "version" :value "1.4.0") (:name "kind" :value "minor") (:name "dry" :value "false")
+                          (:name "notes" :value "")]))
+          (agent-workflow-test-awr--finish run "build")
+          (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done)))))
+        ;; From the shell: a name given twice, its last; not on issues.
+        (let* ((reply (agent-workflow--request-run
+                       project (list :issues [] :workflow "rel"
+                                     :inputs (vector (list :name "version" :value "2.0.0")
+                                                     (list :name "dry" :value "yes")
+                                                     (list :name "version" :value "2.0.1")))
+                       nil))
+               (next (car (last (agent-workflow-runs-of project)))))
+          (should (eq (plist-get reply :ok) t))
+          (should (equal (aref (plist-get (aref (plist-get reply :started) 0) :inputs) 0)
+                         '(:name "version" :value "2.0.1")))
+          (should (equal (cdr (assoc "dry" (agent-workflow-run-inputs next))) "true"))
+          (agent-workflow--cancel next))
+        (should (string-match-p "--input only for a workflow with no ticket"
+                                (cadr (should-error (agent-workflow--request-run
+                                                     project (list :issues ["demo-1"] :workflow ""
+                                                                   :inputs (vector (list :name "a" :value "b")))
+                                                     nil)
+                                                    :type 'user-error))))
+        ;; A dry run: its if: reads them; one not given, its default (a
+        ;; required one, empty).
+        (let ((reply (agent-workflow--request-dry-run
+                      project (list :workflow "rel" :inputs (vector (list :name "dry" :value "true"))))))
+          (should (equal (plist-get (plist-get reply :end) :skip) "done"))
+          (should (equal (plist-get reply :inputs)
+                         [(:name "version" :value "") (:name "kind" :value "patch") (:name "dry" :value "true")
+                          (:name "notes" :value "")])))))))
+
 (ert-deftest agent-workflow-steps/a-run-in-your-checkout ()
   "runs-in: checkout: its job that edits waits while your checkout has
 changes not committed, then starts; its agent works in your checkout, its
