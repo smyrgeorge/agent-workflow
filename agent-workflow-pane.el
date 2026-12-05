@@ -332,6 +332,8 @@ run (ISSUE · WORKFLOW · run 2): two runs of an issue never share a pane
          (pane (agent-ui-canvas (agent-workflow--pane-name run)))
          (lines nil))
     (setf (agent-workflow-run-pane run) pane)
+    ;; Over, it's open again: back under treemacs (sidebar.el).
+    (agent-workflow--sidebar-changed run)
     (with-current-buffer pane
       (setq agent-workflow--pane-run run
             agent-workflow--pane-times (make-hash-table :test #'equal)

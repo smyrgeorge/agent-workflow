@@ -377,12 +377,19 @@ dragged."
 
 (defun agent-workflow--sidebar-sync-all ()
   "Every frame's runs under treemacs as they should be.
-Following its frames' windows only while there are runs or they're shown."
+Following its frames' windows only while there are runs or they're shown.
+No open run left: their buffers not shown killed too, those a workspace
+switched away keeps in its saved windows; switched back, their windows
+go with them (`window-state-put', `set-window-configuration'), rather
+than come back as they were drawn last, nothing drawing them again."
   (mapc #'agent-workflow--sidebar-sync (frame-list))
   (if (or (seq-some #'agent-workflow--sidebar-open-p agent-workflow--runs) (agent-workflow--sidebar-windows))
       (add-hook 'window-state-change-functions #'agent-workflow--sidebar-state-h)
     (remove-hook 'window-state-change-functions #'agent-workflow--sidebar-state-h)
-    (agent-workflow--sidebar-cancel)))
+    (agent-workflow--sidebar-cancel)
+    (dolist (buffer (buffer-list))
+      (when (eq (buffer-local-value 'major-mode buffer) 'agent-workflow-sidebar-mode)
+        (kill-buffer buffer)))))
 
 (defun agent-workflow--sidebar-state-h (frame)
   "FRAME's windows changed: its runs under treemacs as they should be.

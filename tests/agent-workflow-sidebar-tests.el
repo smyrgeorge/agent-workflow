@@ -167,6 +167,48 @@ window with it. A run of a project treemacs doesn't show: not there."
       (should-not (agent-workflow-test-awt--shown))
       (should-not (memq #'agent-workflow--sidebar-state-h window-state-change-functions)))))
 
+(ert-deftest agent-workflow-sidebar/a-workspace-switched-back ()
+  "A workspace switched away while a run runs takes its window along, as
+saved; the run over meanwhile, its pane never opened: switched back, that
+window doesn't come back as it was (● running), it's gone. Its pane
+opened then: the run back under treemacs, as it ended."
+  (agent-workflow-test-awt "switched"
+    (setq treemacs (agent-workflow-test-awt--treemacs))
+    (let* ((issue (agent-workflow-test-awr--issue project "Switched"))
+           (run (agent-workflow-start-run project issue))
+           (sidebar-window-p (lambda (window)
+                               (string-prefix-p agent-workflow--sidebar-name
+                                                (buffer-name (window-buffer window))))))
+      (agent-workflow--sidebar-refresh)
+      (should (agent-workflow-test-awt--shown))
+      ;; Switched away, as persp-mode does: its windows saved (buffers by
+      ;; name), another workspace's put (treemacs on another project).
+      (let ((saved (window-state-get (frame-root-window) t)))
+        (delete-window (agent-workflow-test-awt--shown))
+        (setq folders (list (agent-workflow-test-tmp-file "elsewhere/")))
+        (run-hook-with-args 'window-state-change-functions (selected-frame))
+        (agent-workflow--sidebar-refresh)
+        ;; Over meanwhile, its pane never opened.
+        (agent-workflow--cancel run)
+        (agent-workflow--sidebar-refresh)
+        ;; Switched back: its windows as saved.
+        (setq folders nil)
+        (window-state-put saved (frame-root-window) 'safe)
+        (run-hook-with-args 'window-state-change-functions (selected-frame))
+        (when (timerp agent-workflow--sidebar-timer) (agent-workflow--sidebar-refresh))
+        (should-not (seq-find sidebar-window-p (window-list nil 'nomini))))
+      ;; Its pane opened then: back under treemacs, as it ended.
+      (setq treemacs (seq-find (lambda (window)
+                                 (equal (buffer-name (window-buffer window)) " *treemacs stand-in*"))
+                               (window-list nil 'nomini)))
+      (agent-workflow-pane run)
+      (should (timerp agent-workflow--sidebar-timer))
+      (agent-workflow--sidebar-refresh)
+      (let ((window (agent-workflow-test-awt--shown)))
+        (should window)
+        (should (string-match-p (regexp-quote (format "✗ %s · feature" issue))
+                                (with-current-buffer (window-buffer window) (buffer-string))))))))
+
 ;; ====== ITS PANE, REVEALED ======
 
 (ert-deftest agent-workflow-sidebar/its-pane-revealed ()
