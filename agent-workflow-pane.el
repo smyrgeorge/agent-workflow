@@ -126,6 +126,10 @@ it).")
   "In a run's pane: its jobs' rounds, from its journal, the first first:
 plists (:job :round :start :end :outcome), END nil while it runs.")
 
+(defvar-local agent-workflow--pane-models nil
+  "In a run's pane, from its journal: the model each job's agent ran on.
+As its last step started or ended said it: an alist of a job to it.")
+
 (defvar-local agent-workflow--pane-notes nil
   "In a run's pane: its agents' notes, from its journal, in order:
 plists (:job :round :what :outcome :time :text), WHAT what its agent was
@@ -339,6 +343,7 @@ run (ISSUE · WORKFLOW · run 2): two runs of an issue never share a pane
       (setq agent-workflow--pane-run run
             agent-workflow--pane-times (make-hash-table :test #'equal)
             agent-workflow--pane-rounds nil
+            agent-workflow--pane-models nil
             agent-workflow--pane-notes nil
             agent-workflow--pane-doing nil
             agent-workflow--pane-asked nil
@@ -395,6 +400,11 @@ its jobs' and steps' times noted."
                     (setf (alist-get index steps) (plist-put (alist-get index steps) :ended nil)))
                   (setq times (plist-put times :steps steps)))))
       (agent-workflow--pane-round event data time)
+      ;; The model its agent runs on, as its step started or ended.
+      (when-let* (((member event '("step-started" "step-ended")))
+                  (model (plist-get data :model))
+                  ((stringp model)))
+        (setf (alist-get job agent-workflow--pane-models nil nil #'equal) model))
       ;; What its agent's at: a failed step it fixes (its try), its agent step.
       (pcase event
         ("step-started"
@@ -1054,10 +1064,12 @@ once done."
          ;; A step that failed, its agent fixing it: who, and its try.
          (fixing (and (memq status '(running waiting)) (plist-get state :retry)
                       (agent-workflow--pane-fixing run job state)))
+         (model (and agent (agent-workflow--pane-job-model job state)))
          (detail (string-join
                   (delq nil (list (and (eq status 'skipped) (plist-get spec :if)
                                        (format "its if: %s" (string-trim (plist-get spec :if))))
-                                  (and agent (not (eq status 'skipped)) (format "agent %s" (plist-get agent :agent)))
+                                  (and agent (not (eq status 'skipped))
+                                       (concat "agent " (plist-get agent :agent) (if model (format " (%s)" model) "")))
                                   (and asks (not (eq status 'skipped))
                                        (if (and (eq status 'done) (plist-get state :answer))
                                            (format "ask · %s" (string-join (plist-get state :answer) ", "))
@@ -1119,6 +1131,17 @@ once done."
                                                      (list :detail (string-join (delq nil (list does (and fixed fixing)))
                                                                                 " · "))))
                                         (alist-get i (plist-get times :steps)) sub))))))))
+
+(defun agent-workflow--pane-job-model (job state)
+  "The model JOB's agent runs on (STATE its job's), as its line says it:
+its agent's session's while it's there (`agent-workflow--agent-runs-on'),
+else as its journal last said it (`agent-workflow--pane-models'); nil
+if neither knows."
+  (or (when-let* ((agent (plist-get state :agent))
+                  ((agent-workflow-agent-p agent))
+                  ((buffer-live-p (agent-workflow-agent-buffer agent))))
+        (plist-get (agent-workflow--agent-runs-on agent) :model))
+      (alist-get job agent-workflow--pane-models nil nil #'equal)))
 
 (defun agent-workflow--pane-fixing (run job state)
   "JOB of RUN in STATE, its step :retry failed and its agent fixing it:

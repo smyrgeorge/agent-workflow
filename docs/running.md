@@ -238,7 +238,9 @@ From the top:
   `· ◆ review needs you` after it while the run waits for you):
   - Its checklist and the graph of its jobs side by side, each half the box (one under the other where the pane is
     narrow). In the graph, each job and its `needs`, marked and coloured by its state, with its round past 1.
-  - The checklist: each job with its steps under it: status, agent, round, try, time.
+  - The checklist: each job with its steps under it: status, agent and its model (`agent review (Opus 5.5)`), round,
+    try, time. The model is the one the agent's session runs on while it's there, and once it's gone, the one it ran
+    on, as the run's journal kept it.
   - In the checklist, a job waiting for you is ◆, timed. A skipped job shows its `if`. A job that edits but committed
     nothing says `no commit`. The merge says `merged` or `nothing to merge`. A job waiting to start says why.
   - A failed step that an agent is fixing shows ✗, who and the try (`ci fixing it · try 1 of 6`), and its job says

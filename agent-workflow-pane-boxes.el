@@ -116,53 +116,14 @@ runs, its agent kept for later)."
                          (1+ (or (plist-get step :retries) 0))))
           ((and step (eq (plist-get step :kind) 'agent)) name))))
 
-(defun agent-workflow--pane-model-name (value name description)
-  "A model as a box says it: VALUE, its id;
-NAME and DESCRIPTION, as its session lists it.  Its default: what it is
-\(its description: Opus 5.5), else \"default model\"; another, its name
-\(Sonnet 5.5), else its id."
-  (cond ((equal value "default")
-         (if (and description (not (string-blank-p description))) description "default model"))
-        ((and name (not (string-blank-p name))) name)
-        (t value)))
-
 (defun agent-workflow--pane-agent-model (agent)
   "What AGENT's session runs, as its box says it:
 its model and its effort (Opus 5.5 · high effort), as its session says
-\(its config options, else its model), what it was asked for until it
-does (its step's, else its agent's); nil if neither is known."
-  (let* ((buffer (agent-workflow-agent-buffer agent))
-         (state (and (buffer-live-p buffer) (buffer-local-boundp 'agent-shell--state buffer)
-                     (buffer-local-value 'agent-shell--state buffer)))
-         (reported (and state (map-elt state :config-options)))
-         ;; An option by its id, else its category (ACP's: model,
-         ;; thought_level), as agent-shell finds it.
-         (option (lambda (id category)
-                   (or (seq-find (lambda (option) (equal (map-elt option :id) id)) reported)
-                       (seq-find (lambda (option) (equal (map-elt option :category) category)) reported))))
-         ;; What it was asked for: its step's, else its agent's.
-         (asked (lambda (key)
-                  (or (plist-get (list :model (agent-workflow-agent-model agent)
-                                       :effort (agent-workflow-agent-effort agent))
-                                 key)
-                      (when-let* ((project (agent-workflow-agent-project agent)))
-                        (plist-get (alist-get (agent-workflow-agent-definition agent)
-                                              (and project (file-directory-p project) (agent-workflow-agent-definitions project))
-                                              nil nil #'equal)
-                                   key)))))
-         (model (if-let* ((model (funcall option "model" "model")))
-                    (let* ((value (map-elt model :current-value))
-                           (entry (seq-find (lambda (entry) (equal (map-elt entry :value) value))
-                                            (map-elt model :options))))
-                      (agent-workflow--pane-model-name value (map-elt entry :name) (map-elt entry :description)))
-                  (if-let* ((id (and state (map-nested-elt state '(:session :model-id)))))
-                      (let ((entry (seq-find (lambda (entry) (equal (map-elt entry :model-id) id))
-                                             (map-nested-elt state '(:session :models)))))
-                        (agent-workflow--pane-model-name id (map-elt entry :name) (map-elt entry :description)))
-                    (and (not reported) (funcall asked :model)))))
-         (effort (if-let* ((effort (funcall option "effort" "thought_level")))
-                     (map-elt effort :current-value)
-                   (and (not reported) (funcall asked :effort)))))
+them, else what it was asked for (`agent-workflow--agent-runs-on'); nil
+if neither is known."
+  (let* ((runs-on (agent-workflow--agent-runs-on agent))
+         (model (plist-get runs-on :model))
+         (effort (plist-get runs-on :effort)))
     (when (or model effort)
       (string-join (delq nil (list model (and effort (concat effort " effort")))) " · "))))
 

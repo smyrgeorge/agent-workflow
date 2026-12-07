@@ -644,6 +644,14 @@ its last commits, its changes not committed."
                                    (and changes (concat "Not committed:\n" (string-join changes "\n"))))))
                  "\n")))
 
+(defun agent-workflow--model-said (agent)
+  "AGENT's model as its step's journal lines keep it: (:model MODEL).
+Nil if not known.  What its session runs on as it starts or ends a step
+\(else what it was asked for: `agent-workflow--agent-runs-on'), for its
+job's line in its pane, its session gone."
+  (when-let* ((model (plist-get (agent-workflow--agent-runs-on agent) :model)))
+    (list :model model)))
+
 (defun agent-workflow--agent-step (run job step index)
   "The agent step STEP (INDEX of JOB of RUN):
 the job's agent told it, or one started for it.  The pool full: the run
@@ -656,7 +664,8 @@ waits, queued, for an agent."
           (setf (agent-workflow-agent-values held) values)
           (agent-workflow-send held (agent-workflow-fill (agent-workflow--prompt run job step)
                                                          (agent-workflow--agent-values held)))
-          (agent-workflow--journal run "step-started" :job job :step index :agent (agent-workflow-agent-name held)))
+          (apply #'agent-workflow--journal run "step-started" :job job :step index :agent (agent-workflow-agent-name held)
+                 (agent-workflow--model-said held)))
       (if-let* ((why (agent-workflow--no-agent run job)))
           ;; A later step's agent, the pool full meanwhile, or its workflow
           ;; at its limit: it waits for one, looked at again as one stops.
@@ -680,10 +689,11 @@ waits, queued, for an agent."
                            :resume (plist-get (plist-get (agent-workflow--job run job) :back) :session))))
               ;; Its notes told: a later step of it isn't sent back.
               (agent-workflow--job-set run job :agent agent :back nil :user-note nil)
-              (agent-workflow--journal run "step-started" :job job :step index
-                                       :agent (agent-workflow-agent-name agent)
-                                       :definition (plist-get step :agent)
-                                       :branch (agent-workflow-agent-branch agent)))
+              (apply #'agent-workflow--journal run "step-started" :job job :step index
+                     :agent (agent-workflow-agent-name agent)
+                     :definition (plist-get step :agent)
+                     :branch (agent-workflow-agent-branch agent)
+                     (agent-workflow--model-said agent)))
           (error (agent-workflow--wait run job (format "%s: its agent didn't start: %s" job
                                                        (error-message-string err)))))))))
 
@@ -719,8 +729,9 @@ one."
                               (agent-workflow-run-issue run) job))
     (agent-workflow--job-set run job :outcome outcome :notes (and (not (string-empty-p notes)) notes)
                              :finished t :session (agent-workflow-agent-session agent))
-    (agent-workflow--journal run "step-ended" :job job :step (plist-get (agent-workflow--job run job) :step)
-                             :outcome outcome :notes notes :session (agent-workflow-agent-session agent))
+    (apply #'agent-workflow--journal run "step-ended" :job job :step (plist-get (agent-workflow--job run job) :step)
+           :outcome outcome :notes notes :session (agent-workflow-agent-session agent)
+           (agent-workflow--model-said agent))
     (agent-workflow--issue-write run :notes (format "%s (%s): %s" job outcome (if (string-empty-p notes) "-" notes)))
     (agent-workflow--changed run)
     ;; Its turn over already (it said so outside one, or after its hand

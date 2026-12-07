@@ -1379,6 +1379,50 @@ it does, what it was asked for; neither known, nothing."
               (should (agent-ui-check 'activity element)))))
       (kill-buffer session))))
 
+(ert-deftest agent-workflow-pane/a-job-s-agent-and-its-model ()
+  "A job's line in the checklist: its agent and the model it runs on, as its
+session says it while it's there; its session gone, as its journal last
+said it (its step started or ended); neither known, its agent alone."
+  (let* ((session (generate-new-buffer " *test agent session*"))
+         (agent (agent-workflow-agent--make :issue "github" :job "docs" :definition "docs" :buffer session))
+         (state (list :status 'running :step 0 :agent agent))
+         (run (agent-workflow-run--make :project "/p/" :issue "github" :n 1 :state 'running
+                                        :workflow '(:name "github" :jobs (("docs" :name "docs" :steps ((:kind agent :agent "docs")))))
+                                        :spent '(:cost 0 :tokens 0)
+                                        :jobs (list (cons "docs" state)))))
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local agent-workflow--pane-run run
+                      agent-workflow--pane-times (make-hash-table :test #'equal)
+                      agent-workflow--pane-models nil)
+          (cl-flet ((detail () (plist-get (agent-workflow--pane-job run "docs" state) :detail)))
+            ;; Nothing known: its agent alone.
+            (should (equal (detail) "agent docs"))
+            ;; Its session says it.
+            (with-current-buffer session
+              (setq-local agent-shell--state
+                          (list (cons :session (list (cons :model-id "opus")
+                                                     (cons :models (list (list (cons :model-id "opus")
+                                                                               (cons :name "Opus 5.5")))))))))
+            (should (equal (detail) "agent docs (Opus 5.5)"))
+            ;; Its journal: its step started and ended, saying it.
+            (agent-workflow--pane-time "step-started" '(:job "docs" :step 0 :agent "docs-1" :model "Opus 5.5") 100.0)
+            (agent-workflow--pane-time "step-ended" '(:job "docs" :step 0 :outcome "done" :model "Sonnet 5.5") 160.0)
+            (should (equal (alist-get "docs" agent-workflow--pane-models nil nil #'equal) "Sonnet 5.5"))
+            ;; Its session gone (its job done): as its journal said.
+            (kill-buffer session)
+            (plist-put state :status 'done)
+            (should (string-prefix-p "agent docs (Sonnet 5.5)" (detail)))))
+      (when (buffer-live-p session) (kill-buffer session)))))
+
+(ert-deftest agent-workflow-pane/an-agent-s-model-journaled ()
+  "An agent step's start and end journal the model it runs on, as its
+session says it, else as it was asked: (:model MODEL); neither, nothing."
+  (let ((agent (agent-workflow-agent--make :issue "github" :job "docs" :definition "docs")))
+    (should-not (agent-workflow--model-said agent))
+    (setf (agent-workflow-agent-model agent) "opus")
+    (should (equal (agent-workflow--model-said agent) '(:model "opus")))))
+
 (ert-deftest agent-workflow-pane/an-agent-s-cost-not-known ()
   "A run with an agent whose cost isn't known (another agent reporting
 none): its Cost tile says so (+), its budget's words too."
