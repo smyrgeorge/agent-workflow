@@ -78,6 +78,10 @@ it waits for. The header line's tally."
       (let ((lines (mapcar #'substring-no-properties (agent-workflow--sidebar-run-lines run 60))))
         (should (string-prefix-p (format " ◆ %s · feature" issue) (car lines)))
         (should (string-suffix-p "· build: its result waits for your OK" (cadr lines))))
+      ;; Cut on a narrow line, whole on hover.
+      (let ((second (cadr (agent-workflow--sidebar-run-lines run 30))))
+        (should (string-suffix-p "…" second))
+        (should (string-prefix-p "build: its result waits for your OK\n" (get-text-property 3 'help-echo second))))
       (should (equal (substring-no-properties (agent-workflow--sidebar-tally (list run))) "◆ 1"))
       (agent-workflow--cancel run)
       (let ((lines (mapcar #'substring-no-properties (agent-workflow--sidebar-run-lines run 60))))
@@ -116,9 +120,18 @@ agent's session gone: no agent's, its pane."
             (should (eq (get-text-property 1 'mouse-face (car lines)) 'highlight))
             (pcase-let ((`(,job ,text ,mouse) (funcall span (cadr lines))))
               (should (equal job "review"))
-              (should (equal text why))
+              ;; Short; whole on hover.
+              (should (equal text "review asks you"))
               (should mouse)
               (should-not (eq mouse 'highlight)))
+            (let ((at (text-property-not-all 0 (length (cadr lines)) 'agent-workflow-session nil (cadr lines))))
+              (should (string-prefix-p (concat why "\nRET or a click: review's agent's session")
+                                       (get-text-property at 'help-echo (cadr lines)))))
+            ;; A permission asked: so.
+            (plist-put state :agent-asks (list :kind 'permission :what "Bash" :why why))
+            (should (equal (cadr (funcall span (cadr (agent-workflow--sidebar-run-lines run 80))))
+                           "review asks permission"))
+            (plist-put state :agent-asks (list :kind 'question :what "Which way?" :why why))
             (should (eq (get-text-property 3 'mouse-face (cadr lines)) 'highlight))
             (should (eq (get-text-property (1- (length (cadr lines))) 'agent-workflow-run (cadr lines)) run)))
           ;; It ended its turn without saying it's done: its too.
@@ -126,7 +139,9 @@ agent's session gone: no agent's, its pane."
             (setf (agent-workflow-run-why run) why)
             (plist-put state :why why)
             (plist-put state :agent-asks nil)
-            (should (equal (agent-workflow--sidebar-agent-waits run) "review")))
+            (should (equal (agent-workflow--sidebar-agent-waits run) "review"))
+            (should (equal (cadr (funcall span (cadr (agent-workflow--sidebar-run-lines run 80))))
+                           "review needs you")))
           ;; Its OK, a question of the run's own: its pane's.
           (plist-put state :ask '(:kind approve))
           (should-not (agent-workflow--sidebar-agent-waits run))

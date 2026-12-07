@@ -53,9 +53,10 @@
 ;; the window of your work you were in (not treemacs's, nor a side one).  A click on its
 ;; header: the runs' list.  But while it waits for an agent (it asks you in
 ;; its session, or ended its turn without saying it's done: answered
-;; there, not in the pane), what it waits for, yellow, opens that agent's
-;; session instead, revealed so, at its question if it asks one; its name,
-;; its pane still.  What else it may wait for (a script that failed, its
+;; there, not in the pane), what it waits for, yellow and short (review
+;; asks you, review asks permission, review needs you; whole on hover),
+;; opens that agent's session instead, revealed so, at its question if it
+;; asks one; its name, its pane still.  What else it may wait for (a script that failed, its
 ;; OK, a question of the run's own): its pane.
 ;;
 ;; Drawn again as runs change and their panes close (a few times a second
@@ -73,6 +74,7 @@
 (require 'agent-workflow)
 (require 'agent-workflow-runs)
 (require 'agent-workflow-queue)
+(require 'agent-workflow-answers)
 (require 'agent-workflow-budget)
 (require 'agent-workflow-pane)
 
@@ -198,6 +200,17 @@ loop's question: answered in its pane)."
                        (car job))))
               (agent-workflow-run-jobs run))))
 
+(defun agent-workflow--sidebar-agent-label (run job)
+  "What RUN waits for on JOB's agent, short: its button under treemacs.
+JOB asks you (a question in its session), JOB asks permission, else JOB
+needs you (it ended its turn without saying it's done...).  What it waits
+for whole on hover."
+  (let ((asking (agent-workflow-agent-asking run)))
+    (pcase (and (equal (car asking) job) (plist-get (cdr asking) :kind))
+      ('permission (format "%s asks permission" job))
+      ('question (format "%s asks you" job))
+      (_ (format "%s needs you" job)))))
+
 (defun agent-workflow--sidebar-tally (runs)
   "RUNS counted by state, each count after its mark: ● 2  ◆ 1  ✓ 1.
 Running, needing you, queued, done, failed or cancelled; as narrow as
@@ -230,8 +243,9 @@ treemacs."
 (defun agent-workflow--sidebar-run-lines (run width)
   "RUN's two lines, WIDTH columns wide, RUN on each (`agent-workflow-run').
 Waiting for an agent (`agent-workflow--sidebar-agent-waits'), what it
-waits for its job on it (`agent-workflow-session'), highlighted on its own
-under the mouse: its session."
+waits for, short (`agent-workflow--sidebar-agent-label'), its job on it
+\(`agent-workflow-session'), highlighted on its own under the mouse: its
+session.  Hovered, what it waits for or why it failed, whole."
   (let* ((mark (agent-workflow--sidebar-mark run))
          (jobs (agent-workflow-run-jobs run))
          (done (cl-count-if (lambda (job) (memq (plist-get (cdr job) :status) '(done skipped))) jobs))
@@ -251,12 +265,13 @@ under the mouse: its session."
                             (concat (propertize " · " 'face 'shadow)
                                     (pcase (agent-workflow-run-state run)
                                       ('waiting (if agent
-                                                    (propertize doing 'face (agent-ui-face "warning")
+                                                    (propertize (agent-workflow--sidebar-agent-label run agent)
+                                                                'face (agent-ui-face "warning")
                                                                 'agent-workflow-session agent
                                                                 ;; Not eq to the line's: highlighted alone.
                                                                 'mouse-face '(:inherit highlight)
-                                                                'help-echo (format "RET or a click: %s's agent's \
-session, where it waits for you" agent))
+                                                                'help-echo (format "%s\nRET or a click: %s's agent's \
+session, where it waits for you" doing agent))
                                                   (propertize doing 'face (agent-ui-face "warning"))))
                                       ('failed (propertize doing 'face (agent-ui-face "error")))
                                       ((or 'done 'cancelled) (propertize doing 'face 'shadow))
@@ -264,8 +279,14 @@ session, where it waits for you" agent))
                   width nil nil "…")))
     (mapcar (lambda (line)
               (let ((line (propertize line 'agent-workflow-run run))
-                    (help (format "%s\nRET or a click: its pane"
-                                  (abbreviate-file-name (directory-file-name (agent-workflow-run-project run)))))
+                    ;; What it waits for or why it failed whole, cut on the line.
+                    (help (string-join
+                           (delq nil (list (and (memq (agent-workflow-run-state run) '(waiting failed))
+                                                (not (string-empty-p doing))
+                                                doing)
+                                           (abbreviate-file-name (directory-file-name (agent-workflow-run-project run)))
+                                           "RET or a click: its pane"))
+                           "\n"))
                     (pos 0))
                 ;; The line its pane's, but its agent's words (their own).
                 (while (< pos (length line))
