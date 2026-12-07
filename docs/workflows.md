@@ -492,8 +492,8 @@ They're all checked before anything starts: an input it doesn't have, a value it
 `true` or `false`, `yes` or `no`; a number is digits), or a required one missing refuses the run, each said. An input
 not given takes its default, else is empty (a boolean, `false`).
 
-The run keeps them (its `state.json`, and its journal's first event). Its log's first line says them, and its pane at
-its top, over its tiles (`Inputs: version 1.4.0 · kind minor · dry false`). They're read:
+The run keeps them (its `state.json`, and its journal's first event). Its log's first line says them, and its pane
+lists them at its top, over its tiles, an input a line, each value whole. They're read:
 
 - As `{inputs.NAME}` in prompts and agents ([Variables](#variables)). An agent's file naming one its run's workflow
   doesn't have gets it empty.

@@ -1054,8 +1054,10 @@ jobs:
                    (lambda () (member "Release 1.4.0 (minor)." (agent-workflow-test-awr--prompts "inputs")))))
           (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-test-awr--job run "skip") 'skipped))))
           (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-test-awr--job run "minor") 'done))))
-          (should (equal (plist-get (agent-workflow--pane-header run) :title)
-                         "Inputs: version 1.4.0 · kind minor · dry false · notes (empty)"))
+          ;; Its pane: its inputs a list over its tiles, an input a line.
+          (should-not (plist-get (agent-workflow--pane-header run) :title))
+          (should (equal (plist-get (agent-workflow--pane-inputs run) :rows)
+                         '(("version" "1.4.0") ("kind" "minor") ("dry" "false") ("notes" "(empty)"))))
           (should (seq-some (lambda (line)
                               (string-suffix-p "started, with rel, by you, given version 1.4.0 · kind minor · dry false · notes (empty)"
                                                line))

@@ -208,8 +208,9 @@ demo-a1b: Lexer escapes
 
 From the top:
 
-- **Its title**, over the tiles: its issue's title, for a run on a ticket; what its run was given, for a workflow's own
-  run with [inputs](workflows.md#inputs) (`Inputs: version 1.4.0 · kind minor`).
+- **Its title**, over the tiles: its issue's title, for a run on a ticket. For a workflow's own run with
+  [inputs](workflows.md#inputs), what it was given instead: a list under `inputs`, an input a line, its name then its
+  value whole (a long one wraps).
 - **Tiles:**
   - **State**, coloured by it: ● running, ◆ needs you, ○ queued, ✓ done, ✗ cancelled, ✗ failed. What it's at, what it
     waits for and why it ended are further down: its jobs' box (what it asks you), its Log.

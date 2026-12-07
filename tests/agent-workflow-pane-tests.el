@@ -1423,6 +1423,34 @@ session says it, else as it was asked: (:model MODEL); neither, nothing."
     (setf (agent-workflow-agent-model agent) "opus")
     (should (equal (agent-workflow--model-said agent) '(:model "opus")))))
 
+(ert-deftest agent-workflow-pane/its-inputs-a-list ()
+  "A workflow's own run given inputs: a list over its tiles, an input a
+line, each value whole (one too long for a line not cut: wrapped in its
+column), empty (empty); none, no list; its header no title of them."
+  (let* ((url "https://git.example.com/group/project/-/merge_requests/351/diffs?commit_id=0123456789abcdef0123456789abcdef")
+         (run (agent-workflow-run--make :project "/p/" :issue "review" :n 3 :state 'done
+                                        :workflow '(:name "review" :jobs nil) :jobs nil
+                                        :spent '(:cost 0 :tokens 0)
+                                        :inputs (list (cons "mr" url) (cons "focus" "")))))
+    (should (equal (agent-workflow--pane-inputs run)
+                   (list :id "inputs" :type "table" :caption "inputs" :columns '("" "")
+                         :rows (list (list "mr" url) (list "focus" "(empty)")))))
+    (should (agent-ui-check 'table (agent-workflow--pane-inputs run)))
+    (should-not (plist-get (agent-workflow--pane-header run) :title))
+    ;; Drawn 60 columns wide: its value whole, wrapped in its column (its
+    ;; lines read back, its name's beside the first).
+    (let* ((text (substring-no-properties
+                  (agent-ui-render (agent-workflow--pane-inputs run) (list :width 60))))
+           (lines (seq-filter (lambda (line) (string-search "│" line)) (split-string text "\n")))
+           (value (lambda (line) (string-trim (cadr (split-string line "│"))))))
+      (should (> (length lines) 2))
+      (should (string-prefix-p " mr " (car lines)))
+      (should (equal (mapconcat value (butlast lines) "") url))
+      (should (equal (funcall value (car (last lines))) "(empty)"))
+      (should-not (string-search "…" text)))
+    (setf (agent-workflow-run-inputs run) nil)
+    (should-not (agent-workflow--pane-inputs run))))
+
 (ert-deftest agent-workflow-pane/an-agent-s-cost-not-known ()
   "A run with an agent whose cost isn't known (another agent reporting
 none): its Cost tile says so (+), its budget's words too."

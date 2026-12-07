@@ -27,8 +27,9 @@
 ;; drawn by Emacs from the run, its journal and its log (never by an
 ;; agent).
 ;;
-;; Above its sections, the run: its issue, its state, its time, what it
-;; spent of its budget; its branch in a box titled with it (where it
+;; Above its sections, the run: its issue (a workflow's own run: its
+;; inputs, a list, an input a line), its state, its time, what it spent
+;; of its budget; its branch in a box titled with it (where it
 ;; started, what it merges into, its buttons; its commits and its files
 ;; changed side by side).  Then its sections (Agent UI's), each keeping its
 ;; part in its place, with no divider: their boxes, titled, say what they
@@ -984,11 +985,24 @@ some), its jobs done."
                                        (length jobs))
                         :change "done"))))))
 
+(defun agent-workflow--pane-inputs (run)
+  "RUN's inputs, over its header's tiles: a list, an input a line, or nil.
+
+RUN's inputs (a workflow's own run given some), over its header's tiles,
+nil if it has none: a list under its caption, inputs, an input a line,
+its name then its value whole (a long one wrapped in its column, its
+lines joined by ⏎), empty (empty)."
+  (when-let* ((inputs (agent-workflow-run-inputs run)))
+    (list :id "inputs" :type "table" :caption "inputs" :columns '("" "")
+          :rows (mapcar (lambda (input)
+                          (list (car input) (if (string-empty-p (cdr input)) "(empty)" (cdr input))))
+                        inputs))))
+
 (defun agent-workflow--pane-header (run)
   "RUN, above its sections:
 its issue's title (a ticket's run; its name, ISSUE · WORKFLOW, not: its
-tab and buffer say it), or its inputs (a workflow's own run given some:
-Inputs: version 1.4.0 · dry false), then its state, time, spending and
+tab and buffer say it; a workflow's own run, its inputs over it:
+`agent-workflow--pane-inputs'), then its state, time, spending and
 jobs as tiles
 \(`agent-workflow--pane-figures'); under them, while it isn't over, Cancel
 \(asked first: `agent-workflow-cancel-asked'), once it's over, Close (its
@@ -998,13 +1012,10 @@ pane closed, as q: `agent-workflow--pane-close')."
    (list :id "run" :type "stats")
    ;; Its name (ISSUE · WORKFLOW) its tab's, its buffer's: not again.  A
    ;; ticket's run, its issue's title, said nowhere else.
-   (if (agent-workflow-run-ticket-p run)
-       (when-let* ((title (plist-get (agent-workflow-run-info run) :title))
-                   ((not (string-blank-p title))))
-         (list :title title))
-     ;; A workflow's own run: what it was given, said nowhere else.
-     (when-let* ((inputs (agent-workflow-run-inputs run)))
-       (list :title (concat "Inputs: " (agent-workflow--inputs-text inputs)))))
+   (when-let* (((agent-workflow-run-ticket-p run))
+               (title (plist-get (agent-workflow-run-info run) :title))
+               ((not (string-blank-p title))))
+     (list :title title))
    (list :figures (agent-workflow--pane-figures run))
    ;; Its own (`agent-workflow--pane-answer').
    (list :actions (if (memq (agent-workflow-run-state run) agent-workflow--ended)
@@ -1330,6 +1341,10 @@ there's none."
 MADE: just made, nothing of it shown yet (see `agent-workflow--pane-draw')."
   (let ((agent-ui-display-function (if made #'ignore agent-ui-display-function)))
       (setq agent-workflow--pane-where-shown (agent-workflow-run-where run))
+      ;; A workflow's own run: what it was given, said nowhere else, over
+      ;; its tiles (first shown, first in the pane).
+      (when-let* ((inputs (agent-workflow--pane-inputs run)))
+        (agent-ui-show inputs :canvas pane))
       (agent-ui-show (agent-workflow--pane-header run) :canvas pane)
       (agent-workflow--pane-show-where run pane)
       (unless (or (memq (agent-workflow-run-state run) agent-workflow--ended)
