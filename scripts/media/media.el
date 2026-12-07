@@ -8,8 +8,9 @@
 ;; load-path, `make media-deps' clones it; else modus-vivendi), then
 ;; captured with macOS's screencapture into OUT/NAME.png.
 ;;
-;; A run's pane is drawn from a run made here, as its journal leaves it (a
-;; small compiler project, a git repository in the temp folder, demo-1's
+;; A run's pane is drawn from a run made here, as its journal leaves it
+;; (its agents' models in it, as a run journals them; a small compiler
+;; project, a git repository in the temp folder, demo-1's
 ;; branch in its worktree): nothing runs but its test job's e2e script (a
 ;; real one, its output in its box), no agent, no Beads.
 ;;
@@ -214,8 +215,8 @@ function run(argv) {
   ;; Seconds ago, event, its data.
   '((1080 "run-started" :workflow "feature" :by "you")
     (1080 "job-started" :job "build" :round 1)
-    (1080 "step-started" :job "build" :step 0 :kind "agent" :name "implement")
-    (600 "step-ended" :job "build" :step 0 :outcome "done"
+    (1080 "step-started" :job "build" :step 0 :kind "agent" :name "implement" :model "Opus 5.5")
+    (600 "step-ended" :job "build" :step 0 :outcome "done" :model "Opus 5.5"
          :notes "Escapes in strings: \\n, \\t, \\\", \\\\ and \\u{…}, each with its test.\n\n- src/lexer.el: lex-string reads them\n- tests/test-lexer.el: 14 tests added")
     (600 "job-done" :job "build" :outcome "done")
     (598 "job-started" :job "test" :round 1)
@@ -236,12 +237,12 @@ function run(argv) {
 (defconst media--journal-reviewed
   '((150 "script-ended" :job "test" :step 2 :exit 0 :name "e2e")
     (150 "job-done" :job "test" :outcome "done")
-    (140 "step-ended" :job "docs" :step 0 :outcome "done"
+    (140 "step-ended" :job "docs" :step 0 :outcome "done" :model "Opus 5.5"
          :notes "docs/strings.md: escapes, with an example each.")
     (140 "job-done" :job "docs" :outcome "done")
     (138 "job-started" :job "review" :round 1)
-    (138 "step-started" :job "review" :step 0 :kind "agent" :name "review")
-    (20 "step-ended" :job "review" :step 0 :outcome "approved"
+    (138 "step-started" :job "review" :step 0 :kind "agent" :name "review" :model "Opus 5.5")
+    (20 "step-ended" :job "review" :step 0 :outcome "approved" :model "Opus 5.5"
         :notes "Reads well; the escapes are tested, the docs say each.\n\n- one nit: lex-string's docstring names \\u, not \\u{…}")
     (20 "asked" :job "review" :step 0 :kind "approve" :outcome "approved"
         :notes "Reads well; the escapes are tested, the docs say each."))
