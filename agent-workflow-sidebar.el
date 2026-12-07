@@ -53,8 +53,8 @@
 ;; the window of your work you were in (not treemacs's, nor a side one).  A click on its
 ;; header: the runs' list.  But while it waits for an agent (it asks you in
 ;; its session, or ended its turn without saying it's done: answered
-;; there, not in the pane), what it waits for, yellow and short (review
-;; asks you, review asks permission, review needs you; whole on hover),
+;; there, not in the pane), what it waits for, yellow and short (needs
+;; review; whole on hover),
 ;; opens that agent's session instead, revealed so, at its question if it
 ;; asks one; its name, its pane still.  What else it may wait for (a script that failed, its
 ;; OK, a question of the run's own): its pane.
@@ -74,7 +74,6 @@
 (require 'agent-workflow)
 (require 'agent-workflow-runs)
 (require 'agent-workflow-queue)
-(require 'agent-workflow-answers)
 (require 'agent-workflow-budget)
 (require 'agent-workflow-pane)
 
@@ -200,16 +199,12 @@ loop's question: answered in its pane)."
                        (car job))))
               (agent-workflow-run-jobs run))))
 
-(defun agent-workflow--sidebar-agent-label (run job)
+(defun agent-workflow--sidebar-agent-label (_run job)
   "What RUN waits for on JOB's agent, short: its button under treemacs.
-JOB asks you (a question in its session), JOB asks permission, else JOB
-needs you (it ended its turn without saying it's done...).  What it waits
-for whole on hover."
-  (let ((asking (agent-workflow-agent-asking run)))
-    (pcase (and (equal (car asking) job) (plist-get (cdr asking) :kind))
-      ('permission (format "%s asks permission" job))
-      ('question (format "%s asks you" job))
-      (_ (format "%s needs you" job)))))
+Needs JOB, whatever its agent waits for (a question or a permission in
+its session, its turn ended without saying it's done): said whole on
+hover, the line as narrow as treemacs."
+  (format "needs %s" job))
 
 (defun agent-workflow--sidebar-tally (runs)
   "RUNS counted by state, each count after its mark: ● 2  ◆ 1  ✓ 1.

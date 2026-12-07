@@ -121,7 +121,7 @@ agent's session gone: no agent's, its pane."
             (pcase-let ((`(,job ,text ,mouse) (funcall span (cadr lines))))
               (should (equal job "review"))
               ;; Short; whole on hover.
-              (should (equal text "review asks you"))
+              (should (equal text "needs review"))
               (should mouse)
               (should-not (eq mouse 'highlight)))
             (let ((at (text-property-not-all 0 (length (cadr lines)) 'agent-workflow-session nil (cadr lines))))
@@ -130,7 +130,7 @@ agent's session gone: no agent's, its pane."
             ;; A permission asked: so.
             (plist-put state :agent-asks (list :kind 'permission :what "Bash" :why why))
             (should (equal (cadr (funcall span (cadr (agent-workflow--sidebar-run-lines run 80))))
-                           "review asks permission"))
+                           "needs review"))
             (plist-put state :agent-asks (list :kind 'question :what "Which way?" :why why))
             (should (eq (get-text-property 3 'mouse-face (cadr lines)) 'highlight))
             (should (eq (get-text-property (1- (length (cadr lines))) 'agent-workflow-run (cadr lines)) run)))
@@ -141,7 +141,7 @@ agent's session gone: no agent's, its pane."
             (plist-put state :agent-asks nil)
             (should (equal (agent-workflow--sidebar-agent-waits run) "review"))
             (should (equal (cadr (funcall span (cadr (agent-workflow--sidebar-run-lines run 80))))
-                           "review needs you")))
+                           "needs review")))
           ;; Its OK, a question of the run's own: its pane's.
           (plist-put state :ask '(:kind approve))
           (should-not (agent-workflow--sidebar-agent-waits run))

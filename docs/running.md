@@ -351,9 +351,9 @@ workspace's). Two lines a run:
 - `RET` or a click on a run shows its pane: the window already showing it, else the window that has it as a tab (Emacs's
   tab line), else the window you were in (never treemacs's, nor a side window's: the one you were in last before them).
   A click on its header opens the runs' list.
-- While a run waits for one of its agents, what it waits for (yellow, short: `review asks you`, `review asks permission`,
-  `review needs you`; whole when you hover over it) opens that agent's session instead, shown the same way: when the
-  agent asks you something in its session (at its question), or ended its turn without saying it's done.
+- While a run waits for one of its agents, what it waits for (yellow, short: `needs review`, the job's name; whole when
+  you hover over it) opens that agent's session instead, shown the same way: when the agent asks you something in its
+  session (at its question), or ended its turn without saying it's done.
   You answer it there, not in the pane. Whatever else a run waits for (a script that failed, your OK on a result, a
   question of the run's own) opens its pane, and its name always does. Hovering over a run shows what it waits for, or
   why it failed, whole.
