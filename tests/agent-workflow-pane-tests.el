@@ -199,7 +199,8 @@ stays, nothing counting down, until closed (q)."
           (agent-workflow-test-awp--press pane "Show session"))
         (should (eq (car shown) (agent-workflow-agent-buffer agent))))
       ;; What it shows: its state as tiles; a graph of its jobs, its
-      ;; checklist, its rounds; its log without its issue.
+      ;; checklist (a job unfolding to its rounds); its log without its
+      ;; issue.
       (let ((header (agent-ui-get "run" :canvas pane))
             (jobs (agent-ui-get "jobs" :canvas pane :section "run"))
             (graph (agent-ui-get "graph" :canvas pane :section "run")))
@@ -215,25 +216,25 @@ stays, nothing counting down, until closed (q)."
         (should (equal (mapcar (lambda (node) (plist-get node :id)) (plist-get graph :nodes)) '("build" "docs" "review")))
         (should (equal (plist-get graph :edges) '(("build" "docs") ("build" "review"))))
         (should (string-match-p "\\`build [●◆]\\'" (plist-get (car (plist-get graph :nodes)) :label)))
-        (should (equal (mapcar (lambda (task) (plist-get task :name))
-                               (plist-get (agent-ui-get "rounds" :canvas pane :section "run") :tasks))
-                       '("build")))
+        ;; Build started: it unfolds to its round, running; the others,
+        ;; not started, to nothing.
+        (should (string-match-p "\\`[0-9][0-9]:[0-9][0-9]:[0-9][0-9] – … · running\\'"
+                                (plist-get (car (plist-get jobs :steps)) :body)))
+        (should-not (plist-get (cadr (plist-get jobs :steps)) :body))
         ;; In one box, Jobs · how many its title: its checklist and its
-        ;; graph side by side (no caption: the box says it), a line, its
-        ;; rounds under their caption.
+        ;; graph side by side (no caption: the box says it); no timeline.
         (let ((box (agent-ui-get "jobs-box" :canvas pane :section "run")))
           ;; Its stand-in's turn may have ended without done: waiting for you.
           (should (string-prefix-p "Jobs · 3" (plist-get box :title)))
           (should (eq (plist-get box :dividers) t))
           (let ((ids (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children))))
-            (should (equal (seq-filter (lambda (id) (member id '("jobs-row" "rounds"))) ids) '("jobs-row" "rounds")))
+            (should-not (member "rounds" ids))
             (should (equal (car ids) "jobs-row")))
           (let ((row (seq-find (lambda (c) (equal (plist-get c :id) "jobs-row")) (plist-get box :children))))
             (should (equal (plist-get row :layout) "row"))
             (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get row :children)) '("jobs" "graph")))))
         (should-not (plist-get jobs :caption))
         (should-not (plist-get graph :caption))
-        (should (equal (plist-get (agent-ui-get "rounds" :canvas pane :section "run") :caption) "rounds"))
         ;; Its sections draw no dividers: its boxes say what they are.
         (should-not (seq-some (lambda (s) (plist-get s :divider)) (agent-ui-sections pane))))
       (should (member "▸ build started" (agent-workflow-test-awp--log pane)))
@@ -309,7 +310,7 @@ done, the question gone."
         (let ((box (agent-ui-get "jobs-box" :canvas pane :section "run")))
           (should (string-suffix-p " · ◆ build needs you" (plist-get box :title)))
           (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children))
-                         '("jobs-row" "rounds" "asking-build")))
+                         '("jobs-row" "asking-build")))
           ;; Right under build's box, no line between them.
           (let ((asking (car (last (plist-get box :children)))))
             (should (eq (plist-get asking :border) :false))
@@ -379,7 +380,7 @@ jobs:
       (let ((box (agent-ui-get "jobs-box" :canvas pane :section "run"))
             (ask (agent-workflow-test-awp--ask pane)))
         (should (equal (plist-get box :title) "Jobs · 2 · ◆ scope needs you"))
-        (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children)) '("jobs-row" "rounds" "ask")))
+        (should (equal (mapcar (lambda (c) (plist-get c :id)) (plist-get box :children)) '("jobs-row" "ask")))
         (should (equal (plist-get ask :type) "choice"))
         (should (equal (plist-get ask :caption) "needs you · scope"))
         (should (equal (plist-get ask :title) "Scope"))
@@ -971,10 +972,15 @@ unfolded stays so as it's drawn again."
       (when (buffer-live-p pane) (kill-buffer pane))
       (delete-directory dir t))))
 
+(defun agent-workflow-test-awp--clock (time)
+  "TIME (seconds) as a job's rounds say it: its clock's, to the second."
+  (format-time-string "%H:%M:%S" time))
+
 (ert-deftest agent-workflow-pane/rounds ()
-  "Its rounds, a bar each: ended, done whatever its outcome (approved,
-changes: in its name), not red; replaced or cancelled, grey; running,
-growing (no end)."
+  "A job unfolds to its rounds (no timeline): one, its line alone; several,
+a list, each named.  Each: when it started and ended, how long, how it
+ended other than done (changes, replaced, failed), a running one so; a job
+not started, nothing."
   (with-temp-buffer
     (setq-local agent-workflow--pane-rounds
                 (list (list :job "build" :round 1 :start 100.0 :end 160.0 :outcome "done")
@@ -983,28 +989,60 @@ growing (no end)."
                       (list :job "build" :round 2 :start 200.0 :end 230.0 :outcome "done")
                       (list :job "review" :round 2 :start 230.0 :end 260.0 :outcome "approved")
                       (list :job "merge" :round 1 :start 260.0 :end nil)))
-    (should (equal (mapcar (lambda (task) (list (plist-get task :name) (plist-get task :status)))
-                           (plist-get (agent-workflow--pane-rounds-element) :tasks))
-                   '(("build" "done") ("review → changes" "done") ("docs → replaced" "queued")
-                     ("build · round 2" "done") ("review · round 2 → approved" "done") ("merge" "running"))))
-    (should-not (plist-get (car (last (plist-get (agent-workflow--pane-rounds-element) :tasks))) :end)))
-  ;; The run failed: its round failed, red.
+    (cl-flet ((clock (time) (agent-workflow-test-awp--clock time)))
+      (should (equal (agent-workflow--pane-job-rounds "build")
+                     (format "- Round 1: %s – %s · 1m 00s\n- Round 2: %s – %s · 30s"
+                             (clock 100.0) (clock 160.0) (clock 200.0) (clock 230.0))))
+      (should (equal (agent-workflow--pane-job-rounds "review")
+                     (format "- Round 1: %s – %s · 40s · changes\n- Round 2: %s – %s · 30s · approved"
+                             (clock 160.0) (clock 200.0) (clock 230.0) (clock 260.0))))
+      (should (equal (agent-workflow--pane-job-rounds "docs")
+                     (format "%s – %s · 10s · replaced" (clock 160.0) (clock 170.0))))
+      (should (equal (agent-workflow--pane-job-rounds "merge") (format "%s – … · running" (clock 260.0))))
+      (should-not (agent-workflow--pane-job-rounds "publish"))))
+  ;; The run failed: its round failed, said.
   (with-temp-buffer
     (setq-local agent-workflow--pane-rounds
                 (list (list :job "green" :round 1 :start 100.0 :end 110.0 :outcome "failed")))
-    (should (equal (plist-get (car (plist-get (agent-workflow--pane-rounds-element) :tasks)) :status) "failed"))))
+    (should (string-suffix-p " · 10s · failed" (agent-workflow--pane-job-rounds "green")))))
 
 (ert-deftest agent-workflow-pane/rounds-to-the-millisecond ()
-  "Its rounds' bars stamped to the millisecond, as the job list times them:
-a check of 690 ms was a bar of 1 s (its start and end cut to the second)."
+  "A job's rounds timed to the millisecond, as the job list times them: a
+check of 690 ms took 690 ms, not 1 s (its start and end cut to the
+second)."
   (with-temp-buffer
     (setq-local agent-workflow--pane-rounds
-                (list (list :job "check" :round 1 :start 1795641469.46142 :end 1795641470.151197 :outcome "done")
-                      (list :job "all-green" :round 1 :start 1795641470.204792 :end nil)))
-    (let ((tasks (plist-get (agent-workflow--pane-rounds-element) :tasks)))
-      (should (equal (plist-get (car tasks) :start) "2026-11-25T21:17:49.461Z"))
-      (should (equal (plist-get (car tasks) :end) "2026-11-25T21:17:50.151Z"))
-      (should (equal (plist-get (cadr tasks) :start) "2026-11-25T21:17:50.204Z")))))
+                (list (list :job "check" :round 1 :start 1795641469.46142 :end 1795641470.151197 :outcome "done")))
+    (should (string-match-p " · 690ms\\'" (agent-workflow--pane-job-rounds "check")))))
+
+(ert-deftest agent-workflow-pane/rounds-unfolded-kept ()
+  "A job unfolded (RET on it: the checklist's :open) stays so as the pane is
+drawn again."
+  (let* ((run (agent-workflow-run--make :project "/p/" :issue "github" :n 1 :state 'running
+                                        :workflow '(:name "github" :jobs (("build" :name "build" :steps ((:kind run :run "true")))
+                                                                          ("review" :name "review" :steps ((:kind run :run "true")))))
+                                        :spent '(:cost 0 :tokens 0)
+                                        :jobs (list (cons "build" (list :status 'done))
+                                                    (cons "review" (list :status 'running :step 0)))))
+         (agent-ui-display-function #'ignore)
+         (agent-workflow--pane-boxes-timer nil)
+         (pane (agent-ui-canvas (make-temp-name "rounds-open-"))))
+    (unwind-protect
+        (with-current-buffer pane
+          (setq-local agent-workflow--pane-run run
+                      agent-workflow--pane-times (make-hash-table :test #'equal)
+                      agent-workflow--pane-rounds
+                      (list (list :job "build" :round 1 :start 100.0 :end 160.0 :outcome "done")
+                            (list :job "review" :round 1 :start 160.0 :end nil)))
+          (agent-ui-section pane "run" :title "Run" :divider nil)
+          (agent-workflow--pane-show-jobs-box run pane nil)
+          (should (plist-get (car (plist-get (agent-ui-get "jobs" :canvas pane :section "run") :steps)) :body))
+          (should-not (plist-get (agent-ui-get "jobs" :canvas pane :section "run") :open))
+          (agent-ui-update "jobs" (list :open '("build")) :canvas pane :section "run")
+          (agent-workflow--pane-show-jobs-box run pane nil)
+          (should (equal (plist-get (agent-ui-get "jobs" :canvas pane :section "run") :open) '("build"))))
+      (when (timerp agent-workflow--pane-boxes-timer) (cancel-timer agent-workflow--pane-boxes-timer))
+      (kill-buffer pane))))
 
 (ert-deftest agent-workflow-pane/journal-to-the-millisecond ()
   "The journal's times to the millisecond, read back so: a pane opened later
@@ -1040,10 +1078,13 @@ times not counting on."
                      ("went-back" 201.0 (:job "build" :step 0 :by "review" :replaced ["build" "docs" "review"]))
                      ("job-started" 202.0 (:job "build" :round 2))))
       (agent-workflow--pane-time event data time))
-    (should (equal (mapcar (lambda (task) (list (plist-get task :name) (plist-get task :status)))
-                           (plist-get (agent-workflow--pane-rounds-element) :tasks))
-                   '(("build" "done") ("review → changes" "done") ("docs → replaced" "queued")
-                     ("build · round 2" "running"))))
+    (should (equal (mapcar (lambda (round) (list (plist-get round :job) (plist-get round :round)
+                                                 (plist-get round :outcome)))
+                           agent-workflow--pane-rounds)
+                   '(("build" 1 "done") ("review" 1 "changes") ("docs" 1 "replaced") ("build" 2 nil))))
+    (should (string-suffix-p " · changes" (agent-workflow--pane-job-rounds "review")))
+    (should (string-suffix-p " · replaced" (agent-workflow--pane-job-rounds "docs")))
+    (should (string-suffix-p "– … · running" (agent-workflow--pane-job-rounds "build")))
     (should-not (gethash "review" agent-workflow--pane-times))
     (should-not (gethash "docs" agent-workflow--pane-times))
     (should (gethash "build" agent-workflow--pane-times))))

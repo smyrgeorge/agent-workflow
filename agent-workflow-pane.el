@@ -42,8 +42,9 @@
 ;;   its session: a permission's own buttons, pressed from there, and Go to
 ;;   it, its session shown at the question), what you chose or typed in it
 ;;   kept as the box changes.  Then its checklist (each job's steps under
-;;   it: status, agent, round, try, time) and its graph side by side, its
-;;   rounds; last, a box for each job running, live: its agent at work
+;;   it: status, agent, round, try, time; each unfolding to its rounds:
+;;   when, how long, how they ended) and its graph side by side; last, a
+;;   box for each job running, live: its agent at work
 ;;   (what on, its turn's time, its actions as they come, Show session: at
 ;;   its question if it asks), or its script (its command, its output's
 ;;   last lines as it comes, Show output).  A line between each.
@@ -725,38 +726,33 @@ cancelled: every round running ended."
          (dolist (round agent-workflow--pane-rounds)
            (close round (if (equal event "run-done") "done" event))))))))
 
-(defun agent-workflow--pane-rounds-element ()
-  "The pane's rounds as a timeline (nil before the first), under its caption.
+(defun agent-workflow--pane-job-rounds (job)
+  "JOB's rounds as its line unfolds to them (Markdown), nil before its first.
 
-The pane's rounds as a timeline (nil before the first), under its caption
-\(rounds, as the git's: branch): a bar each, its round past 1 and an
-outcome other than done said; one running growing; one ended done (its
-outcome in its name), replaced or cancelled grey.  Its start and end
-timestamps (a running bar grows: Agent UI's timeline), to the millisecond,
-as the job list times them: a round of 690 ms is 690 ms, not 1 s."
-  (when agent-workflow--pane-rounds
-    (cl-flet ((stamp (time) (format-time-string "%FT%T.%3NZ" time t)))
-      (list :id "rounds" :type "timeline" :caption "rounds"
-            :tasks (mapcar (lambda (round)
-                             (let ((outcome (plist-get round :outcome))
-                                   (number (plist-get round :round)))
-                               (append
-                                (list :name (concat (plist-get round :job)
-                                                    (if (and (numberp number) (> number 1))
-                                                        (format " · round %d" number)
-                                                      "")
-                                                    (if (and outcome (not (equal outcome "done")))
-                                                        (concat " → " outcome)
-                                                      ""))
-                                      :start (stamp (plist-get round :start))
-                                      ;; Ended: done, whatever its outcome (approved,
-                                      ;; changes: said in its name); not a failure.
-                                      :status (cond ((null (plist-get round :end)) "running")
-                                                    ((member outcome '("replaced" "cancelled")) "queued")
-                                                    ((equal outcome "failed") "failed")
-                                                    (t "done")))
-                                (and (plist-get round :end) (list :end (stamp (plist-get round :end)))))))
-                           agent-workflow--pane-rounds)))))
+JOB's rounds as its line in the checklist unfolds to them (Markdown, RET
+on it), nil before its first: when each started and ended (its clock's,
+to the second), how long it took (to the millisecond, as the checklist
+times it), how it ended other than done (changes, replaced, cancelled,
+failed; running while it runs).  One round, its line alone; several, a
+list, each named."
+  (let ((rounds (seq-filter (lambda (round) (equal (plist-get round :job) job))
+                            agent-workflow--pane-rounds)))
+    (cl-flet ((line (round)
+                (let* ((start (plist-get round :start))
+                       (end (plist-get round :end))
+                       (outcome (plist-get round :outcome)))
+                  (string-join
+                   (delq nil (list (concat (format-time-string "%H:%M:%S" start) " – "
+                                           (if end (format-time-string "%H:%M:%S" end) "…"))
+                                   (and end (agent-ui-format-time-taken (max 0 (- end start))))
+                                   (cond ((null end) "running")
+                                         ((and outcome (not (equal outcome "done"))) outcome))))
+                   " · "))))
+      (cond ((null rounds) nil)
+            ((null (cdr rounds)) (line (car rounds)))
+            (t (mapconcat (lambda (round)
+                            (format "- Round %s: %s" (or (plist-get round :round) "?") (line round)))
+                          rounds "\n"))))))
 
 (defun agent-workflow--pane-verdict (text)
   "TEXT's verdict, the line a note is in the feed:
@@ -1089,9 +1085,13 @@ once done."
                                        (format "waits: %s" (plist-get state :why)))))
                   " · "))
          (mapped (if pooled "pending" (agent-workflow--pane-status status)))
-         (item (list :name job :status mapped)))
+         (item (list :name job :status mapped))
+         (rounds (agent-workflow--pane-job-rounds job)))
     (unless (string-empty-p detail)
       (setq item (append item (list :detail detail))))
+    ;; What its rounds were, unfolding (RET): when, how long, how ended.
+    (when rounds
+      (setq item (append item (list :body rounds))))
     (setq item (agent-workflow--pane-timed item times mapped))
     (if (not (cdr steps))
         item
@@ -1163,10 +1163,15 @@ arrow from each job to those needing it."
 
 (defun agent-workflow--pane-jobs (run)
   "RUN's checklist: its jobs, in its jobs' box (its count its title's).
-Finished, it stays (its pane with it)."
-  (list :id "jobs" :type "steps" :close :false
-        :steps (mapcar (lambda (job) (agent-workflow--pane-job run (car job) (cdr job)))
-                       (agent-workflow-run-jobs run))))
+Each unfolds to its rounds (RET on it), those you unfolded kept so as
+it's drawn again.  Finished, it stays (its pane with it)."
+  (let ((open (and (derived-mode-p 'agent-ui-canvas-mode)
+                   (agent-workflow--pane-has-p (current-buffer) "jobs-box" "run")
+                   (plist-get (agent-ui-get "jobs" :canvas (current-buffer) :section "run") :open))))
+    (append (list :id "jobs" :type "steps" :close :false
+                  :steps (mapcar (lambda (job) (agent-workflow--pane-job run (car job) (cdr job)))
+                                 (agent-workflow-run-jobs run)))
+            (and open (list :open open)))))
 
 (defun agent-workflow--pane-jobs-title (run &optional asking)
   "RUN's jobs' box's title: Jobs, how many, how many done; who needs you.
@@ -1190,9 +1195,9 @@ the job it asks you of).
 
 RUN's jobs in a box (`agent-workflow--pane-jobs-title' its title, ASKING:
 the job it asks you of): its checklist and its graph side by side, each
-half its width (one under the other where it's too narrow), its rounds, if
-any, then BOXES (its jobs at work, live: (JOB . BOX) each); a line between
-each.  ASKS (what it asks you) right under ASKING's box, no line between
+half its width (one under the other where it's too narrow), then BOXES
+\(its jobs at work, live: (JOB . BOX) each); a line between each.  ASKS
+\(what it asks you) right under ASKING's box, no line between
 them (what its agent asks, part of what it's at: asking-JOB, a panel of
 both); else last (the run's own question, of a job at work on nothing)."
   (let* ((under (and asks (assoc asking boxes)))
@@ -1205,8 +1210,7 @@ both); else last (the run's own question, of a job at work on nothing)."
     (append (apply #'agent-workflow--pane-boxed
                    "jobs-box" (agent-workflow--pane-jobs-title run asking)
                    (append (list (list :id "jobs-row" :type "panel" :layout "row" :border :false :min-width 20
-                                       :children (list (agent-workflow--pane-jobs run) (agent-workflow--pane-graph run)))
-                                 (agent-workflow--pane-rounds-element))
+                                       :children (list (agent-workflow--pane-jobs run) (agent-workflow--pane-graph run))))
                            boxes
                            (and (not under) asks)))
             (list :dividers t))))
@@ -1310,7 +1314,8 @@ MADE: just made, nothing of it shown yet (see `agent-workflow--pane-draw')."
         (setq agent-workflow--pane-where-timer
               (run-at-time agent-workflow-pane-where-every agent-workflow-pane-where-every
                            #'agent-workflow--pane-where-tick)))
-      ;; A pane drawn before: its graph, checklist and rounds on their own.
+      ;; A pane drawn before: its graph, checklist and rounds on their own
+      ;; (its rounds, a timeline, no more).
       (dolist (id '("graph" "jobs" "rounds"))
         (when (agent-workflow--pane-has-p pane id "run")
           (agent-ui-remove id :canvas pane :section "run")))

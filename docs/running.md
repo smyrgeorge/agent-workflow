@@ -179,9 +179,6 @@ demo-a1b: Lexer escapes
 │ ◆ review    12m 56s  agent re…   │                     (a graph)         │
 │ ○ merge                          │                                       │
 │ ──────────────────────────────────────────────────────────────────────── │
-│ rounds                                                                   │
-│ build ▬▬ docs ▬ review → changes ▬ build · round 2 ▬ …     (a timeline)  │
-│ ──────────────────────────────────────────────────────────────────────── │
 │ ◆  review  agent review · Opus 5.5 · high effort · step 1     asks you   │
 │    │ ≡ Read lexer.el                                                     │
 │    │ ? Should the escape table also cover Unicode escapes?               │
@@ -247,8 +244,9 @@ From the top:
   - A failed step that an agent is fixing shows ✗, who and the try (`ci fixing it · try 1 of 6`), and its job says
     `fixing`.
   - A job stopped by the run's cancel or failure is grey and says `cancelled`; the graph shows it ⊘.
-  - Under a line, `rounds`: its rounds as a timeline, each job's runs as bars. A job sent back is labelled (`review →
-    changes`), and the one running grows.
+  - A job that started unfolds to its rounds (`RET` on it, `▸` before its detail): when each started and ended, how
+    long it took, and how it ended if not done (`changes`, `replaced`, `cancelled`, `failed`). One that runs says
+    `running`. What you unfold stays unfolded as the pane is drawn again.
 - **A box per running job**, last in its jobs' box, each redrawn every second. Its header shows ● running or ◆ waiting for
   you, the job in its Log colour, what it runs, and how long. Its last lines follow on a rail
   (`agent-workflow-pane-box-lines`, 5), and a footer closes them.
