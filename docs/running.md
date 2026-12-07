@@ -315,10 +315,10 @@ shows ✓ done.
 
 ### The runs' list
 
-`M-x agent-workflow-list` lists every run of the project, those not over first, then the latest: those this Emacs runs
-(started from here or from the shell), and those over, read from their folders. Each line shows its issue, which run of
-it, its workflow, its state, how long it ran, what it spent, and what it waits for or which jobs work. It follows the
-runs as they change.
+`M-x agent-workflow-list` lists every run of the project, the latest started first: those this Emacs runs (started from
+here or from the shell), and those over, read from their folders. Each line shows when it started (`2026-12-07 20:22`),
+its issue, which run of it, its workflow, its state, how long it ran, what it spent, and what it waits for or which
+jobs work. It follows the runs as they change.
 
 | Key | Action |
 |---|---|

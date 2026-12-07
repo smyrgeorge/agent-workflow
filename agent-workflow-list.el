@@ -25,9 +25,9 @@
 
 ;; Every run of a project, a list: M-x agent-workflow-list.
 ;;
-;; A line per run, those not over first, then the latest: its issue, which
-;; run of it, its workflow, its state, how long it ran, what it spent, what
-;; it waits for or which jobs work.  Those this Emacs runs (started from here
+;; A line per run, the latest first: when it started (its date and time),
+;; its issue, which run of it, its workflow, its state, how long it ran,
+;; what it spent, what it waits for or which jobs work.  Those this Emacs runs (started from here
 ;; or the shell), and those over, read from their folders.  RET opens a run's
 ;; pane (made if it has none: pane.el); g reads them again; it follows the
 ;; runs as they change.
@@ -61,8 +61,9 @@
   "A project's runs of its workflows: RET opens one's pane.
 
 \\{agent-workflow-list-mode-map}"
-  (setq tabulated-list-format [("Issue" 14 t) ("#" 3 t :right-align t) ("Workflow" 10 t) ("State" 10 t)
-                               ("Time" 8 nil :right-align t) ("Spent" 8 nil :right-align t) ("What" 0 nil)]
+  (setq tabulated-list-format [("Started" 16 t) ("Issue" 14 t) ("#" 3 t :right-align t) ("Workflow" 10 t)
+                               ("State" 10 t) ("Time" 8 nil :right-align t) ("Spent" 8 nil :right-align t)
+                               ("What" 0 nil)]
         tabulated-list-padding 1
         tabulated-list-sort-key nil)
   (tabulated-list-init-header)
@@ -70,8 +71,9 @@
 
 (defun agent-workflow-project-runs (project)
   "PROJECT's runs:
-this Emacs's, and those over read from their folders, those not over
-first, then the latest."
+this Emacs's, and those over read from their folders, the latest started
+first (`agent-workflow--run-started'), of two started together the later
+run of its issue."
   (let* ((live (agent-workflow-runs-of project))
          (dirs (mapcar (lambda (run) (file-name-as-directory (agent-workflow-run-dir run))) live))
          (root (agent-workflow--runs-directory project))
@@ -88,17 +90,36 @@ first, then the latest."
                                            (file-expand-wildcards (expand-file-name "*/*" root))))))))
     (sort (append live read)
           (lambda (a b)
-            (let ((over-a (memq (agent-workflow-run-state a) agent-workflow--ended))
-                  (over-b (memq (agent-workflow-run-state b) agent-workflow--ended)))
-              (if (eq (and over-a t) (and over-b t))
-                  (time-less-p (agent-workflow--run-touched b) (agent-workflow--run-touched a))
-                (not over-a)))))))
+            (let ((started-a (agent-workflow--run-started a))
+                  (started-b (agent-workflow--run-started b)))
+              (if (= started-a started-b)
+                  (> (or (agent-workflow-run-n a) 0) (or (agent-workflow-run-n b) 0))
+                (> started-a started-b)))))))
 
-(defun agent-workflow--run-touched (run)
-  "When RUN last changed: its journal's time."
-  (or (file-attribute-modification-time
-       (file-attributes (expand-file-name "journal.jsonl" (agent-workflow-run-dir run))))
-      0))
+(defvar agent-workflow--runs-started (make-hash-table :test #'equal)
+  "When each run started, by its folder: read once from its journal.")
+
+(defun agent-workflow--run-started (run)
+  "When RUN started, in seconds: its journal's first event's time.
+Read once (its journal's first line), kept by its folder; a run with no
+journal yet, its folder's time, else 0 (last in the list)."
+  (let ((dir (file-name-as-directory (agent-workflow-run-dir run))))
+    (or (gethash dir agent-workflow--runs-started)
+        (let* ((file (expand-file-name "journal.jsonl" dir))
+               (event (when (file-readable-p file)
+                        (with-temp-buffer
+                          (let ((coding-system-for-read 'utf-8))
+                            (insert-file-contents file nil 0 8192))
+                          (ignore-error json-error
+                            (json-parse-string (buffer-substring (point-min) (line-end-position 1))
+                                               :object-type 'plist :null-object nil :false-object nil)))))
+               (stamp (plist-get event :t)))
+          (if (stringp stamp)
+              (puthash dir (agent-workflow--journal-time event) agent-workflow--runs-started)
+            ;; No journal yet (being made): its folder's time, not kept.
+            (or (when-let* ((time (file-attribute-modification-time (file-attributes dir))))
+                  (float-time time))
+                0))))))
 
 (defun agent-workflow--list-what (run)
   "What RUN waits for, or which of its jobs work."
@@ -116,7 +137,11 @@ first, then the latest."
                   (let ((spent (agent-workflow-run-spent-now run))
                         (state (agent-workflow-run-state run)))
                     (list run
-                          (vector (if (agent-workflow-run-ticket-p run)
+                          (vector (let ((started (agent-workflow--run-started run)))
+                                    (if (> started 0)
+                                        (format-time-string "%Y-%m-%d %H:%M" started)
+                                      (propertize "–" 'face 'shadow)))
+                                  (if (agent-workflow-run-ticket-p run)
                                       (agent-workflow-run-issue run)
                                     (propertize "–" 'face 'shadow))
                                   (number-to-string (agent-workflow-run-n run))

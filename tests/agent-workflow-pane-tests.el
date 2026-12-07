@@ -1898,22 +1898,35 @@ status has the same; kept in its state.json. Done: its worktree removed
 
 (ert-deftest agent-workflow-pane/the-runs-listed ()
   "M-x agent-workflow-list: every run of the project, those over read from
-their folders; RET opens a run's pane in the list's window, no other
-window made."
+their folders, the latest started first, each with the date and time it
+started; RET opens a run's pane in the list's window, no other window
+made."
   (agent-workflow-test-awp "list"
     (let* ((one (agent-workflow-test-awr--issue project "One"))
+           (two (agent-workflow-test-awr--issue project "Two"))
            (run (car (car (let ((agent-workflow-from-shell t)) (agent-workflow-run-ticket (list one) nil project))))))
       (agent-workflow--cancel run)
+      ;; Two started after one: listed first.
+      (sleep-for 0.05)
+      (agent-workflow--cancel (car (car (let ((agent-workflow-from-shell t))
+                                          (agent-workflow-run-ticket (list two) nil project)))))
       ;; Read from its folder, as after Emacs started again.
       (let ((agent-workflow--runs nil))
         (save-window-excursion
           (agent-workflow-list project)
           (with-current-buffer (format "*agent-workflow runs: %s*" (file-name-nondirectory (directory-file-name project)))
             (should (derived-mode-p 'agent-workflow-list-mode))
-            (should (= (length tabulated-list-entries) 1))
-            (should (equal (aref (cadr (car tabulated-list-entries)) 0) one))
-            (should (equal (substring-no-properties (aref (cadr (car tabulated-list-entries)) 3)) "cancelled"))
+            (should (equal (car (aref tabulated-list-format 0)) "Started"))
+            (should (= (length tabulated-list-entries) 2))
+            (should (equal (mapcar (lambda (entry) (aref (cadr entry) 1)) tabulated-list-entries) (list two one)))
+            (should (string-match-p "\\`[0-9]\\{4\\}-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]\\'"
+                                    (aref (cadr (car tabulated-list-entries)) 0)))
+            (should (equal (aref (cadr (car tabulated-list-entries)) 0)
+                           (format-time-string "%Y-%m-%d %H:%M" (agent-workflow--run-started (car (car tabulated-list-entries))))))
+            (should (equal (substring-no-properties (aref (cadr (car tabulated-list-entries)) 4)) "cancelled"))
+            ;; On one's line.
             (goto-char (point-min))
+            (forward-line 1)
             (let ((list (selected-window))
                   (windows (length (window-list))))
               (should (eq (window-buffer list) (current-buffer)))
