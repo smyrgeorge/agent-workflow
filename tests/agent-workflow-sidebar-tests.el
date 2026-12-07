@@ -6,7 +6,8 @@
 ;; it, two lines a run; shown only while there are some and treemacs is
 ;; (a run over: while its pane is open), gone after;
 ;; RET or a click, a run's pane revealed (pane.el's `reveal': where it is,
-;; a window with it as a tab, else the frame's first window of your work).
+;; a window with it as a tab, else the frame's first window of your work);
+;; on what it waits for, an agent's, that agent's session.
 ;; pane.el's `agent-workflow-pane-on-start': here, hidden, your own.
 
 ;;; Code:
@@ -83,6 +84,85 @@ it waits for. The header line's tally."
         (should (string-prefix-p (format " ✗ %s · feature" issue) (car lines)))
         (should (string-suffix-p "· cancelled" (cadr lines))))
       (should (equal (substring-no-properties (agent-workflow--sidebar-tally (list run))) "✗ 1")))))
+
+(ert-deftest agent-workflow-sidebar/an-agent-s-wait-opens-its-session ()
+  "A run waiting for an agent (it asks you in its session, or ended its turn
+without saying it's done): what it waits for on its job, highlighted on
+its own, RET or a click there its agent's session, revealed, selected;
+elsewhere on the run, its pane.  Waiting for a script, its OK, its
+agent's session gone: no agent's, its pane."
+  (let* ((session (generate-new-buffer " *test agent session*"))
+         (agent (agent-workflow-agent--make :issue "demo-1" :job "review" :definition "review" :buffer session))
+         (why "review: its agent asks you: Which way?")
+         (state (list :status 'waiting :step 0 :agent agent :why why
+                      :agent-asks (list :kind 'question :what "Which way?" :why why)))
+         (run (agent-workflow-run--make :project "/p/" :issue "demo-1" :n 1 :state 'waiting :why why
+                                        :workflow '(:name "feature"
+                                                    :jobs (("test" :name "test" :steps ((:kind run :run "make test")))
+                                                           ("review" :name "review" :steps ((:kind agent :agent "review")))))
+                                        :spent '(:cost 0 :tokens 0)
+                                        :jobs (list (cons "test" (list :status 'done)) (cons "review" state))))
+         (span (lambda (line)
+                 (let ((at (text-property-not-all 0 (length line) 'agent-workflow-session nil line)))
+                   (and at (list (get-text-property at 'agent-workflow-session line)
+                                 (substring-no-properties line at (next-single-property-change at 'agent-workflow-session line (length line)))
+                                 (get-text-property at 'mouse-face line)))))))
+    (unwind-protect
+        (progn
+          ;; It asks: its words its session's, highlighted on their own.
+          (should (equal (agent-workflow--sidebar-agent-waits run) "review"))
+          (let ((lines (agent-workflow--sidebar-run-lines run 80)))
+            (should-not (funcall span (car lines)))
+            (should (eq (get-text-property 1 'mouse-face (car lines)) 'highlight))
+            (pcase-let ((`(,job ,text ,mouse) (funcall span (cadr lines))))
+              (should (equal job "review"))
+              (should (equal text why))
+              (should mouse)
+              (should-not (eq mouse 'highlight)))
+            (should (eq (get-text-property 3 'mouse-face (cadr lines)) 'highlight))
+            (should (eq (get-text-property (1- (length (cadr lines))) 'agent-workflow-run (cadr lines)) run)))
+          ;; It ended its turn without saying it's done: its too.
+          (let ((why "review: its agent ended its turn without saying it's done"))
+            (setf (agent-workflow-run-why run) why)
+            (plist-put state :why why)
+            (plist-put state :agent-asks nil)
+            (should (equal (agent-workflow--sidebar-agent-waits run) "review")))
+          ;; Its OK, a question of the run's own: its pane's.
+          (plist-put state :ask '(:kind approve))
+          (should-not (agent-workflow--sidebar-agent-waits run))
+          (should-not (funcall span (cadr (agent-workflow--sidebar-run-lines run 80))))
+          (plist-put state :ask nil)
+          ;; A script's step failing (not an agent's at work): its pane's.
+          (setf (alist-get "test" (agent-workflow-run-jobs run) nil nil #'equal)
+                (list :status 'waiting :step 0 :why (agent-workflow-run-why run)))
+          (plist-put state :status 'done)
+          (should-not (agent-workflow--sidebar-agent-waits run))
+          (plist-put state :status 'waiting)
+          (setf (alist-get "test" (agent-workflow-run-jobs run) nil nil #'equal) (list :status 'done))
+          ;; Going: on its words, its session, revealed in the window of
+          ;; your work, selected; elsewhere, its pane.
+          (save-window-excursion
+            (delete-other-windows)
+            (let ((work (selected-window))
+                  (went nil))
+              (switch-to-buffer (get-buffer-create "*scratch*"))
+              (cl-letf (((symbol-function 'agent-workflow--sidebar-go) (lambda (run) (setq went run))))
+                (with-temp-buffer
+                  (insert (string-join (agent-workflow--sidebar-run-lines run 80) "\n"))
+                  (let ((runs (current-buffer))
+                        (on (text-property-not-all (point-min) (point-max) 'agent-workflow-session nil)))
+                    (agent-workflow--sidebar-go-at 2 runs)
+                    (should (eq went run))
+                    (setq went nil)
+                    (agent-workflow--sidebar-go-at on runs)
+                    (should-not went)
+                    (should (eq (selected-window) work))
+                    (should (eq (window-buffer work) session))
+                    ;; Its session gone: its pane.
+                    (kill-buffer session)
+                    (agent-workflow--sidebar-go-at on runs)
+                    (should (eq went run))))))))
+      (when (buffer-live-p session) (kill-buffer session)))))
 
 ;; ====== SHOWN, GONE ======
 
