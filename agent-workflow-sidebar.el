@@ -124,12 +124,14 @@
       (agent-workflow--pane-live run)))
 
 (defun agent-workflow--sidebar-projects (frame)
-  "The folders treemacs shows in FRAME: its workspace's projects'."
-  (with-selected-frame frame
-    (when-let* ((window (ignore-errors (treemacs-get-local-window))))
-      (with-current-buffer (window-buffer window)
-        (ignore-errors
-          (mapcar #'treemacs-project->path (treemacs-workspace->projects (treemacs-current-workspace))))))))
+  "The folders treemacs shows in FRAME: its workspace's projects'.
+None without treemacs, or while its window shows no workspace."
+  (when (fboundp 'treemacs-get-local-window)
+    (with-selected-frame frame
+      (when-let* ((window (treemacs-get-local-window))
+                  (workspace (with-current-buffer (window-buffer window)
+                               (treemacs-current-workspace))))
+        (mapcar #'treemacs-project->path (treemacs-workspace->projects workspace))))))
 
 (defun agent-workflow--sidebar-of-p (run folders)
   "Whether RUN's project is one of FOLDERS', or holds one."
@@ -392,9 +394,11 @@ it can give.  Its height kept then (`window-preserve-size')."
     (unless (zerop delta)
       (window-preserve-size window nil nil)
       (let ((ignore (and (< delta 0) 'safe)))
+        ;; As much of it as it can be resized by: `window-resize' given
+        ;; that never refuses.
         (setq delta (window-resizable window delta nil ignore t))
         (unless (zerop delta)
-          (ignore-errors (window-resize window delta nil ignore t)))))
+          (window-resize window delta nil ignore t))))
     (window-preserve-size window nil t)))
 
 (defun agent-workflow--sidebar-show (frame)
@@ -428,7 +432,8 @@ dragged."
                            (agent-workflow--sidebar-windows))))
     (cond ((and window (not runs))
            (let ((buffer (window-buffer window)))
-             (ignore-errors (delete-window window))
+             ;; Not the frame's only window (`delete-window' refuses it).
+             (unless (frame-root-window-p window) (delete-window window))
              (unless (get-buffer-window buffer t) (kill-buffer buffer))))
           (window (agent-workflow--sidebar-fit window (length runs)))
           (runs

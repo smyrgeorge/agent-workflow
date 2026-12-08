@@ -382,7 +382,9 @@ What you chose or typed in it kept (its choice's selection, its form's
 values): `agent-workflow--pane-asks', each as Agent UI has it."
   (with-current-buffer pane
     (mapcar (lambda (element)
-              (or (ignore-errors (agent-ui-get (plist-get element :id) :canvas pane :section "run"))
+              ;; Not there (yet): as it was asked.
+              (or (ignore-error agent-ui-error
+                    (agent-ui-get (plist-get element :id) :canvas pane :section "run"))
                   element))
             agent-workflow--pane-asks)))
 

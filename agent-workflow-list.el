@@ -27,10 +27,10 @@
 ;;
 ;; A line per run, the latest first: when it started (its date and time),
 ;; its issue, which run of it, its workflow, its state, how long it ran,
-;; what it spent, what it waits for or which jobs work.  Those this Emacs runs (started from here
-;; or the shell), and those over, read from their folders.  RET opens a run's
-;; pane (made if it has none: pane.el); g reads them again; it follows the
-;; runs as they change.
+;; what it spent, what it waits for or which jobs work.  Those this Emacs
+;; runs (started from here or the shell), and those over, read from their
+;; folders.  RET opens a run's pane (made if it has none: pane.el); g reads
+;; them again; it follows the runs as they change.
 
 ;;; Code:
 

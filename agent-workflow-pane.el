@@ -63,9 +63,9 @@
 ;; Started from Emacs (M-x agent-workflow-run-ticket, agent-workflow-run),
 ;; its pane opens, in the window you're in; from the shell, it's made when
 ;; you look (M-x agent-workflow-list, RET: there too), and opens by itself
-;; only once you did (in another window: you're elsewhere).  Done, failed, cancelled, waiting: it stays,
-;; until you close it (q); nothing counts down to close it (what it showed
-;; went with it).  Closing it stops nothing.
+;; only once you did (in another window: you're elsewhere).  Done, failed,
+;; cancelled, waiting: it stays, until you close it (q); nothing counts down
+;; to close it (what it showed went with it).  Closing it stops nothing.
 
 ;;; Code:
 
@@ -287,7 +287,10 @@ None if it shows no tab line."
              (functionp tab-line-tabs-function))
     (with-selected-window window
       (delq nil (mapcar (lambda (tab) (if (bufferp tab) tab (cdr (assq 'buffer tab))))
-                        (ignore-errors (funcall tab-line-tabs-function)))))))
+                        ;; Its function is the user's: an error of it said,
+                        ;; as no tabs.
+                        (with-demoted-errors "Agent workflow: tab-line-tabs-function: %S"
+                          (funcall tab-line-tabs-function)))))))
 
 (defun agent-workflow--content-window-p (window)
   "Whether WINDOW shows what you work on: a file, a session, a pane.

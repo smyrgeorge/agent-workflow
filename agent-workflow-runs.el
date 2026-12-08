@@ -30,17 +30,17 @@
 ;; an issue of the project's tracker (tracker.el), open, without a run of
 ;; its own, with its workflow (yours, its workflow:NAME label's, or the one
 ;; for its type).  A blocked one is queued until its blockers close.  Or on
-;; a task you type (M-x agent-workflow-run-task, run --task TEXT): its
-;; text the issue's, kept in its run, its id task-N, nothing written
-;; elsewhere.  A workflow that takes no ticket (no ticket: true, the
-;; default) has its own run (M-x agent-workflow-run, bin/agent-workflow run --workflow NAME):
-;; its name where an issue's id goes (its folder, worktree, log), its
-;; branch run/NAME-N, no issue; one at a time.  A workflow with runs-in:
-;; checkout works in your checkout instead, on its branch: no worktree or
-;; branch of its own, a job that edits waiting while it has changes not
-;; committed, one such run at a time.  Runs on different issues go at
-;; once, as the pool allows; the first in line is the highest priority,
-;; then the one you started first.
+;; a task you type (M-x agent-workflow-run-task, run --task TEXT): its text
+;; the issue's, kept in its run, its id task-N, nothing written elsewhere.
+;; A workflow that takes no ticket (no ticket: true, the default) has its
+;; own run (M-x agent-workflow-run, bin/agent-workflow run --workflow NAME):
+;; its name where an issue's id goes (its folder, worktree, log), its branch
+;; run/NAME-N, no issue; one at a time.  A workflow with runs-in: checkout
+;; works in your checkout instead, on its branch: no worktree or branch of
+;; its own, a job that edits waiting while it has changes not committed, one
+;; such run at a time.  Runs on different issues go at once, as the pool
+;; allows; the first in line is the highest priority, then the one you
+;; started first.
 ;;
 ;; A run's jobs: one starts once its needs are done, its if (Lisp, evaluated
 ;; then) holding, else it's skipped; those that don't need each other run at

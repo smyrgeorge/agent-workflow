@@ -25,20 +25,22 @@
 
 ;; A dry run: a workflow tried before it spends tokens.
 ;;
-;; Nothing runs and nothing changes (no worktree, branch, issue or
-;; session): the workflow is walked as the engine would, its agents' outcomes,
-;; its ask: steps' answers and its scripts' exit codes as you choose them
-;; (none chosen: done, its first option, 0), its approvals given.  It says, wave by wave, what would run, what at once, what
-;; would wait and why (the branch held by a job that edits, the pool, a
-;; concurrency), what would be skipped (if:), sent back (an outcome's rerun,
-;; counted against max-rounds), fixed and run again (a script's 1, up to its
-;; retries, from its retry-from step), and where the run would stop and ask
-;; you, or fail (a script's 3).
+;; Nothing runs and nothing changes (no worktree, branch, issue or session):
+;; the workflow is walked as the engine would, its agents' outcomes, its
+;; ask: steps' answers and its scripts' exit codes as you choose them (none
+;; chosen: done, its first option, 0), its approvals given.  It says, wave
+;; by wave, what would run, what at once, what would wait and why (the
+;; branch held by a job that edits, the pool, a concurrency), what would be
+;; skipped (if:), sent back (an outcome's rerun, counted against
+;; max-rounds), fixed and run again (a script's 1, up to its retries, from
+;; its retry-from step), and where the run would stop and ask you, or fail
+;; (a script's 3).
 ;;
 ;; M-x agent-workflow-dry-run asks for the workflow, the issue its if: reads
 ;; (none: one of the first type it's for), and each job's outcomes (an ask:
 ;; job's answers: an option's label, or its outcome) and each script's exit
-;; codes, one a round (changes,approved: changes, then approved).  bin/agent-workflow dry-run says it as JSON.
+;; codes, one a round (changes,approved: changes, then approved).
+;; bin/agent-workflow dry-run says it as JSON.
 
 ;;; Code:
 
