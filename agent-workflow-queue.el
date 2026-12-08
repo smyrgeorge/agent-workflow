@@ -96,10 +96,18 @@ A user error if there's no such workflow, none fits, or several do."
                 (t (car fitting))))))))
 
 (defun agent-workflow--next-run-number (project issue)
-  "The next run of ISSUE in PROJECT: 1 more than its runs' folders say."
+  "The next run of ISSUE in PROJECT, after its folders and this Emacs's runs.
+1 more than its runs' folders say, and this Emacs's runs of it.  Their
+folders removed (by hand, a clean-up), the numbers of the runs still here
+aren't taken again: two runs in one folder, the runs' list showing it
+twice."
   (let ((dir (expand-file-name issue (agent-workflow--runs-directory project))))
-    (1+ (apply #'max 0 (mapcar #'string-to-number
-                               (and (file-directory-p dir) (directory-files dir nil "\\`[0-9]+\\'")))))))
+    (1+ (apply #'max 0 (append (mapcar #'string-to-number
+                                       (and (file-directory-p dir) (directory-files dir nil "\\`[0-9]+\\'")))
+                               (delq nil (mapcar (lambda (run)
+                                                   (and (equal (agent-workflow-run-issue run) issue)
+                                                        (agent-workflow-run-n run)))
+                                                 (agent-workflow-runs-of project))))))))
 
 (cl-defun agent-workflow-start-run (project issue &key workflow (by "you") ask)
   "Start a run on ISSUE of PROJECT with WORKFLOW.

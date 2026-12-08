@@ -1112,6 +1112,21 @@ stopped, asked."
       (should (string-match-p "the commits of build aren't on the branch any more"
                               (or (agent-workflow-run-why run) ""))))))
 
+(ert-deftest agent-workflow-runs/runs-folder-removed-by-hand ()
+  "An issue's runs' folder removed while its runs are still here: the next
+run takes the number after theirs, its own folder; the runs' list shows
+each run once."
+  (agent-workflow-test-awr "removed"
+    (let* ((issue (agent-workflow-test-awr--issue project "Removed"))
+           (first (agent-workflow-start-run project issue)))
+      (agent-workflow--cancel first)
+      (delete-directory (expand-file-name issue (agent-workflow--runs-directory project)) t)
+      (let ((second (agent-workflow-start-run project issue)))
+        (should (= (agent-workflow-run-n second) 2))
+        (should-not (equal (agent-workflow-run-dir second) (agent-workflow-run-dir first)))
+        (should (equal (agent-workflow-project-runs project) (list second first)))
+        (agent-workflow--cancel second)))))
+
 ;; ====== TRUST ======
 
 (ert-deftest agent-workflow-runs/trust ()
