@@ -82,7 +82,9 @@ And: `name` (a name, its own in its job), `timeout` (a duration: a script's), `r
 failing with 1 is fixed and run again; 0 by default), `retry-from` (where its retry starts again: an earlier step of
 its job, its name or number from 1), `on-fail` (the agent sent to fix a step, in a job with no agent of
 its own; or `{run: SCRIPT}`, a script tried first, alone, or `{run: SCRIPT, agent: AGENT}`, the script then the
-agent if it couldn't: scripts.md), `approve`.
+agent if it couldn't: scripts.md), `approve`, `rewrites-history` (`true`, a `run` or `elisp` step giving the branch's
+commits new ids: its job edits, and the jobs' commits it rewrites aren't taken for a reset by the user, which would
+stop the run).
 
 ## What the check refuses
 
@@ -93,7 +95,8 @@ project's; `uses` naming no built-in; `shell` without `run`; a step's `name` tha
 agent's; a `kind` not one there is; an agent other than Claude Code in a workflow that runs in the user's checkout; an
 `if` that isn't one Lisp form; `elisp` that isn't Lisp; a variable that isn't one; `jobs.X.notes` of no job; an
 outcome's `rerun` naming no job; a number, duration or `true`/`false` that isn't one; an `ask` without two options or
-more, or two the same label; `options`, `multiple` or `note` on a step not an `ask`; an option's `outcome` not `done`
+more, or two the same label; `options`, `multiple` or `note` on a step not an `ask`; `rewrites-history` on a step not
+a `run` nor an `elisp`; an option's `outcome` not `done`
 nor one of its job's `outcomes`, or with `multiple: true`; `inputs` in a workflow on a ticket; an input's name that
 isn't one, a `type` not one there is, `options` (fewer than two, or two the same) or `pattern` (not a regexp) on an
 input not a string's, a `default` its input doesn't take; `{inputs.X}` of no input.

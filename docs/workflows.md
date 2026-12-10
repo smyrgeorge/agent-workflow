@@ -139,6 +139,7 @@ Any step can also have:
 | `retry-from` | Where a retry starts again: an earlier step of its job, by name or number from 1 |
 | `on-fail` | The agent a failing step goes to, in a job with no agent of its own; or a script tried first ([below](#retries-and-on-fail)) |
 | `approve` | `true`: its result waits for your OK |
+| `rewrites-history` | `true`, on a `run` or `elisp` step that gives the branch's commits new ids (a filter of its history, a rewrite of what's pushed): its job edits the branch (in your checkout, it waits for your changes to be committed), and the jobs' commits it rewrites aren't taken for a reset of yours ([Running](running.md#changed-by-hand)) |
 
 ## Jobs, in order and in parallel
 

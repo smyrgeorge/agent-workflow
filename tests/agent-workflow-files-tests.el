@@ -620,6 +620,29 @@ jobs:
   (should (agent-workflow-variable-p "jobs.scope.answer"))
   (should-not (agent-workflow-variable-p "jobs.scope.answers")))
 
+(ert-deftest agent-workflow-files/a-step-rewriting-the-branch-s-history ()
+  "rewrites-history: on a run: or elisp: step read (:rewrites-history, a
+boolean); on a step of another kind, an error."
+  (pcase-let ((`(,workflow . ,problems) (agent-workflow-test-awf--workflow "description: x
+jobs:
+  rewrite:
+    steps:
+      - run: git filter-repo --force
+        rewrites-history: true
+      - elisp: (ignore)
+        rewrites-history: false
+")))
+    (should-not problems)
+    (should (equal (mapcar (lambda (step) (plist-get step :rewrites-history))
+                           (plist-get (cdr (assoc "rewrite" (plist-get workflow :jobs))) :steps))
+                   '(t nil))))
+  (dolist (spec '("agent: build" "ask: Go?\n    options: [Yes, No]" "uses: merge"))
+    (pcase-let ((`(,workflow . ,problems) (agent-workflow-test-awf--workflow
+                                           (concat "description: x\njobs:\n  a:\n    " spec "\n    rewrites-history: true\n"))))
+      (should-not workflow)
+      (should (member "rewrites-history: only for a run: or elisp: step (one rewriting the branch's commits)"
+                      (mapcar #'caddr (agent-workflow-test-awf--said problems)))))))
+
 (defconst agent-workflow-test-awf--asking "description: x
 jobs:
   scope:

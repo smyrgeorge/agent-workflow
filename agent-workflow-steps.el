@@ -26,6 +26,12 @@
 ;; The steps that aren't an agent's: run (a script), elisp (Lisp in your
 ;; Emacs) and uses (a built-in: merge).
 ;;
+;; A run: or elisp: step with rewrites-history: true gives the branch's
+;; commits new ids (a filter of its history): its job edits (it holds the
+;; branch, in your checkout it waits for your changes), and the jobs'
+;; commits it rewrote aren't a reset of yours: the watch leaves the run
+;; alone while it runs, and their :end-commit follow once it's over.
+;;
 ;; A run: step is GitHub Actions' run: its text a script, run by its shell
 ;; (bash by default; python, node, any interpreter), in the job's place (the
 ;; issue's worktree, or a reading job's snapshot), with ISSUE, BRANCH, MAIN,
@@ -378,7 +384,11 @@ timer."
 
 (defun agent-workflow--step-done-or-failed (run job index status output what)
   "Step INDEX of JOB of RUN ended with STATUS (its exit, or timeout), OUTPUT:
-on to the next, fixed, or asked (see the top of this file)."
+on to the next, fixed, or asked (see the top of this file).  One
+rewriting the branch's history (rewrites-history:), however it ended:
+the jobs' commits it rewrote followed (`agent-workflow--rewritten')."
+  (when (plist-get (nth index (plist-get (agent-workflow--job-spec run job) :steps)) :rewrites-history)
+    (agent-workflow--rewritten run))
   (pcase status
     (0 (agent-workflow-step-ended run job))
     (1 (agent-workflow--failed run job index output (format "%s returned 1" what)))
@@ -575,6 +585,19 @@ resolved): its jobs' commits are there anew, under other names; their
     (dolist (job (agent-workflow-run-jobs run))
       (when (plist-get (cdr job) :end-commit)
         (agent-workflow--job-set run (car job) :end-commit head)))))
+
+(defun agent-workflow--rewritten (run)
+  "RUN's branch's history rewritten by a step of its own (rewrites-history:).
+Its jobs' commits no longer on it are there under other names: their
+:end-commit moved to the branch as it is now, for the watch (watch.el)."
+  (let ((dir (agent-workflow--work-directory run)))
+    (when (file-directory-p dir)
+      (let* ((default-directory dir)
+             (head (agent-workflow--git "rev-parse" "HEAD")))
+        (dolist (job (agent-workflow-run-jobs run))
+          (when-let* ((commit (plist-get (cdr job) :end-commit)))
+            (unless (eql 0 (process-file "git" nil nil nil "merge-base" "--is-ancestor" commit "HEAD"))
+              (agent-workflow--job-set run (car job) :end-commit head))))))))
 
 (defun agent-workflow--merge-conflict (run job index branch main)
   "BRANCH conflicts with MAIN, for step INDEX of JOB of RUN:

@@ -1291,6 +1291,59 @@ edits."
                (lambda () (seq-some (lambda (prompt) (string-match-p "\\`merge sent the work back to you, build (round 2), with this note: The branch was rebased onto the main branch" prompt))
                                     (agent-workflow-test-awr--prompts "conflict"))))))))
 
+(ert-deftest agent-workflow-steps/a-step-rewriting-the-branch-s-history ()
+  "A run: step amending the commit of the job before it, with
+rewrites-history: true: its job edits; the watch leaves the run alone
+while it runs, and the job's end commit follows it (the run done, never
+asking).  Without it, the same amend is taken for a reset: the run stops,
+asking."
+  (dolist (declared '(t nil))
+    (agent-workflow-test-awr (if declared "rewrites" "rewrites-undeclared")
+      (let* ((issue (agent-workflow-test-awr--issue project "Rewritten"))
+             (worktree (agent-workflow-worktree-directory project issue))
+             (started (agent-workflow-test-tmp-file (format "awr/rewrites-%s-started" declared)))
+             (go (agent-workflow-test-tmp-file (format "awr/rewrites-%s-go" declared))))
+        (dolist (file (list started go)) (when (file-exists-p file) (delete-file file)))
+        ;; In its worktree (a step not editing runs in a snapshot):
+        ;; amended, then held until the test says go.
+        (agent-workflow-test-aws--workflow project (format "description: x
+ticket: true
+for: [feature]
+jobs:
+  build:
+    agent: build
+  rewrite:
+    needs: build
+    steps:
+      - run: |
+          cd %s && git -c user.name=R -c user.email=r@r commit -q --amend -m Rewritten
+          touch %s
+          while [ ! -f %s ]; do sleep 0.05; done
+%s"
+                                                           (shell-quote-argument (directory-file-name worktree))
+                                                           (shell-quote-argument started) (shell-quote-argument go)
+                                                           (if declared "        rewrites-history: true\n" "")))
+        (let ((run (agent-workflow-start-run project issue)))
+          (unwind-protect
+              (progn
+                (agent-workflow-test-aws--build run project issue "lexer.el" "theirs\n")
+                (should (agent-workflow-test-awr--wait (lambda () (file-exists-p started))))
+                (should (eq (and (agent-workflow--job-edits-p run "rewrite") t) declared))
+                (agent-workflow-watch-run run)
+                (if (not declared)
+                    (should (member "branch-moved" (agent-workflow-test-awr--journal run)))
+                  (should-not (member "branch-moved" (agent-workflow-test-awr--journal run)))
+                  (write-region "" nil go)
+                  (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done))))
+                  (should-not (member "branch-moved" (agent-workflow-test-awr--journal run)))
+                  ;; build's end commit: the amended one.
+                  (let ((default-directory project)
+                        (branch (agent-workflow-issue-branch issue "feature" "Rewritten")))
+                    (should (equal (agent-workflow--git "log" "-1" "--format=%s" branch) "Rewritten"))
+                    (should (equal (plist-get (agent-workflow--job run "build") :end-commit)
+                                   (agent-workflow--git "rev-parse" branch))))))
+            (write-region "" nil go)))))))
+
 (ert-deftest agent-workflow-steps/merge-changing-what-runs-the-workflows ()
   "A branch that changes .agent-workflow/ waits for your go before it's
 merged, whatever approve says; agents are denied editing it."

@@ -73,7 +73,9 @@
 ;;   {label:, detail:, outcome:} each, multiple: and note:), with name:,
 ;;   timeout:, retries:, retry-from: (a step, its name or number), on-fail:
 ;;   (an agent, or {run: a script, agent: an agent}: the script first),
-;;   approve:.
+;;   approve:, rewrites-history: (true: a run: or elisp: step giving the
+;;   branch's commits new ids, a filter of its history: its job edits, and
+;;   the jobs' commits it rewrites aren't taken for a reset of yours).
 ;;
 ;; WORKFLOW, read: a plist (:name :file :description :ticketless (no ticket:
 ;; true) :checkout (runs-in: checkout) :for :concurrency
@@ -87,7 +89,7 @@
 ;; :with :ask (its question) :options ((:label :detail :outcome)...) :multiple
 ;; :note :timeout
 ;; :retries :retry-from (an index of its job's steps) :on-fail (an agent)
-;; :on-fail-run (a script) :approve),
+;; :on-fail-run (a script) :approve :rewrites-history),
 ;; durations in seconds.  Nothing in it is run here: if: and elisp: are only
 ;; read, to check them.
 ;;
@@ -106,7 +108,8 @@
 ;; merge in one that runs in your checkout, an ask: without two options or
 ;; more (each a label, unique), options:, multiple: or note: on a step not
 ;; an ask:, an option's outcome: not done nor one of its job's outcomes:,
-;; or with multiple: true, inputs: in a workflow on a ticket, an input's
+;; or with multiple: true, rewrites-history: on a step not a run: nor an
+;; elisp:, inputs: in a workflow on a ticket, an input's
 ;; name not a name, a type: not one there is, options: (fewer than two, or
 ;; two the same) or pattern: (not a regexp) on an input not a string's, a
 ;; default: its input doesn't take, {inputs.X} of no input.  Warnings: an
@@ -150,7 +153,7 @@ A for: naming another is warned about (`agent-workflow-issue-types').")
 
 (defconst agent-workflow--step-keys
   '("name" "agent" "prompt" "kind" "model" "effort" "run" "shell" "elisp" "uses" "with" "timeout" "retries"
-    "retry-from" "on-fail" "approve" "ask" "options" "multiple" "note")
+    "retry-from" "on-fail" "approve" "ask" "options" "multiple" "note" "rewrites-history")
   "A step's keys.")
 
 (defvar agent-workflow--workflows-cache (make-hash-table :test #'equal)
@@ -789,6 +792,10 @@ the rest."
                    (t (funcall problem 'error at "on-fail %s: an agent's name, or {run: a script, agent: an agent's name}"
                                (agent-workflow--shown value))))))
           ("approve" (setq step (plist-put step :approve (funcall bool at value "approve"))))
+          ("rewrites-history"
+           (if (member kind '("run" "elisp"))
+               (setq step (plist-put step :rewrites-history (funcall bool at value "rewrites-history")))
+             (funcall problem 'error at "rewrites-history: only for a run: or elisp: step (one rewriting the branch's commits)")))
           ("ask"
            (if (and (stringp value) (not (string-blank-p value)))
                (setq step (plist-put step :ask (string-trim value)))

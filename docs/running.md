@@ -574,7 +574,8 @@ has its branch looked at alone. `M-x agent-workflow-watch` looks at the runs aga
 - **Its title, description, acceptance or notes edited:** the next steps read them anew.
 - **Its branch:** your commits on it are work like any other. If a job's commits are no longer on it (a reset, a
   force-push), the run stops and asks: go on as it is now, or stop. A rebase the run did, or its agent does for a
-  merge's conflicts, isn't that.
+  merge's conflicts, isn't that; nor is a step of its own that rewrites the branch's history (`rewrites-history:
+  true`): the run is left alone while it runs, and its jobs' commits follow it once it's over.
 
 ## Stopped, then on again
 

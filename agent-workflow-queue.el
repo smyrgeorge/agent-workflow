@@ -355,13 +355,14 @@ project's workflow you don't trust (ASK: you're asked, trust.el)."
 (defun agent-workflow--job-edits-p (run job)
   "Non-nil if JOB of RUN may change the issue's branch:
 one of its agents' agents (its agent steps', its steps' on-fail) lets it
-edit."
+edit, or one of its steps rewrites its history (rewrites-history:)."
   (let ((definitions (agent-workflow-agent-definitions (agent-workflow-run-project run))))
     (seq-some (lambda (step)
-                (seq-some (lambda (name)
-                            (and name (agent-workflow-definition-edits-p
-                                       (alist-get name definitions nil nil #'equal))))
-                          (list (plist-get step :agent) (plist-get step :on-fail))))
+                (or (plist-get step :rewrites-history)
+                    (seq-some (lambda (name)
+                                (and name (agent-workflow-definition-edits-p
+                                           (alist-get name definitions nil nil #'equal))))
+                              (list (plist-get step :agent) (plist-get step :on-fail)))))
               (plist-get (agent-workflow--job-spec run job) :steps))))
 
 (defun agent-workflow--editing (run)

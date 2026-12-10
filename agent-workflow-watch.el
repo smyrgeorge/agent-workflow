@@ -40,7 +40,8 @@
 ;; - Its branch: your commits on it are work like any.  A job's commits no
 ;;   longer on it (a reset, a force-push) stop the run, asking: go on as it
 ;;   is now, or stop.  A rebase the run did, or its agent does (a merge's
-;;   conflicts), isn't that: its commits are there anew.
+;;   conflicts), isn't that: its commits are there anew; nor is a step of
+;;   its own rewriting its history (rewrites-history:), while it runs.
 
 ;;; Code:
 
@@ -69,15 +70,28 @@ question."
         (agent-workflow--job-set run next :held t :ask (list :kind kind :step 0))
         (agent-workflow--wait run next (format "%s: %s" next why))))))
 
+(defun agent-workflow--rewriting-p (run)
+  "Non-nil if a step of RUN rewriting its branch's history is running.
+One with rewrites-history: true."
+  (seq-some (lambda (job)
+              (and (eq (plist-get (cdr job) :status) 'running)
+                   (plist-get (nth (or (plist-get (cdr job) :step) 0)
+                                   (plist-get (agent-workflow--job-spec run (car job)) :steps))
+                              :rewrites-history)))
+            (agent-workflow-run-jobs run)))
+
 (defun agent-workflow--commits-gone (run)
   "RUN's jobs whose commits aren't on its branch any more: their names.
 None while its branch is being rebased by the run (a job :resolving its
-merge's conflicts, a rebase under way): its commits move then, not lost
-\(`agent-workflow--rebased' moves the jobs' :end-commit after)."
+merge's conflicts, a rebase under way), or rewritten by a step of its
+own (rewrites-history:): its commits move then, not lost
+\(`agent-workflow--rebased', `agent-workflow--rewritten' move the jobs'
+:end-commit after)."
   (let ((dir (agent-workflow--work-directory run)))
     (when (and (file-directory-p dir)
                (not (seq-some (lambda (job) (plist-get (cdr job) :resolving)) (agent-workflow-run-jobs run)))
-               (not (agent-workflow--rebasing-p dir)))
+               (not (agent-workflow--rebasing-p dir))
+               (not (agent-workflow--rewriting-p run)))
       (let ((default-directory dir))
         (mapcar #'car
                 (seq-filter (lambda (job)
