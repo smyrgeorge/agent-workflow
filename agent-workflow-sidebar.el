@@ -44,9 +44,11 @@
 ;; needs you, failed; □ not yet), how many are done, and what it's at: its
 ;; jobs working, what it waits for, how it ended.  Its header line:
 ;; WORKFLOWS, and how many there are in each state (● 2  ◆ 1  ✓ 1).  As tall
-;; as its runs, `agent-workflow-sidebar-runs' at most (then they scroll).
-;; Each frame its own, for the projects its treemacs shows.  No open run
-;; left (each over and its pane closed), treemacs hidden: gone.
+;; as its runs, `agent-workflow-sidebar-runs' at most (then they scroll):
+;; treemacs gives what it gains and takes what it frees, the crew's window
+;; between them keeping its height.  Each frame its own, for the projects
+;; its treemacs shows.  No open run left (each over and its pane closed),
+;; treemacs hidden: gone.
 ;;
 ;; RET or a click on a run: its pane, revealed (`agent-workflow-pane',
 ;; `reveal'): the window showing it, else the one with it as a tab, else
@@ -375,13 +377,44 @@ See THE RUNS UNDER TREEMACS."
 Two a run, `agent-workflow-sidebar-runs' runs at most."
   (1+ (* 2 (max 1 (min runs (max 1 agent-workflow-sidebar-runs))))))
 
+(defun agent-workflow--sidebar-above-p (above window)
+  "Non-nil if ABOVE is a window of WINDOW's column, above it."
+  (and (window-live-p above) (not (eq above window))
+       (eq (window-parent above) (window-parent window))
+       (< (nth 1 (window-pixel-edges above)) (nth 1 (window-pixel-edges window)))))
+
+(defun agent-workflow--sidebar-resize-against (window delta above)
+  "WINDOW DELTA pixels taller (shorter if negative), ABOVE giving or taking it.
+ABOVE, a window of its column above it (treemacs's): the windows between
+keep their height, each border between moved by DELTA, top down (taller)
+or bottom up (shorter).  As much as ABOVE can give, or WINDOW give back."
+  (let* ((between (let (windows (next (window-next-sibling above)))
+                    (while (and next (not (eq next window)))
+                      (push next windows)
+                      (setq next (window-next-sibling next)))
+                    (nreverse windows)))
+         (delta (if (> delta 0)
+                    (- (window-resizable above (- delta) nil nil t))
+                  (window-resizable window delta nil 'safe t)))
+         (edges (cons above between)))
+    (unless (zerop delta)
+      (dolist (other between) (window-preserve-size other nil nil))
+      ;; As small as a few runs' window may be (`window-resize''s `safe').
+      (let ((window-min-height window-safe-min-height))
+        (dolist (edge (if (> delta 0) edges (reverse edges)))
+          (adjust-window-trailing-edge edge (- delta) nil t)))
+      (dolist (other between) (window-preserve-size other nil t)))))
+
 (defun agent-workflow--sidebar-fit (window runs)
   "WINDOW, the runs' under treemacs, as tall as RUNS (a count) are.
 To the pixel: its header line, two lines a run (at most
 `agent-workflow-sidebar-runs'), its divider; in whole lines, a divider
 and the lines' pixels rounded cut a run's second line.  Whatever made it
-otherwise (treemacs shown again, a border dragged); as the window above
-it can give.  Its height kept then (`window-preserve-size')."
+otherwise (treemacs shown again, a border dragged); against treemacs's
+window: treemacs gives what it gains and takes what it frees, another's
+window between them (agent-workspace's crew) keeping its height; else
+as the window above it can give.  Its height kept then
+\(`window-preserve-size')."
   (let* ((window-resize-pixelwise t)
          (lines (1- (agent-workflow--sidebar-height runs)))
          (want (+ (window-header-line-height window)
@@ -393,12 +426,15 @@ it can give.  Its height kept then (`window-preserve-size')."
          (delta (- want (window-pixel-height window))))
     (unless (zerop delta)
       (window-preserve-size window nil nil)
-      (let ((ignore (and (< delta 0) 'safe)))
-        ;; As much of it as it can be resized by: `window-resize' given
-        ;; that never refuses.
-        (setq delta (window-resizable window delta nil ignore t))
-        (unless (zerop delta)
-          (window-resize window delta nil ignore t))))
+      (let ((treemacs (and (fboundp 'treemacs-get-local-window) (treemacs-get-local-window))))
+        (if (agent-workflow--sidebar-above-p treemacs window)
+            (agent-workflow--sidebar-resize-against window delta treemacs)
+          (let ((ignore (and (< delta 0) 'safe)))
+            ;; As much of it as it can be resized by: `window-resize' given
+            ;; that never refuses.
+            (setq delta (window-resizable window delta nil ignore t))
+            (unless (zerop delta)
+              (window-resize window delta nil ignore t))))))
     (window-preserve-size window nil t)))
 
 (defun agent-workflow--sidebar-show (frame)

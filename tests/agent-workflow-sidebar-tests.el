@@ -232,6 +232,35 @@ with the option off (M-x agent-workflow-toggle-sidebar: there and then)."
       (should-not (agent-workflow-test-awt--shown))
       (should-not (memq #'agent-workflow--sidebar-state-h window-state-change-functions)))))
 
+(ert-deftest agent-workflow-sidebar/treemacs-gives-and-takes ()
+  "Under the crew's window (agent-workspace's, slot 1): a run more,
+taller, a run over, shorter, treemacs's window giving and taking it; the
+crew's keeping its height."
+  (agent-workflow-test-awt "against"
+    (setq treemacs (agent-workflow-test-awt--treemacs))
+    (let ((crew (display-buffer-in-side-window (get-buffer-create " *crew stand-in*")
+                                               '((side . left) (slot . 1) (window-height . 6))))
+          (one (agent-workflow-start-run project (agent-workflow-test-awr--issue project "One"))))
+      (agent-workflow--sidebar-refresh)
+      ;; Its height kept, as the crew's window does as its frame's windows
+      ;; change (`agent-workspace--sidebar-fit').
+      (window-preserve-size crew nil t)
+      (let* ((window (agent-workflow-test-awt--shown))
+             (crew-height (window-pixel-height crew))
+             (column (+ (window-pixel-height treemacs) (window-pixel-height window))))
+        (should (equal (mapcar (lambda (w) (window-parameter w 'window-slot)) (list treemacs crew window)) '(0 1 2)))
+        (should (= (window-total-height window) (agent-workflow--sidebar-height 1)))
+        (agent-workflow-start-run project (agent-workflow-test-awr--issue project "Two"))
+        (agent-workflow--sidebar-refresh)
+        (should (= (window-total-height window) (agent-workflow--sidebar-height 2)))
+        (should (= (window-pixel-height crew) crew-height))
+        (should (= (+ (window-pixel-height treemacs) (window-pixel-height window)) column))
+        (agent-workflow--cancel one)
+        (agent-workflow--sidebar-refresh)
+        (should (= (window-total-height window) (agent-workflow--sidebar-height 1)))
+        (should (= (window-pixel-height crew) crew-height))
+        (should (= (+ (window-pixel-height treemacs) (window-pixel-height window)) column))))))
+
 (ert-deftest agent-workflow-sidebar/open-runs-of-its-project ()
   "A run over stays under treemacs while its pane is open, its end shown
 (✗ cancelled); its pane closed (q), it goes, and with no run left the
