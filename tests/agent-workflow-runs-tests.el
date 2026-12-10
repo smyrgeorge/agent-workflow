@@ -111,6 +111,27 @@ several do; a workflow named that isn't one."
           (should (equal (plist-get (agent-workflow-run-workflow (agent-workflow-start-run project two)) :name)
                          "quick")))))))
 
+(ert-deftest agent-workflow-runs/where-another-tool-s-agents-work ()
+  "Another tool's agents on the project's issues
+\(`agent-workflow-project-busy-functions'): no run on its issues; one of
+them on this issue (`agent-workflow-issue-busy-functions', called with
+the project and the issue): no run on it, the others run."
+  (agent-workflow-test-awr "elsewhere"
+    (let ((one (agent-workflow-test-awr--issue project "One"))
+          (two (agent-workflow-test-awr--issue project "Two"))
+          (asked nil))
+      (let ((agent-workflow-project-busy-functions (list (lambda (_) "A crew runs here"))))
+        (should (equal (cadr (should-error (agent-workflow-start-run project one) :type 'user-error))
+                       "A crew runs here")))
+      (let ((agent-workflow-issue-busy-functions
+             (list (lambda (dir issue)
+                     (push (list dir issue) asked)
+                     (and (equal issue one) (format "%s is ada's, in the crew" issue))))))
+        (should (equal (cadr (should-error (agent-workflow-start-run project one) :type 'user-error))
+                       (format "%s is ada's, in the crew" one)))
+        (should (member (list project one) asked))
+        (should (agent-workflow-start-run project two))))))
+
 (ert-deftest agent-workflow-runs/blocked-then-the-queue ()
   "A blocked issue's run is queued, saying by what, until its blockers
 close; with one agent in the pool, a free agent goes to the highest

@@ -41,8 +41,9 @@
 ;; its run's pane's live box opening it (Show session).
 ;;
 ;; A project where another tool's agents work on its issues has no agents
-;; of the pool: they would take the same issues
-;; (`agent-workflow-project-busy-functions' says so).
+;; of the pool for runs on those issues: they would take the same ones
+;; (`agent-workflow-project-busy-functions' says so); a run on no ticket,
+;; or a task, takes none, and runs.
 
 ;;; Code:
 
@@ -198,8 +199,15 @@ was asked for (its step's, else its agent's)."
 (defun agent-workflow-project-busy (project)
   "Why the pool may not run agents in PROJECT now, or nil.
 The first reason `agent-workflow-project-busy-functions' gives: another
-tool's agents already work on its issues there."
+tool's agents already work on its issues there.  Asked for runs on its
+tracker's issues only."
   (run-hook-with-args-until-success 'agent-workflow-project-busy-functions project))
+
+(defun agent-workflow-issue-busy (project issue)
+  "Why a run may not take ISSUE of PROJECT now, or nil.
+The first reason `agent-workflow-issue-busy-functions' gives: another
+tool's agent works on it."
+  (run-hook-with-args-until-success 'agent-workflow-issue-busy-functions project issue))
 
 ;; ====== ITS DEFINITION, FILLED IN ======
 
@@ -437,10 +445,11 @@ reading job's snapshot it works in instead of the issue's worktree
 \(agent-shell's; a fresh one if its agent can't).  TRACKED: ISSUE is its
 tracker's (its environment and context given).  Return the agent.  A user
 error, nothing started, if PROJECT is busy, the pool is full or
-DEFINITION isn't one."
+DEFINITION isn't one.  Busy (`agent-workflow-project-busy') matters only
+for a TRACKED issue's run: one on no ticket, or a task, takes no issue."
   (require 'agent-shell)
   (let ((project (file-name-as-directory project)))
-    (when-let* ((why (agent-workflow-project-busy project)))
+    (when-let* ((why (and tracked (agent-workflow-project-busy project))))
       (user-error "%s" why))
     ;; Its canvas opens no pane of its own (see ITS CANVAS below); its
     ;; turns' tokens counted (budget.el).

@@ -116,7 +116,8 @@ Start a run on ISSUE of PROJECT with WORKFLOW (a name; default: its
 label's, else the one for its type), started BY (you, shell): the run.  A
 user error, nothing started, if it can't: closed, an epic, a run already,
 no workflow or several, the project busy (`agent-workflow-project-busy'),
-a project's workflow you don't trust (ASK: you're asked, trust.el).  A
+the issue another tool's agent works on (`agent-workflow-issue-busy'), a
+project's workflow you don't trust (ASK: you're asked, trust.el).  A
 blocked issue's run is queued until its blockers close."
   (let* ((project (file-name-as-directory project))
          (workflows (agent-workflow-workflows project))
@@ -133,7 +134,9 @@ blocked issue's run is queued until its blockers close."
       (user-error "%s works in your checkout already: one run there at a time"
                   (agent-workflow-run-name (agent-workflow--checkout-run project))))
      ((agent-workflow-project-busy project)
-      (user-error "%s" (agent-workflow-project-busy project))))
+      (user-error "%s" (agent-workflow-project-busy project)))
+     ((agent-workflow-issue-busy project issue)
+      (user-error "%s" (agent-workflow-issue-busy project issue))))
     (let* ((name (agent-workflow--workflow-for project info workflow))
            (spec (cdr (assoc name workflows))))
       (when (and (plist-get spec :checkout) (agent-workflow--checkout-run project))
@@ -193,9 +196,10 @@ an input's name and its value (a string, or as Lisp has it), checked
 against its workflow's inputs, their defaults filled in
 \(`agent-workflow-inputs-given').  A user error, nothing started, if it
 can't: no such workflow, one on tickets, an input wrong or missing, a run
-of it already, its last run's worktree left with changes not committed,
-the project busy (`agent-workflow-project-busy'), a project's workflow you
-don't trust (ASK: you're asked, trust.el)."
+of it already, its last run's worktree left with changes not committed, a
+project's workflow you don't trust (ASK: you're asked, trust.el).  Another
+tool's agents working on the project's issues stop no run on no ticket
+\(`agent-workflow-project-busy'): it takes no issue."
   (let* ((project (file-name-as-directory project))
          (workflows (agent-workflow-workflows project))
          (spec (or (cdr (assoc workflow workflows))
@@ -210,9 +214,7 @@ don't trust (ASK: you're asked, trust.el)."
       (user-error "%s has a run already (%s)" workflow (agent-workflow-run-name (agent-workflow-run-of project workflow))))
      ((and (plist-get spec :checkout) (agent-workflow--checkout-run project))
       (user-error "%s works in your checkout already: one run there at a time"
-                  (agent-workflow-run-name (agent-workflow--checkout-run project))))
-     ((agent-workflow-project-busy project)
-      (user-error "%s" (agent-workflow-project-busy project))))
+                  (agent-workflow-run-name (agent-workflow--checkout-run project)))))
     (agent-workflow--check-trust project spec ask)
     (unless (plist-get spec :checkout)
       (agent-workflow--fresh-worktree project workflow))
@@ -273,8 +275,10 @@ the one for a task), started BY (you, shell): the run.  TEXT's first
 line is its title, the rest its description (`agent-workflow-task-info').
 A user error, nothing started, if it can't: no text, no workflow or
 several, a workflow with no ticket, one in your checkout while another
-runs there, the project busy (`agent-workflow-project-busy'), a
-project's workflow you don't trust (ASK: you're asked, trust.el)."
+runs there, a project's workflow you don't trust (ASK: you're asked,
+trust.el).  A task is no issue of a tracker: another tool's agents
+working on the project's issues stop no run on it
+\(`agent-workflow-project-busy')."
   (let* ((project (file-name-as-directory project))
          (workflows (agent-workflow-workflows project))
          (text (string-trim (or text ""))))
@@ -290,9 +294,7 @@ project's workflow you don't trust (ASK: you're asked, trust.el)."
       (cond
        ((and (plist-get spec :checkout) (agent-workflow--checkout-run project))
         (user-error "%s works in your checkout already: one run there at a time"
-                    (agent-workflow-run-name (agent-workflow--checkout-run project))))
-       ((agent-workflow-project-busy project)
-        (user-error "%s" (agent-workflow-project-busy project))))
+                    (agent-workflow-run-name (agent-workflow--checkout-run project)))))
       (agent-workflow--check-trust project spec ask)
       (agent-workflow--new-run project id spec info by))))
 

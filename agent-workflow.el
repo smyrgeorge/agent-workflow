@@ -303,8 +303,15 @@ as tags.  The default shows its labels."
 (defvar agent-workflow-project-busy-functions nil
   "Functions saying why the pool may not run agents in a project.
 Each is called with the project's folder; the first non-nil it returns
-\(text: why) stops the run starting: another tool's agents already work
-on its issues there.")
+\(text: why) stops a run on one of its tracker's issues starting, and
+its agents: another tool's agents already work on its issues there.  A
+run on no ticket, or on a task, takes no issue: never stopped by them.")
+
+(defvar agent-workflow-issue-busy-functions nil
+  "Functions saying why a run may not take an issue now.
+Each is called with the project's folder and the issue's id; the first
+non-nil it returns (text: why) stops a run on that issue starting:
+another tool's agent works on it.")
 
 ;; ====== WHERE IT IS ======
 

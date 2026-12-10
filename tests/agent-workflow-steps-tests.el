@@ -941,7 +941,8 @@ deleted, its log saying so; its pane's where and status's too."
 named by its workflow and number, {issue} that name; its worktree on
 run/NAME-N from your HEAD; merged, its branch deleted; its project's
 tracker never called. Refused: a second run of it at once, a workflow on
-tickets, it on a ticket; the next run on a branch of its own."
+tickets, it on a ticket; the next run on a branch of its own. Another
+tool's agents on the project's issues stop it not."
   (agent-workflow-test-awr "noticket"
     (write-region "description: x
 ticket: false
@@ -956,6 +957,9 @@ jobs:
     (let* ((called nil)
            (main (agent-workflow-main-branch project))
            (agent-workflow-from-shell t)
+           ;; Another tool's agents on the project's issues: no matter, a
+           ;; run on no ticket takes none.
+           (agent-workflow-project-busy-functions (list (lambda (_) "A crew runs here")))
            ;; Its tracker: neither read nor written.
            (agent-workflow-trackers
             (list (list :name "Recording" :detect #'always

@@ -430,7 +430,7 @@ makes room."
       (ignore two))))
 
 (ert-deftest agent-workflow-pool/refused ()
-  "No agent where another tool's agents work
+  "No agent for a tracked issue's run where another tool's agents work
 \(`agent-workflow-project-busy-functions'), nor with an agent that isn't
 one; nothing made."
   (agent-workflow-test-awp--with-project "refused"
@@ -440,11 +440,22 @@ one; nothing made."
            (list (lambda (_) nil)
                  (lambda (dir) (and (equal dir project) "A crew works in refused: its agents would take the same issues")))))
       (should (equal (agent-workflow-project-busy project) "A crew works in refused: its agents would take the same issues"))
-      (should (equal (cadr (should-error (agent-workflow-test-awp--start project "demo-1" "build") :type 'user-error))
+      (should (equal (cadr (should-error (agent-workflow-test-awp--start project "demo-1" "build" :tracked t) :type 'user-error))
                      "A crew works in refused: its agents would take the same issues")))
     (should-not (agent-workflow-project-busy project))
     (should-not (agent-workflow-agents project))
     (should-not (file-exists-p (expand-file-name ".agent-shell/agent-workflow/worktrees/demo-1" project)))))
+
+(ert-deftest agent-workflow-pool/no-ticket-where-others-work ()
+  "Another tool's agents working on the project's issues
+\(`agent-workflow-project-busy-functions'): an agent for a run on no
+ticket, or a task, (not tracked) starts all the same: it takes no issue."
+  (agent-workflow-test-awp--with-project "elsewhere"
+    (let ((agent-workflow-project-busy-functions (list (lambda (_) "A crew works here"))))
+      (let ((agent (agent-workflow-test-awp--start project "solo" "build")))
+        (should agent)
+        (should (buffer-live-p (agent-workflow-agent-buffer agent)))
+        (agent-workflow-stop-agent agent)))))
 
 (ert-deftest agent-workflow-pool/stopped-leaving-no-process ()
   "Stopped: its buffer gone without a question, its process ended, its

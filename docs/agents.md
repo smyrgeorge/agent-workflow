@@ -180,7 +180,10 @@ Only Claude Code takes `tools` and `deny` as options. For another kind:
 
 ## A project where other agents work
 
-A project where another tool's agents already work on its issues gets no agents from the pool: they would take the
-same issues. Functions on `agent-workflow-project-busy-functions` say so: each is called with the project's folder, and
-the first to return text (why) keeps runs from starting there, and agents from starting for them
-([Hooks](lisp.md#hooks)).
+A project where another tool's agents already work on its issues gets no runs on its issues from the pool: they would
+take the same issues. Functions on `agent-workflow-project-busy-functions` say so: each is called with the project's
+folder, and the first to return text (why) keeps runs on its tracker's issues from starting there, and agents from
+starting for them ([Hooks](lisp.md#hooks)). A run on no ticket, or on a task, takes no issue: it runs all the same.
+
+To keep only the issues the other tool's agents hold, use `agent-workflow-issue-busy-functions` instead: each is called
+with the project's folder and the issue's id, and the first to return text keeps a run on that issue from starting.

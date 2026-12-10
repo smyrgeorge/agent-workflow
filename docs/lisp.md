@@ -176,7 +176,8 @@ These hooks are yours: Agent workflow's own handlers aren't on them, and run bef
 | `agent-workflow-agent-event-functions` | With an agent of the pool and an event of its session (agent-shell's: an alist, its `:event` `turn-complete`, `permission-request`, `clean-up`...), as they come. |
 | `agent-workflow-agent-stop-functions` | With an agent about to be stopped, its session still there. |
 | `agent-workflow-quit-hook` | As Emacs quits, before the pool's agents are stopped (`agent-workflow-mode`). |
-| `agent-workflow-project-busy-functions` | With a project's folder. The first to return text (why) keeps runs from starting there, and the pool's agents from starting for them: another tool's agents work on its issues. |
+| `agent-workflow-project-busy-functions` | With a project's folder. The first to return text (why) keeps runs on its tracker's issues from starting there, and the pool's agents from starting for them: another tool's agents work on its issues. A run on no ticket, or a task, isn't kept. |
+| `agent-workflow-issue-busy-functions` | With a project's folder and an issue's id. The first to return text (why) keeps a run on that issue from starting: another tool's agent works on it. |
 
 For example, a message when a run needs you (swap in your notification tool of choice), and its pane shown:
 
@@ -194,6 +195,15 @@ A project where another tool's agents work, known by a file of theirs:
           (lambda (project)
             (when (file-exists-p (expand-file-name ".other-agents.lock" project))
               "another tool's agents work on its issues here")))
+```
+
+Only the issues another tool's agents hold, the rest run (`my-other-tool-holder` standing for how you'd know):
+
+```elisp
+(add-hook 'agent-workflow-issue-busy-functions
+          (lambda (project issue)
+            (when-let* ((holder (my-other-tool-holder project issue)))
+              (format "%s is %s's, in the other tool" issue holder))))
 ```
 
 ## Errors
