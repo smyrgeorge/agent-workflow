@@ -304,7 +304,12 @@ before its first message, once."
            (prompt (car (agent-workflow-test-awp--wait
                          (lambda () (agent-workflow-test-awp--logged (lambda (e) (equal (plist-get e :method) "session/prompt"))))))))
       (should (equal (plist-get system :mode) "append"))
-      (should (string-match-p "\\`You are an agent of the user's agent workflow, in Emacs" text))
+      ;; After agent-shell's own: its built-in prompt, since agent-shell
+      ;; has one (nil, or none before: ours first).
+      (should (string-prefix-p (concat (when-let* ((builtin (bound-and-true-p agent-shell-builtin-system-prompt)))
+                                         (concat builtin "\n\n"))
+                                       "You are an agent of the user's agent workflow, in Emacs")
+                               text))
       (should (string-match-p "you do the job build of the run on the issue demo-1" text))
       ;; Its first message, its own alone.
       (should (equal (mapcar (lambda (block) (plist-get block :text)) (plist-get (plist-get prompt :params) :prompt))
