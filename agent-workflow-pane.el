@@ -106,7 +106,6 @@
 (declare-function agent-shell-elicitation-jump-to-latest-form "agent-shell-elicitation")
 (declare-function agent-shell-elicitation--get "agent-shell-elicitation")
 (declare-function agent-shell-elicitation--set-values "agent-shell-elicitation")
-(declare-function agent-shell-elicitation--clearing "agent-shell-elicitation")
 (declare-function agent-shell-elicitation--submit "agent-shell-elicitation")
 (defvar agent-shell--state)
 

@@ -51,7 +51,6 @@
 (declare-function agent-shell-elicitation-jump-to-latest-form "agent-shell-elicitation")
 (declare-function agent-shell-elicitation--get "agent-shell-elicitation")
 (declare-function agent-shell-elicitation--set-values "agent-shell-elicitation")
-(declare-function agent-shell-elicitation--clearing "agent-shell-elicitation")
 (declare-function agent-shell-elicitation--submit "agent-shell-elicitation")
 
 (declare-function agent-workflow--pane-go-to-agent "agent-workflow-pane-boxes")
@@ -303,12 +302,27 @@ answered with ANSWER (its values), as its Submit does (agent-shell's:
 its required answers checked)."
   (pcase-let ((`(,buffer ,state ,elicitation) (or (agent-workflow--pane-elicitation run job asks)
                                                   (user-error "%s's agent no longer asks that" job))))
-    (ignore elicitation)
     (with-current-buffer buffer
       (let ((id (plist-get asks :request)))
-        (pcase-dolist (`(,key . ,value) answer)
-          (agent-shell-elicitation--set-values
-           state id (agent-shell-elicitation--clearing (agent-shell-elicitation--get state id) key value)))
+        (agent-shell-elicitation--set-values
+         state id
+         ;; agent-shell before its 2026-12-10 forms: an option picked
+         ;; clears the answer typed in its place, and the other way
+         ;; round (its --clearing, not declared: agent-shell's file no
+         ;; longer has it).  Since, both are sent, an answer and its
+         ;; note: the one of the two the pane's answer lacks cleared,
+         ;; nothing picked or typed before it sent.
+         (if (fboundp 'agent-shell-elicitation--clearing)
+             (seq-mapcat (pcase-lambda (`(,key . ,value))
+                           (agent-shell-elicitation--clearing elicitation key value))
+                         answer)
+           (append answer
+                   (seq-keep (lambda (field)
+                               (when-let* ((other (or (map-elt field :custom-key) (map-elt field :folded-into)))
+                                           ((assoc (map-elt field :key) answer))
+                                           ((not (assoc other answer))))
+                                 (list other)))
+                             (map-elt elicitation :fields)))))
         (agent-shell-elicitation--submit :state state :id id)))))
 
 (defun agent-workflow--pane-agent-answer-action (run job element pressed)
