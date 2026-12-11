@@ -35,6 +35,8 @@
 (require 'agent-workflow-worktree)
 (require 'agent-workflow-runs)
 
+(declare-function agent-workflow--job-edits-p "agent-workflow-queue")
+
 
 ;; ====== WHERE ITS WORK IS ======
 ;; A run's work is on its issue's branch, in its worktree: where it started
@@ -214,11 +216,13 @@ gone left out."
 
 ;; ====== ITS COMMITS IN YOUR CHECKOUT ======
 ;; A run in your checkout (runs-in: checkout) works among your own commits:
-;; its are those made while one of its agents worked, from its step's start
-;; (or its fix's) to its done (or the run's end), noted then in its job's
-;; state (:own; :head where it began), saved with it.  Yours, before, between
-;; and after, aren't its; one made while its agent worked is counted as its
-;; (git can't tell them apart).
+;; its are those made while one of its agents that edit worked, from its
+;; step's start (or its fix's) to its done (or the run's end), noted then in
+;; its job's state (:own; :head where it began), saved with it.  Yours,
+;; before, between and after, aren't its, nor those made while a job that
+;; only reads worked (on a snapshot, it commits nothing here); one made while
+;; its agent that edits worked is counted as its (git can't tell them
+;; apart).
 
 (defun agent-workflow--run-own-commits (run)
   "RUN's own commits in your checkout:
@@ -243,15 +247,18 @@ its own (:own)."
 
 (defun agent-workflow--checkout-track (run event data)
   "RUN in your checkout: its agents' work's start and end (EVENT, its DATA)
-noted, the commits made in between its own.  One of
-`agent-workflow--journal-handlers'."
+noted, the commits made in between its own; a job's that edits only.  One
+of `agent-workflow--journal-handlers'."
   (when (agent-workflow-run-checkout-p run)
     (pcase event
       ((or "step-started" "fixing" "fix-script")
        ;; An agent at work, or an on-fail script: where HEAD was (a fix
-       ;; after its step: still from its step's start).
+       ;; after its step: still from its step's start).  A job that only
+       ;; reads works on a snapshot, committing nothing here: yours
+       ;; meanwhile aren't its.
        (when-let* (((or (plist-get data :agent) (equal event "fix-script")))
                    (job (plist-get data :job))
+                   ((agent-workflow--job-edits-p run job))
                    ((not (plist-get (agent-workflow--job run job) :head)))
                    (head (agent-workflow--checkout-head run)))
          (agent-workflow--job-set run job :head head)))

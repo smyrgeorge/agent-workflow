@@ -146,9 +146,10 @@ A workflow with `runs-in: checkout` runs in your checkout, with no worktree and 
 - Going back with its work discarded (`C-u`, `--discard`) is refused there: it would reset your checkout.
 - On your tracker's issue, the issue is closed once the run is done.
 - Its pane's git line says where it works: `⎇ main   your checkout, from 881e46c · 1 commit of its`.
-- Its commits are those made while one of its agents worked, from its step's (or its fix's) start to its `done`. Your
-  commits before, between and after aren't listed as its, nor are their files. One you make while its agent works is
-  counted as its: git can't tell them apart.
+- Its commits are those made while one of its agents that edit worked, from its step's (or its fix's) start to its
+  `done`. Your commits before, between and after aren't listed as its, nor are their files, nor those you make while a
+  job that only reads works (it works on a snapshot and commits nothing in your checkout). One you make while its agent
+  that edits works is counted as its: git can't tell them apart.
 - Uncommitted changes are counted (`· 2 not committed`), not listed.
 
 ## A run's pane

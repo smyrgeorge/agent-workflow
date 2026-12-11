@@ -1253,17 +1253,22 @@ once it's done."
         (should-not (agent-workflow-issue-branch-made project issue))))))
 
 (ert-deftest agent-workflow-steps/its-own-commits-in-your-checkout ()
-  "A run in your checkout: its commits are those made while its agents
-worked (from a step's start, or a fix's, to its done, or the run's end);
-yours before, between and after aren't its, nor are their files; a change
-not committed, counted, not listed. Kept in its state.json."
+  "A run in your checkout: its commits are those made while its agents that
+edit worked (from a step's start, or a fix's, to its done, or the run's
+end); yours before, between and after aren't its, nor are their files, nor
+those made while a job that only reads worked (its agent can't edit: on a
+snapshot); a change not committed, counted, not listed. Kept in its
+state.json."
   (let* ((project (file-name-as-directory (make-temp-file "awf-own" t)))
          (default-directory project)
+         (agent-workflow--definitions-cache (make-hash-table :test #'equal))
          (run (agent-workflow-run--make :project project :issue "github" :n 1 :dir (file-name-as-directory (make-temp-file "awf-run" t))
                                         :state 'running :spent '(:cost 0 :tokens 0)
                                         :workflow '(:name "github" :checkout t
-                                                    :jobs (("green" :name "green" :steps ((:kind run :run "watch.sh" :on-fail "ci")))))
-                                        :jobs (list (cons "green" (list :status 'running :step 0))))))
+                                                    :jobs (("green" :name "green" :steps ((:kind run :run "watch.sh" :on-fail "ci")))
+                                                           ("audit" :name "audit" :steps ((:kind agent :agent "reader")))))
+                                        :jobs (list (cons "green" (list :status 'running :step 0))
+                                                    (cons "audit" (list :status 'running :step 0))))))
     (unwind-protect
         (cl-flet ((commit (file)
                     (write-region file nil (expand-file-name file project))
@@ -1276,6 +1281,17 @@ not committed, counted, not listed. Kept in its state.json."
           (commit "base.txt")
           (setf (agent-workflow-run-base run) (list :branch "main" :commit (car (agent-workflow--git-lines "rev-parse" "HEAD"))))
           (commit "mine-before.txt")
+          ;; A job that only reads: yours while its agent works aren't its.
+          (make-directory (expand-file-name ".agent-workflow/agents" project) t)
+          (write-region "---\ndescription: reads\ndeny: Edit, Write\n---\nRead it.\n" nil
+                        (expand-file-name ".agent-workflow/agents/reader.md" project))
+          (call-process "git" nil nil nil "add" ".agent-workflow")
+          (call-process "git" nil nil nil "commit" "-q" "-m" "reader")
+          (event "step-started" :job "audit" :step 0 :agent "reader-1")
+          (should-not (plist-get (agent-workflow--job run "audit") :head))
+          (commit "mine-while-it-reads.txt")
+          (event "step-ended" :job "audit" :step 0 :outcome "clean")
+          (should-not (plist-get (agent-workflow--job run "audit") :own))
           ;; The script fails: its agent fixes it, commits; done.
           (event "step-started" :job "green" :step 0 :kind "run")
           (should-not (plist-get (agent-workflow--job run "green") :head))
