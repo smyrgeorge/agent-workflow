@@ -257,7 +257,9 @@ its first message sent."
             (should (equal (car denied) "Bash(git push:*)"))
             (dolist (tool '("Edit" "Write" "NotebookEdit"))
               (dolist (pattern '(".agent-workflow/**" ".agent-shell/agent-workflow/workflows/**"
-                                 ".agent-shell/agent-workflow/agents/**"))
+                                 ".agent-shell/agent-workflow/agents/**"
+                                 ".agent-shell/agent-workflow/runs/**/workflow.yml"
+                                 ".agent-shell/agent-workflow/runs/**/workflows/**"))
                 (should (member (format "%s(%s)" tool pattern) denied))
                 (should (member (format "%s(%s%s)" tool main pattern) denied))))
             (should (string-prefix-p "Edit(//" (seq-find (lambda (rule) (string-search main rule)) denied)))))

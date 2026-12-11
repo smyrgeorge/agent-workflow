@@ -207,7 +207,7 @@ For step INDEX of JOB of RUN, its OUTPUT, WHAT it was."
                          :job job :definition definition :type (plist-get info :type) :title (plist-get info :title)
                          :branch (agent-workflow--run-branch run)
                          :place (and (agent-workflow-run-checkout-p run) (agent-workflow--run-worktree run))
-                         :values (append (agent-workflow--job-values run job) (agent-workflow--run-values run))
+                         :values (append (agent-workflow--job-values run job) (agent-workflow--run-values run job))
                          :prompt prompt :snapshot snapshot
                          :tracked (agent-workflow-run-tracked-p run))))
             (agent-workflow--job-set run job :agent agent)
@@ -267,7 +267,8 @@ fixed and run again, while its retries last; used up, the run asks you."
 
 (defun agent-workflow--script-environment (run job)
   "A script's environment for JOB of RUN (\"NAME=VALUE\"...).
-Its run's inputs, INPUT_NAME each (`agent-workflow-input-variable').  On
+Its run's inputs, INPUT_NAME each (`agent-workflow-input-variable'); a
+job of a workflow a job of the run's runs, that workflow's.  On
 its tracker's issue, the tracker's too
 \(`agent-workflow-tracker-environment')."
   (let* ((project (agent-workflow-run-project run))
@@ -283,7 +284,7 @@ its tracker's issue, the tracker's too
                   (format "ROUND=%d" (or (plist-get state :round) 1))
                   (format "TRY=%d" (max 1 (agent-workflow--tries run job (plist-get state :step)))))
             (mapcar (lambda (input) (concat (agent-workflow-input-variable (car input)) "=" (cdr input)))
-                    (agent-workflow-run-inputs run))
+                    (agent-workflow--job-inputs run job))
             (and (agent-workflow-run-tracked-p run)
                  (agent-workflow-tracker-environment project (agent-workflow-run-issue run) job)))))
 
@@ -431,7 +432,7 @@ place."
     (setq outcome
           (condition-case err
               (progn
-                (agent-workflow--with-helpers run
+                (agent-workflow--with-helpers run (agent-workflow--job-scope job)
                   (let ((text (plist-get step :elisp)) (start 0))
                     (while (not (string-blank-p (substring text start)))
                       (let ((read (read-from-string text start)))

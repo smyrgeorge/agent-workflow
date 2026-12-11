@@ -1079,8 +1079,9 @@ once done."
                       (agent-workflow--pane-fixing run job state)))
          (model (and agent (agent-workflow--pane-job-model job state)))
          (detail (string-join
-                  (delq nil (list (and (eq status 'skipped) (plist-get spec :if)
-                                       (format "its if: %s" (string-trim (plist-get spec :if))))
+                  (delq nil (list (when-let* (((eq status 'skipped))
+                                              (conditions (agent-workflow--conditions-text job spec)))
+                                    (format "its if: %s" conditions))
                                   (and agent (not (eq status 'skipped))
                                        (concat "agent " (plist-get agent :agent) (if model (format " (%s)" model) "")))
                                   (and asks (not (eq status 'skipped))

@@ -60,6 +60,18 @@ empty. A dry run takes them too (`--input`), its `if:` reading them; one not giv
 | `outcomes` | what an agent's outcome does: `continue`, or `rerun JOB` (that job and every job after it again) |
 | `max-rounds` | how many times this job may send the work back |
 | `concurrency` | how many of it run at once, across the workflow's runs (`merge: 1`) |
+| `workflow` | a whole workflow (a project's, by name), run as this job; it takes only `needs`, `if` and `with` |
+| `with` | what a job running a workflow gives that workflow's inputs (`{pushed: 5}`); text can name this workflow's inputs (`'{inputs.pushed}'`) |
+
+### A job running a workflow
+
+Its workflow's jobs are put in the run, named after the job: `leaks.audit`, `leaks.fix`. Those needing none of its own
+come after the job's `needs`; a job needing it waits for all of them; the job's `if` holds for each, or they're all
+skipped. Inside it, names are its own: its `needs`, `rerun`, `if`, `elisp`, `{jobs.audit.notes}` and its inputs
+(`{inputs.pushed}`, `(input 'pushed)`, `INPUT_PUSHED`, given by `with`, else their defaults) mean what they mean when it
+runs alone. Outside, a job of it is `IMPORT.JOB` (`{jobs.leaks.fix.notes}`, `(job-outcome 'leaks.fix)`). The run, its
+budget, `concurrency` and the rest are the importing workflow's; one step failing the run (exit 3) fails it all. The
+imported workflow must work where this one does (`runs-in`), and be on no ticket unless this one is on one.
 
 ## A step
 
@@ -99,7 +111,10 @@ more, or two the same label; `options`, `multiple` or `note` on a step not an `a
 a `run` nor an `elisp`; an option's `outcome` not `done`
 nor one of its job's `outcomes`, or with `multiple: true`; `inputs` in a workflow on a ticket; an input's name that
 isn't one, a `type` not one there is, `options` (fewer than two, or two the same) or `pattern` (not a regexp) on an
-input not a string's, a `default` its input doesn't take; `{inputs.X}` of no input.
+input not a string's, a `default` its input doesn't take; `{inputs.X}` of no input; a job running a workflow (`workflow`)
+that isn't there, has errors, runs itself (directly or not), works elsewhere (`runs-in`) or is on a ticket in a
+workflow on none, with a `with` its inputs don't take, a required input not given, or another key than `needs`, `if`
+and `with`; a `rerun` of it, or `{jobs.X.notes}` of it (not of one of its jobs, `{jobs.X.JOB.notes}`).
 
 A warning keeps it: an unknown key; a `for` type the project's tracker doesn't list; a `for` with no `ticket: true`;
 `{jobs.X.notes}` of a job not before it (empty then); `retries`, `retry-from` or `on-fail` on an agent step (or an

@@ -180,8 +180,8 @@ as seconds, or nil if it isn't one."
     "output" "note" "round" "try")
   "The variables a step's prompt and an agent may name, as {NAME};
 and {jobs.JOB.outcome}, {jobs.JOB.notes}, {jobs.JOB.answer} (its ask:
-step's), JOB one of the workflow's jobs; {inputs.NAME}, one of its
-inputs (workflows.el).")
+step's), JOB one of the workflow's jobs (or of a workflow one of them
+runs: leaks.fix); {inputs.NAME}, one of its inputs (workflows.el).")
 
 (defconst agent-workflow--variable-regexp "{\\([a-z][a-z0-9-]*\\(?:\\.[a-z0-9-]+\\)*\\)}"
   "A {variable} in a text: what looks like one ({ \"a\": 1 } doesn't).")
@@ -196,9 +196,11 @@ inputs (workflows.el).")
 
 (defun agent-workflow--variable-job (name)
   "The job NAME (a variable) is about, or nil.
-NAME one of jobs.JOB.outcome, jobs.JOB.notes, jobs.JOB.answer: JOB;
-another: nil."
-  (when (string-match "\\`jobs\\.\\([a-z][a-z0-9-]*\\)\\.\\(outcome\\|notes\\|answer\\)\\'" name)
+NAME one of jobs.JOB.outcome, jobs.JOB.notes, jobs.JOB.answer: JOB,
+maybe a job of the workflow another runs (jobs.leaks.fix.notes:
+leaks.fix); another: nil."
+  (when (string-match "\\`jobs\\.\\([a-z][a-z0-9-]*\\(?:\\.[a-z][a-z0-9-]*\\)*\\)\\.\\(outcome\\|notes\\|answer\\)\\'"
+                      name)
     (match-string 1 name)))
 
 (defun agent-workflow--variable-input (name)

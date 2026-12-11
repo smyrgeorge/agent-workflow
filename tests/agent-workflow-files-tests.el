@@ -1502,4 +1502,271 @@ jobs:
                  "build: its step 2 returns 1, its retries used up: it asks you"))
   (should (member "docs: skipped (its if)" (agent-workflow-test-awf--dry-lines (agent-workflow-test-awf--dry-run nil nil "task")))))
 
+;; ====== A JOB RUNNING A WORKFLOW ======
+
+(defconst agent-workflow-test-awf--leaks "description: audited
+inputs:
+  pushed:
+    type: number
+    default: 5
+  label:
+    required: true
+max-rounds: 4
+jobs:
+  audit:
+    agent: review
+    prompt: Audit {inputs.pushed} for {inputs.label}.
+    outcomes: {clean: continue, leaks: continue}
+  fix:
+    needs: audit
+    if: (equal (job-outcome 'audit) \"leaks\")
+    agent: build
+    prompt: 'Fix: {jobs.audit.notes}'
+    outcomes: {again: rerun audit}
+"
+  "A workflow another runs: its inputs, its jobs naming each other.")
+
+(defconst agent-workflow-test-awf--publish "description: audited, then pushed
+inputs:
+  n:
+    type: number
+jobs:
+  check:
+    run: echo check
+  leaks:
+    needs: check
+    if: (> (or (input 'n) 0) 0)
+    workflow: leaks
+    with: {pushed: '{inputs.n}', label: docs}
+  push:
+    needs: leaks
+    agent: build
+    prompt: 'Push. The fix said: {jobs.leaks.fix.notes}'
+"
+  "A workflow running leaks between two jobs of its own.")
+
+(defun agent-workflow-test-awf--imports-project (name &rest files)
+  "A project NAME with the agents build and review and FILES.
+FILES: a workflow's name and its text, each, in its .agent-workflow/.
+Its folder."
+  (let ((project (agent-workflow-test-awf--project name)))
+    (dolist (agent '("build" "review"))
+      (agent-workflow-test-awf--file project (format ".agent-workflow/agents/%s.md" agent)
+                                     agent-workflow-test-awf--definition-text))
+    (while files
+      (agent-workflow-test-awf--file project (format ".agent-workflow/workflows/%s.yml" (pop files)) (pop files)))
+    project))
+
+(defun agent-workflow-test-awf--problems-of (project name)
+  "PROJECT's problems in its workflow NAME's file: (LEVEL LINE \"what\") each."
+  (agent-workflow-test-awf--said
+   (seq-filter (lambda (problem) (equal (file-name-base (nth 2 problem)) name))
+               (agent-workflow-workflow-problems project))))
+
+(ert-deftest agent-workflow-files/a-job-running-a-workflow ()
+  "workflow: on a job puts that workflow's jobs in, named JOB.NAME: those
+needing none of its own after the job's needs, every one under its if:
+too (read where it's written); a job needing it waits for all of them.
+Inside, its needs and rerun its own; its max-rounds its jobs'; its
+inputs given by with:, {inputs.NAME} filled from the importing run's,
+else their defaults.  Kept: the workflows it imports, where they're
+from.  One running a workflow running another: names, scopes and
+conditions nested."
+  (let ((starters (agent-workflow-test-awf--dir "imports-starters"))
+        (project (agent-workflow-test-awf--imports-project
+                  "imports" "leaks" agent-workflow-test-awf--leaks "publish" agent-workflow-test-awf--publish
+                  "outer" "description: x
+jobs:
+  pub:
+    if: (eq 1 1)
+    workflow: publish
+    with: {n: 2}
+  after:
+    needs: pub
+    run: echo after
+")))
+    (agent-workflow-test-awf--with-starters starters
+      (let* ((workflows (agent-workflow-workflows project))
+             (publish (alist-get "publish" workflows nil nil #'equal))
+             (job (lambda (workflow name) (alist-get name (plist-get workflow :jobs) nil nil #'equal))))
+        (should-not (agent-workflow-workflow-problems project))
+        (should (equal (mapcar #'car (plist-get publish :jobs)) '("check" "leaks.audit" "leaks.fix" "push")))
+        (should (equal (plist-get (funcall job publish "leaks.audit") :needs) '("check")))
+        (should (equal (plist-get (funcall job publish "leaks.fix") :needs) '("leaks.audit")))
+        ;; Needing leaks: its last job (fix needs audit).
+        (should (equal (plist-get (funcall job publish "push") :needs) '("leaks.fix")))
+        (should (equal (agent-workflow--conditions "leaks.audit" (funcall job publish "leaks.audit"))
+                       '((nil . "(> (or (input 'n) 0) 0)"))))
+        (should (equal (agent-workflow--conditions "leaks.fix" (funcall job publish "leaks.fix"))
+                       '((nil . "(> (or (input 'n) 0) 0)") ("leaks" . "(equal (job-outcome 'audit) \"leaks\")"))))
+        (should (equal (plist-get (funcall job publish "leaks.fix") :outcomes) '(("again" rerun "leaks.audit"))))
+        (should (equal (plist-get (funcall job publish "leaks.fix") :max-rounds) 4))
+        (should-not (plist-get (funcall job publish "push") :max-rounds))
+        (let ((with (plist-get (cdr (assoc "leaks" (plist-get publish :scopes))) :with)))
+          (should (equal (cdr (assoc "pushed" with)) "{inputs.n}"))
+          (should (equal (cdr (assoc "label" with)) "docs")))
+        (should (equal (mapcar (lambda (import) (list (car import) (plist-get (cdr import) :origin)))
+                               (plist-get publish :imports))
+                       '(("leaks" project))))
+        (should (equal (agent-workflow--scope-inputs publish '(("n" . "3")) "leaks")
+                       '(("pushed" . "3") ("label" . "docs"))))
+        (should (equal (agent-workflow--scope-inputs publish '(("n" . "")) "leaks")
+                       '(("pushed" . "5") ("label" . "docs"))))
+        (should (eql (agent-workflow--scope-input publish '(("n" . "3")) "leaks" "pushed") 3))
+        ;; Nested: publish run by outer's pub.
+        (let ((outer (alist-get "outer" workflows nil nil #'equal)))
+          (should (equal (mapcar #'car (plist-get outer :jobs))
+                         '("pub.check" "pub.leaks.audit" "pub.leaks.fix" "pub.push" "after")))
+          (should (equal (plist-get (funcall job outer "after") :needs) '("pub.push")))
+          (should (equal (plist-get (funcall job outer "pub.leaks.audit") :needs) '("pub.check")))
+          (should (equal (agent-workflow--conditions "pub.leaks.fix" (funcall job outer "pub.leaks.fix"))
+                         '((nil . "(eq 1 1)") ("pub" . "(> (or (input 'n) 0) 0)")
+                           ("pub.leaks" . "(equal (job-outcome 'audit) \"leaks\")"))))
+          (should (equal (plist-get (funcall job outer "pub.leaks.fix") :outcomes) '(("again" rerun "pub.leaks.audit"))))
+          (should (equal (mapcar #'car (plist-get outer :scopes)) '("pub" "pub.leaks")))
+          (should (equal (mapcar #'car (plist-get outer :imports)) '("publish" "leaks")))
+          (should (equal (agent-workflow--scope-inputs outer nil "pub.leaks") '(("pushed" . "2") ("label" . "docs")))))
+        (should (equal (agent-workflow--job-scope "pub.leaks.fix") "pub.leaks"))
+        (should-not (agent-workflow--job-scope "after"))))))
+
+(ert-deftest agent-workflow-files/a-job-running-a-workflow-checked ()
+  "Its problems at its line: no such workflow, one with errors, going
+round, on a ticket in one on none, working elsewhere (runs-in:), a with:
+not one of its inputs or not a value it takes, a required input not
+given, a key but needs:, if: and with:; from another job, a rerun of it,
+{jobs.X...} of it (not of a job of its) or of one of its jobs it doesn't
+have, a job of one running no workflow; with: filled from nothing but
+its inputs.  Each leaves the workflow out."
+  (let ((starters (agent-workflow-test-awf--dir "imports-checked-starters"))
+        (project (agent-workflow-test-awf--imports-project
+                  "imports-checked" "leaks" agent-workflow-test-awf--leaks
+                  "a" "description: x\njobs:\n  x:\n    workflow: nope\n"
+                  "broken" "description: x\njobs:\n  x:\n    agent: nobody\n"
+                  "b" "description: x\njobs:\n  x:\n    workflow: broken\n"
+                  "c" "description: x\njobs:\n  x:\n    workflow: c\n"
+                  "d" "description: x\njobs:\n  x:\n    workflow: e\n"
+                  "e" "description: x\njobs:\n  x:\n    workflow: d\n"
+                  "onticket" "description: x\nticket: true\njobs:\n  x:\n    run: echo\n"
+                  "f" "description: x\njobs:\n  x:\n    workflow: onticket\n"
+                  "here" "description: x\nruns-in: checkout\njobs:\n  x:\n    run: echo\n"
+                  "g" "description: x\njobs:\n  x:\n    workflow: here\n"
+                  "h" "description: x
+jobs:
+  x:
+    workflow: leaks
+    with:
+      nope: 1
+      pushed: many
+"
+                  "i" "description: x
+jobs:
+  x:
+    workflow: leaks
+    agent: build
+    with: {label: a}
+  y:
+    needs: x
+    agent: build
+    prompt: '{jobs.x.notes} {jobs.z.w.notes}'
+    outcomes: {again: rerun x}
+  z:
+    run: echo
+"
+                  "j" "description: x
+jobs:
+  x:
+    workflow: leaks
+    with: {label: '{issue.title}', pushed: '{inputs.n}'}
+"
+                  "k" "description: x
+jobs:
+  x:
+    workflow: leaks
+    with: {label: a}
+  y:
+    needs: x
+    agent: build
+    prompt: '{jobs.x.nope.notes}'
+")))
+    (agent-workflow-test-awf--with-starters starters
+      (let ((names (mapcar #'car (agent-workflow-workflows project))))
+        (should (equal names '("here" "leaks" "onticket")))
+        ;; Its list: every workflow read, those that can't be put in too.
+        (should (equal (agent-workflow-test-awf--problems-of project "a")
+                       '((error 4 "workflow nope: no such workflow (a, b, c, d, e, f, g, h, here, k, leaks, onticket)"))))
+        (should (equal (agent-workflow-test-awf--problems-of project "b")
+                       '((error 4 "workflow broken: its file has errors (agent-workflow check lists them)"))))
+        (should (equal (agent-workflow-test-awf--problems-of project "c")
+                       '((error 4 "workflow c: it goes round: c → c"))))
+        (should (string-match-p "\\`workflow e: it can't be put in: .*/e\\.yml:4: workflow d: it goes round: d → e → d\\'"
+                                (nth 2 (car (agent-workflow-test-awf--problems-of project "d")))))
+        (should (equal (agent-workflow-test-awf--problems-of project "f")
+                       '((error 4 "workflow onticket: it runs on a ticket (ticket: true), this one on none: it'd have no issue"))))
+        (should (equal (agent-workflow-test-awf--problems-of project "g")
+                       '((error 4 "workflow here: it works in your checkout (runs-in: checkout), this one in a worktree of its own (runs-in: worktree): both must work in the same place"))))
+        (should (equal (agent-workflow-test-awf--problems-of project "h")
+                       '((error 5 "with: leaks's input label is required (with: {label: ...})")
+                         (error 6 "with nope: leaks has no input nope (pushed, label)")
+                         (error 7 "with pushed: many: a number"))))
+        (should (equal (agent-workflow-test-awf--problems-of project "i")
+                       '((error 5 "agent: a job running a workflow (workflow:) takes needs:, if: and with: only")
+                         (error 10 "prompt: {jobs.x.notes}: x runs a workflow: one of its jobs says it ({jobs.x.JOB.notes})")
+                         (error 10 "prompt: {jobs.z.w.notes}: z runs no workflow (workflow:): no job w of its")
+                         (error 11 "again: rerun x: it runs a workflow (workflow:), no steps of its own to run again"))))
+        (should (equal (agent-workflow-test-awf--problems-of project "j")
+                       ;; yaml.el gives a flow mapping's keys last first.
+                       '((error 5 "with pushed: {inputs.n}: no such input (it has none: inputs:)")
+                         (error 5 "with label: {issue.title}: only this workflow's inputs are filled in here ({inputs.NAME})"))))
+        (should (equal (agent-workflow-test-awf--problems-of project "k")
+                       '((error 6 "prompt: {jobs.x.nope.notes}: x has no job nope (audit, fix)"))))))))
+
+(ert-deftest agent-workflow-files/a-job-running-a-workflow-trusted ()
+  "Yours running a workflow of the project's: run only once you trust the
+project, as its own; the check of a file alone puts the project's in."
+  (let ((starters (agent-workflow-test-awf--dir "imports-trust-starters"))
+        (project (agent-workflow-test-awf--imports-project "imports-trust" "leaks" agent-workflow-test-awf--leaks))
+        (agent-ui-trust-file (agent-workflow-test-tmp-file (format "trusted-%d.el" (random 100000)))))
+    (agent-workflow-test-awf--file project ".agent-shell/agent-workflow/workflows/mine.yml"
+                                   "description: x\njobs:\n  x:\n    workflow: leaks\n    with: {label: a}\n")
+    (agent-workflow-test-awf--with-starters starters
+      (let ((mine (alist-get "mine" (agent-workflow-workflows project) nil nil #'equal)))
+        (should (eq (plist-get mine :origin) 'local))
+        (should (agent-workflow--project-code-p mine))
+        (should-error (agent-workflow--check-trust project mine nil) :type 'user-error)
+        (agent-ui-trust-project project)
+        (should-not (agent-workflow--check-trust project mine nil)))
+      (let ((drafts (agent-workflow-test-awf--dir "imports-drafts")))
+        (should-not (agent-workflow-check-problems
+                     project (agent-workflow-test-awf--file drafts "ok.yml" "description: x\njobs:\n  x:\n    workflow: leaks\n    with: {label: a}\n")))
+        (should (equal (agent-workflow-test-awf--said
+                        (agent-workflow-check-problems
+                         project (agent-workflow-test-awf--file drafts "no.yml" "description: x\njobs:\n  x:\n    workflow: nope\n")))
+                       '((error 4 "workflow nope: no such workflow (leaks, mine)"))))))))
+
+(ert-deftest agent-workflow-files/a-dry-run-of-a-job-running-a-workflow ()
+  "A dry run walks the jobs put in, by their names (leaks.audit=leaks), each
+if: read where it's written: the importing one's (its inputs), its own
+\(its jobs)."
+  (let ((starters (agent-workflow-test-awf--dir "imports-dry-starters"))
+        (project (agent-workflow-test-awf--imports-project
+                  "imports-dry" "leaks" agent-workflow-test-awf--leaks "publish" agent-workflow-test-awf--publish)))
+    (agent-ui-trust-project project)
+    (agent-workflow-test-awf--with-starters starters
+      (let ((publish (alist-get "publish" (agent-workflow-workflows project) nil nil #'equal))
+            (definitions (agent-workflow-agent-definitions project)))
+        (let ((result (agent-workflow--dry-run publish :info (agent-workflow--workflow-info publish) :project project
+                                               :definitions definitions :inputs '(("n" . "2"))
+                                               :outcomes '(("leaks.audit" "leaks")))))
+          (should-not (plist-get result :stopped))
+          (should (member "leaks.audit: done (leaks)" (agent-workflow-test-awf--dry-lines result)))
+          (should (equal (mapcar #'cdr (plist-get result :end)) '(done done done done))))
+        (let ((result (agent-workflow--dry-run publish :info (agent-workflow--workflow-info publish) :project project
+                                               :definitions definitions :inputs '(("n" . "2")))))
+          (should (equal (plist-get result :end)
+                         '(("check" . done) ("leaks.audit" . done) ("leaks.fix" . skipped) ("push" . done)))))
+        (let ((result (agent-workflow--dry-run publish :info (agent-workflow--workflow-info publish) :project project
+                                               :definitions definitions :inputs '(("n" . "0")))))
+          (should (equal (plist-get result :end)
+                         '(("check" . done) ("leaks.audit" . skipped) ("leaks.fix" . skipped) ("push" . done)))))))))
+
 ;;; agent-workflow-files-tests.el ends here

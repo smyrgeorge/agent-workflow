@@ -102,6 +102,9 @@ The issue's worktree is `.agent-shell/agent-workflow/worktrees/ISSUE`, on the is
 (`feat/demo-a1b-lexer-escapes`, `fix/` for a bug). It's made from your checkout's HEAD the first time a job needs it,
 locked with the issue as its reason, and kept out of git (`.agent-shell/` goes in the repository's `info/exclude`).
 
+A job running a whole workflow (`workflow: leaks`) has its jobs put in the run, named `leaks.audit`, `leaks.fix`: they
+run, wait and are sent back as the run's own ([A job running a workflow](workflows.md#a-job-running-a-workflow)).
+
 A job's steps run in order. A job with an agent step keeps that agent to its last step.
 
 - The agent ends its step itself with `agent-workflow done OUTCOME "notes"`, then ends its turn
@@ -642,6 +645,7 @@ operation: [The command line](command-line.md).
 | `.agent-shell/agent-workflow/runs/ISSUE/N/journal.jsonl` | Every event of the issue's run N, one JSON line each, as it happens |
 | `state.json` beside it | The run as it stands, made again from the journal: its inputs too |
 | `workflow.yml` beside it | The workflow as the run started |
+| `workflows/` beside it | The workflows its jobs run (`workflow: NAME`), as the run started |
 | `log.txt` beside it | The journal as lines to read. If it's gone, it's made again from the journal |
 | `logs/` beside it | The scripts' output |
 | The issue, in your tracker | What the run writes through the tracker: in progress, its summary (its state, its jobs', the job running), what each job said; closed once merged ([What a run writes](trackers.md#what-a-run-writes)). A task's run keeps its issue in its `state.json` |
@@ -660,6 +664,8 @@ dashboards and its workflows.
 - The starters and yours (out of git) are trusted.
 - A file under `.agent-shell/agent-workflow/` that the repository tracks (someone committed it) is the project's, not
   yours.
+- A workflow that runs one of the project's (`workflow: NAME`) runs the project's code: it's asked for, or refused, as
+  the project's own.
 
 | Command | Action |
 |---|---|
@@ -669,7 +675,8 @@ dashboards and its workflows.
 Agents can't change what runs them:
 
 - Every agent is denied editing what runs it: `.agent-workflow/`, and your own workflows and agents
-  (`.agent-shell/agent-workflow/workflows/`, `agents/`, trusted without asking). This holds where it works, and in your
+  (`.agent-shell/agent-workflow/workflows/`, `agents/`, trusted without asking), and a run's copies of the workflows it
+  runs (`runs/ISSUE/N/workflow.yml`, `workflows/`), which it continues with. This holds where it works, and in your
   checkout by their absolute paths. Bash isn't covered: its agent's own rules have to watch it.
 - A branch that changes `.agent-workflow/` is merged only once you say so (`confirm ISSUE go`), whatever the workflow's
   `approve` says.

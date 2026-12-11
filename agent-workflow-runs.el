@@ -80,6 +80,7 @@
 (require 'agent-workflow-worktree)
 (require 'agent-workflow-pool)
 (require 'agent-workflow-tracker)
+(require 'agent-workflow-imports)
 
 
 (declare-function agent-workflow--agent-answered "agent-workflow-answers")
@@ -103,7 +104,6 @@
 (declare-function agent-workflow--tries "agent-workflow-steps")
 (declare-function agent-workflow-run-spent-now "agent-workflow-budget")
 (declare-function agent-workflow-run-ticket "agent-workflow-queue")
-(declare-function agent-workflow-input-lisp "agent-workflow-workflows")
 (defvar agent-workflow--paused)
 
 (declare-function agent-shell-insert "agent-shell")
@@ -453,16 +453,20 @@ JOB), STATE and STATUS strings, JOB the one running, or nil."
 
 ;; ====== IF ======
 
-(defmacro agent-workflow--with-helpers (run &rest body)
-  "BODY with RUN's helpers, as if: and elisp: steps have them:
+(defmacro agent-workflow--with-helpers (run scope &rest body)
+  "BODY with RUN's helpers, as if: and elisp: steps have them, in SCOPE.
 \(issue-id), (issue-type) (a symbol), (issue-labels), (issue-priority),
 \(issue-title), (job-outcome \='JOB), (job-status \='JOB), (job-answer
 \='JOB) (what you picked of its ask: step's options, a list), (input
 \='NAME) (its input's value: a boolean t or nil, a number a number, empty
-nil)."
-  (declare (indent 1))
-  (let ((info (make-symbol "info")) (run-var (make-symbol "run")))
+nil).  SCOPE: the job running the workflow they're of (a job's
+`agent-workflow--job-scope'), its jobs and inputs those they name: in
+\"leaks\", (job-outcome \='audit) is leaks.audit's; nil, the run's own
+workflow's."
+  (declare (indent 2))
+  (let ((info (make-symbol "info")) (run-var (make-symbol "run")) (scope-var (make-symbol "scope")))
     `(let* ((,run-var ,run)
+            (,scope-var ,scope)
             (,info (agent-workflow-run-info ,run-var)))
        (cl-letf (((symbol-function 'issue-id) (lambda () (plist-get ,info :id)))
                  ((symbol-function 'issue-type) (lambda () (and (plist-get ,info :type) (intern (plist-get ,info :type)))))
@@ -470,16 +474,22 @@ nil)."
                  ((symbol-function 'issue-priority) (lambda () (plist-get ,info :priority)))
                  ((symbol-function 'issue-title) (lambda () (plist-get ,info :title)))
                  ((symbol-function 'job-outcome)
-                  (lambda (name) (plist-get (agent-workflow--job ,run-var (format "%s" name)) :outcome)))
+                  (lambda (name)
+                    (plist-get (agent-workflow--job ,run-var (agent-workflow--scoped ,scope-var (format "%s" name)))
+                               :outcome)))
                  ((symbol-function 'job-status)
-                  (lambda (name) (plist-get (agent-workflow--job ,run-var (format "%s" name)) :status)))
+                  (lambda (name)
+                    (plist-get (agent-workflow--job ,run-var (agent-workflow--scoped ,scope-var (format "%s" name)))
+                               :status)))
                  ((symbol-function 'job-answer)
-                  (lambda (name) (plist-get (agent-workflow--job ,run-var (format "%s" name)) :answer)))
+                  (lambda (name)
+                    (plist-get (agent-workflow--job ,run-var (agent-workflow--scoped ,scope-var (format "%s" name)))
+                               :answer)))
                  ((symbol-function 'input)
                   (lambda (name)
-                    (let ((name (format "%s" name)))
-                      (agent-workflow-input-lisp (agent-workflow-run-workflow ,run-var) name
-                                                 (cdr (assoc name (agent-workflow-run-inputs ,run-var))))))))
+                    (agent-workflow--scope-input (agent-workflow-run-workflow ,run-var)
+                                                 (agent-workflow-run-inputs ,run-var)
+                                                 ,scope-var (format "%s" name)))))
          ,@body))))
 
 (defun agent-workflow--if-holds (run job)
@@ -488,16 +498,18 @@ nil)."
 Non-nil if JOB of RUN has no if:, or its Lisp holds, evaluated now with
 the run's helpers: (issue-id), (issue-type) (a symbol), (issue-labels),
 \(issue-priority), (issue-title), (job-outcome \='JOB), (job-status \='JOB),
-\(job-answer \='JOB), (input \='NAME).
-An error in it: the run waits for you, saying so."
-  (let ((form (plist-get (agent-workflow--job-spec run job) :if)))
-    (or (null form)
-        (condition-case err
-            (agent-workflow--with-helpers run
-              (eval (car (read-from-string form)) t))
-          (error
-           (agent-workflow--wait run job (format "%s: its if failed: %s" job (error-message-string err)))
-           (throw 'wait nil))))))
+\(job-answer \='JOB), (input \='NAME).  A job of a workflow a job of
+the run's runs: those jobs' if: too, each in its own scope
+\(`agent-workflow--conditions').  An error in one: the run waits for you,
+saying so."
+  (condition-case err
+      (seq-every-p (pcase-lambda (`(,scope . ,form))
+                     (agent-workflow--with-helpers run scope
+                       (eval (car (read-from-string form)) t)))
+                   (agent-workflow--conditions job (agent-workflow--job-spec run job)))
+    (error
+     (agent-workflow--wait run job (format "%s: its if failed: %s" job (error-message-string err)))
+     (throw 'wait nil))))
 
 ;; ====== A JOB ======
 
@@ -566,10 +578,20 @@ Its journal's line names the step it's at (its log's hint, `back' to it)."
                            :why why)
   (agent-workflow--refresh run))
 
-(defun agent-workflow--run-values (run)
-  "RUN's variables' values for an agent step.
-Its issue's, its inputs, what its jobs said."
-  (let ((info (agent-workflow-run-info run)))
+(defun agent-workflow--job-inputs (run job)
+  "The inputs JOB of RUN reads, ((NAME . VALUE)...): its workflow's.
+The run's; a job of a workflow a job of the run's runs, that workflow's
+\(`agent-workflow--scope-inputs'); JOB nil, the run's."
+  (agent-workflow--scope-inputs (agent-workflow-run-workflow run) (agent-workflow-run-inputs run)
+                                (and job (agent-workflow--job-scope job))))
+
+(defun agent-workflow--run-values (run &optional job)
+  "RUN's variables' values for an agent step of JOB.
+Its issue's, its inputs, what its jobs said.  JOB of a workflow a job
+of the run's runs: its inputs that workflow's, its jobs by the names it
+gives them first ({jobs.audit.notes}, leaks.audit's in leaks)."
+  (let ((info (agent-workflow-run-info run))
+        (scope (and job (agent-workflow--job-scope job))))
     (append (and (not (agent-workflow-run-ticket-p run))
                  ;; No ticket: {issue} is the run's name; its fields empty.
                  (list (cons "issue" (agent-workflow-run-name run))))
@@ -579,11 +601,21 @@ Its issue's, its inputs, what its jobs said."
                   (cons "issue.notes" (plist-get info :notes))
                   (cons "diff.stat" (agent-workflow--diff-stat run)))
             (mapcar (lambda (input) (cons (concat "inputs." (car input)) (cdr input)))
-                    (agent-workflow-run-inputs run))
-            (cl-loop for (job . state) in (agent-workflow-run-jobs run)
-                     append (list (cons (format "jobs.%s.outcome" job) (or (plist-get state :outcome) ""))
-                                  (cons (format "jobs.%s.notes" job) (or (plist-get state :notes) ""))
-                                  (cons (format "jobs.%s.answer" job) (string-join (plist-get state :answer) ", ")))))))
+                    (agent-workflow--job-inputs run job))
+            (and scope
+                 (cl-loop for (other . state) in (agent-workflow-run-jobs run)
+                          when (string-prefix-p (concat scope ".") other)
+                          append (agent-workflow--job-said (substring other (1+ (length scope))) state)))
+            (cl-loop for (other . state) in (agent-workflow-run-jobs run)
+                     append (agent-workflow--job-said other state)))))
+
+(defun agent-workflow--job-said (name state)
+  "What the job NAME (STATE, its state) said, as variables' values.
+\((\"jobs.NAME.outcome\" . OUTCOME) (\"jobs.NAME.notes\" . NOTES)
+\(\"jobs.NAME.answer\" . ANSWER)), each \"\" if it said none."
+  (list (cons (format "jobs.%s.outcome" name) (or (plist-get state :outcome) ""))
+        (cons (format "jobs.%s.notes" name) (or (plist-get state :notes) ""))
+        (cons (format "jobs.%s.answer" name) (string-join (plist-get state :answer) ", "))))
 
 (defun agent-workflow--diff-stat (run)
   "RUN's branch's changes against its main branch.
@@ -657,7 +689,7 @@ job's line in its pane, its session gone."
 the job's agent told it, or one started for it.  The pool full: the run
 waits, queued, for an agent."
   (let* ((held (plist-get (agent-workflow--job run job) :agent))
-         (values (append (agent-workflow--job-values run job) (agent-workflow--run-values run)))
+         (values (append (agent-workflow--job-values run job) (agent-workflow--run-values run job)))
          (outcomes (mapcar #'car (plist-get (agent-workflow--job-spec run job) :outcomes))))
     (if (and held (buffer-live-p (agent-workflow-agent-buffer held)))
         (progn

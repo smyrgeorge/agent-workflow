@@ -17,7 +17,8 @@ tools, rules and instructions a Markdown file. Emacs is the engine. Each run has
 ## Features
 
 - **Workflows as GitHub Actions writes them**: jobs, `needs`, jobs in parallel, steps in order, `if:` conditions,
-  retries, approvals, outcomes that send the work back to an earlier job.
+  retries, approvals, outcomes that send the work back to an earlier job. A job can run a whole workflow, given its
+  inputs, so workflows are put together in one run (`workflow: leaks`).
 - **Five kinds of step**: a script in any interpreter, Lisp, the built-in merge, a question for you (picked from its
   options, in the run's pane), or an agent.
 - **Agents as Markdown files**: what each may do without asking, what it may never do, its model, effort, permission

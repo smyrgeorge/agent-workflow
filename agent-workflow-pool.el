@@ -334,10 +334,12 @@ the tracker's (`agent-workflow-tracker-environment')."
                                                    (agent-workflow-agent-job agent)))))
 
 (defconst agent-workflow--protected
-  '(".agent-workflow/**" ".agent-shell/agent-workflow/workflows/**" ".agent-shell/agent-workflow/agents/**")
+  '(".agent-workflow/**" ".agent-shell/agent-workflow/workflows/**" ".agent-shell/agent-workflow/agents/**"
+    ".agent-shell/agent-workflow/runs/**/workflow.yml" ".agent-shell/agent-workflow/runs/**/workflows/**")
   "What runs an agent, which it never edits:
 the project's workflows, agents and scripts, and yours (trusted without
-asking: trust.el).")
+asking: trust.el); a run's copies of its workflow and of those it runs
+\(imports.el), what it goes on with once continued.")
 
 (defun agent-workflow--protected-rules (project)
   "Claude Code's rules denying an agent edits of what runs it.

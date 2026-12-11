@@ -13,7 +13,7 @@ it, and shows each run in a pane, an [Agent UI](https://github.com/smyrgeorge/ag
   first run, and what agents are told.
 - [Workflows](workflows.md): where they are, every key of a workflow, a job and a step, `needs` and jobs in parallel,
   `if:` conditions, outcomes, approval, retries and `on-fail`, variables, workflows without a ticket or in your
-  checkout, budgets, the starters, and what the check refuses.
+  checkout, a job running a whole workflow, budgets, the starters, and what the check refuses.
 - [Agents](agents.md): agent files and their keys, the starters' agents, the pool, what an agent is told and never
   does, how it ends its step, and agents other than Claude Code.
 - [Running workflows](running.md): starting runs, on issues or on tasks, how their jobs run, a run's pane, the runs'

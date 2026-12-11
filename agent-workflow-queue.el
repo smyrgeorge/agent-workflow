@@ -44,6 +44,7 @@
 (require 'agent-workflow-tracker)
 (require 'agent-workflow-trust)
 (require 'agent-workflow-runs)
+(require 'agent-workflow-imports)
 
 (declare-function vertico--exhibit "ext:vertico")
 
@@ -167,7 +168,7 @@ queued.  Its issue in progress, if it's on one."
     ;; changes of yours.
     (agent-workflow--keep-out-of-git project)
     (make-directory dir t)
-    (copy-file (plist-get spec :file) (expand-file-name "workflow.yml" dir) t)
+    (agent-workflow--copy-workflow spec dir)
     (apply #'agent-workflow--journal run "run-started" :workflow (plist-get spec :name) :by by
            :ticket (if (agent-workflow-run-ticket-p run) t :false)
            :task (if (plist-get info :task) t :false)
@@ -209,6 +210,8 @@ tool's agents working on the project's issues stop no run on no ticket
                     (agent-workflow-inputs-given spec inputs)
                   (user-error "%s runs on a ticket: M-x agent-workflow-run-ticket, or agent-workflow run ISSUE --workflow %s"
                               workflow workflow))))
+    ;; The workflows its jobs run given theirs, filled from them.
+    (agent-workflow--scopes-check spec given)
     (cond
      ((agent-workflow-run-of project workflow)
       (user-error "%s has a run already (%s)" workflow (agent-workflow-run-name (agent-workflow-run-of project workflow))))
@@ -451,7 +454,8 @@ every job is done or skipped."
           (cond
            ((not (agent-workflow--if-holds run job))
             (agent-workflow--job-set run job :status 'skipped :why nil)
-            (agent-workflow--journal run "job-skipped" :job job :if (plist-get (agent-workflow--job-spec run job) :if))
+            (agent-workflow--journal run "job-skipped" :job job
+                                     :if (agent-workflow--conditions-text job (agent-workflow--job-spec run job)))
             (agent-workflow--changed run)
             (setq again t))
            ((and (agent-workflow--job-edits-p run job) (agent-workflow--editing run))

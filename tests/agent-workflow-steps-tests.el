@@ -1109,6 +1109,91 @@ jobs:
                          [(:name "version" :value "") (:name "kind" :value "patch") (:name "dry" :value "true")
                           (:name "notes" :value "")])))))))
 
+(ert-deftest agent-workflow-steps/a-job-running-a-workflow ()
+  "A job running a workflow (workflow:): its jobs the run's, named
+JOB.NAME; its inputs given by with: ({inputs.NAME} of the run's filled
+in), as INPUT_NAME, (input \='NAME) and {inputs.NAME}; its if: and
+{jobs.NAME...} naming its own jobs; a job needing it waiting for all of
+them, reading one ({jobs.inner.ask.notes}); one under an if: that fails,
+every job of it skipped.  A with: its input doesn't take: refused,
+nothing started.  The workflows it runs kept in its folder, read back
+from there."
+  (agent-workflow-test-awr "imports"
+    (let ((env (agent-workflow-test-tmp-file "awr-imports-env.txt")))
+      (ignore-errors (delete-file env))
+      (write-region (format "description: inner
+inputs:
+  pushed:
+    type: number
+    default: 5
+  label:
+    required: true
+    options: [docs, code]
+jobs:
+  first:
+    run: printf '%%s|%%s|%%s' \"$INPUT_PUSHED\" \"$INPUT_LABEL\" \"$JOB\" > %s
+  second:
+    needs: first
+    if: (eq (job-status 'first) 'done)
+    elisp: (unless (and (eql (input 'pushed) 3) (equal (input 'label) \"docs\")) (signal 'agent-workflow-fail '(\"wrong\")))
+  ask:
+    needs: second
+    agent: review
+    prompt: 'Inner {inputs.pushed} {inputs.label}, second {jobs.second.outcome}.'
+" (shell-quote-argument env))
+                    nil (expand-file-name ".agent-workflow/workflows/inner.yml" project))
+      (write-region "description: outer
+inputs:
+  n:
+    type: number
+  l:
+    default: docs
+jobs:
+  inner:
+    workflow: inner
+    with: {pushed: '{inputs.n}', label: '{inputs.l}'}
+  skipped:
+    if: (eq 1 2)
+    workflow: inner
+    with: {label: code}
+  after:
+    needs: [inner, skipped]
+    agent: build
+    prompt: 'After: {jobs.inner.ask.notes}'
+" nil (expand-file-name ".agent-workflow/workflows/outer.yml" project))
+      (let ((agent-workflow-from-shell t))
+        (should (equal (cdr (car (cdr (agent-workflow-run "outer" project '(("n" . "3") ("l" . "nope"))))))
+                       "inner (workflow inner): label nope: one of docs, code"))
+        (should-not (agent-workflow-runs-of project))
+        (let ((run (car (car (agent-workflow-run "outer" project '(("n" . "3")))))))
+          (should (equal (mapcar #'car (agent-workflow-run-jobs run))
+                         '("inner.first" "inner.second" "inner.ask" "skipped.first" "skipped.second" "skipped.ask"
+                           "after")))
+          (should (agent-workflow-test-awr--wait (lambda () (file-exists-p env))))
+          (should (equal (with-temp-buffer (insert-file-contents env) (buffer-string)) "3|docs|inner.first"))
+          (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-test-awr--job run "inner.second") 'done))))
+          (should (agent-workflow-test-awr--wait
+                   (lambda () (member "Inner 3 docs, second ." (agent-workflow-test-awr--prompts "imports")))))
+          (dolist (job '("skipped.first" "skipped.second" "skipped.ask"))
+            (should (eq (agent-workflow-test-awr--job run job) 'skipped)))
+          ;; Its log says every if: it ran under.
+          (should (seq-some (lambda (line)
+                              (string-match-p "skipped\\.second.*skipped (if: (eq 1 2) and (eq (job-status 'first) 'done))"
+                                              line))
+                            (agent-workflow-log-lines run)))
+          (should (eq (agent-workflow-test-awr--job run "after") 'pending))
+          ;; Kept beside its copy, and read back from there.
+          (should (file-exists-p (expand-file-name "workflows/inner.yml" (agent-workflow-run-dir run))))
+          (should (equal (mapcar #'car (plist-get (agent-workflow-run-workflow
+                                                   (agent-workflow--read-run (agent-workflow-run-dir run)))
+                                                  :jobs))
+                         (mapcar #'car (agent-workflow-run-jobs run))))
+          (agent-workflow-test-awr--finish run "inner.ask" nil "all clear")
+          (should (agent-workflow-test-awr--wait
+                   (lambda () (member "After: all clear" (agent-workflow-test-awr--prompts "imports")))))
+          (agent-workflow-test-awr--finish run "after")
+          (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done)))))))))
+
 (ert-deftest agent-workflow-steps/a-run-in-your-checkout ()
   "runs-in: checkout: its job that edits waits while your checkout has
 changes not committed, then starts; its agent works in your checkout, its

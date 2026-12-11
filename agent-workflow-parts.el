@@ -40,6 +40,7 @@
   (require 'agent-workflow)
   (require 'agent-workflow-core)
   (require 'agent-workflow-agents)
+  (require 'agent-workflow-imports)
   (require 'agent-workflow-workflows)
   (require 'agent-workflow-worktree)
   (require 'agent-workflow-pool)

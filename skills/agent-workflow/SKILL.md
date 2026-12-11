@@ -94,7 +94,8 @@ jobs:
 
 Its keys, in a line each: `name` (its file's), `description`, `ticket` (`true`: it runs on an issue or a task; without it, on none), `runs-in` (`checkout`: in the user's), `for`, `concurrency`, `budget` (`cost`, `tokens`,
 `time`), `max-rounds`, `branch` (`delete` once merged, the default, or `keep`), `jobs`. A job: `needs`, `if`, `steps` (or one step's keys on the job itself), `approve`,
-`outcomes`, `max-rounds`, `concurrency`. A step: one of `agent` (with `prompt`), `run` (with `shell`), `elisp`, `uses`
+`outcomes`, `max-rounds`, `concurrency`; or `workflow` (a whole workflow, its jobs put in the run as `JOB.NAME`), with
+`needs`, `if` and `with` (its inputs) only. A step: one of `agent` (with `prompt`), `run` (with `shell`), `elisp`, `uses`
 (with `with`), `ask` (a question for the user, with `options`, `multiple`, `note`); and `name`, `timeout`, `retries`,
 `retry-from`, `on-fail`, `approve`.
 
@@ -118,5 +119,6 @@ warned about: an agent could change the check to make it pass. Lisp with `: ` in
   [references/scripts.md](references/scripts.md).
 - Running them: starting, following (logs, status, the pane), what a run waits for, its questions, going back, loops,
   approval, budgets, continuing, its journal and files: [references/running.md](references/running.md).
-- Patterns: a feature, a bug, something small, a parallel review, an approval gate, a suite on the merge:
+- Patterns: a feature, a bug, something small, a parallel review, an approval gate, a suite on the merge, workflows put
+  together:
   [references/patterns.md](references/patterns.md).

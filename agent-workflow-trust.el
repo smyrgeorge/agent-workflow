@@ -48,12 +48,14 @@
 (require 'agent-ui)
 (require 'agent-workflow)
 (require 'agent-workflow-core)
+(require 'agent-workflow-imports)
 
 (defun agent-workflow--check-trust (project workflow ask)
   "A user error unless WORKFLOW (a plist) may run in PROJECT.
-A starter or yours, or the project's when you trust it; ASK: asked if
-you don't (run it, trust the project, no)."
-  (when (and (eq (plist-get workflow :origin) 'project) (not (agent-ui-project-trusted-p project)))
+A starter or yours, or the project's when you trust it (or one running a
+workflow of the project's: `agent-workflow--project-code-p'); ASK: asked
+if you don't (run it, trust the project, no)."
+  (when (and (agent-workflow--project-code-p workflow) (not (agent-ui-project-trusted-p project)))
     (let ((name (file-name-nondirectory (directory-file-name project))))
       (if (not ask)
           (agent-workflow--refuse "%s's workflows run as you, and you don't trust it yet: M-x agent-ui-trust-project in it" name)

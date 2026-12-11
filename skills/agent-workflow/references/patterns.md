@@ -122,3 +122,30 @@ jobs:
 ```
 
 `tag.sh` reads `INPUT_VERSION` from its environment.
+
+## Workflows put together
+
+A job runs a whole workflow (`workflow: NAME`): each stays one you can run alone, and this one puts them in order,
+in one run. Its jobs are named after the job (`audit.JOB`, `push.JOB`), and its inputs come from `with`
+([format.md](format.md#a-job-running-a-workflow)).
+
+```yaml
+name: publish
+description: Your commits audited for leaks, then pushed and their CI watched.
+runs-in: checkout
+budget: {cost: 30, time: 5h}
+inputs:
+  pushed:
+    type: number
+    default: 5
+jobs:
+  audit:
+    workflow: leaks
+    with: {pushed: '{inputs.pushed}'}
+  push:
+    needs: audit
+    workflow: github
+```
+
+`leaks` and `github` must work where it does (`runs-in: checkout`). A credential `leaks` finds fails the run before
+anything is pushed.

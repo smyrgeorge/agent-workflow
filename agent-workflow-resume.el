@@ -62,6 +62,7 @@
 (require 'agent-workflow-worktree)
 (require 'agent-workflow-pool)
 (require 'agent-workflow-runs)
+(require 'agent-workflow-imports)
 (require 'agent-workflow-queue)
 (require 'agent-workflow-where)
 
@@ -140,7 +141,7 @@ Emacs starting, every run of every project is looked at)."
              (over (and not-over
                         (memq (intern (or (plist-get saved :state) "")) agent-workflow--ended)))
              (workflow (and (not over)
-                            (car (agent-workflow-workflow-read workflow-file 'any (plist-get saved :workflow)))))
+                            (agent-workflow--run-workflow-read dir (plist-get saved :workflow))))
              (project (file-name-as-directory
                        (expand-file-name "../../../../../" (file-name-as-directory dir)))))
         (when workflow
@@ -248,7 +249,7 @@ names, new ones pending, gone ones dropped), its copy replaced."
                       "%s runs on no ticket now, this run on one (ticket: true, to go on with it)"
                     "%s runs on a ticket now, this run on none")
                   name))
-    (copy-file (plist-get now :file) (expand-file-name "workflow.yml" (agent-workflow-run-dir run)) t)
+    (agent-workflow--copy-workflow now (agent-workflow-run-dir run))
     (setf (agent-workflow-run-workflow run) now
           (agent-workflow-run-jobs run)
           (mapcar (lambda (job) (cons (car job) (or (agent-workflow--job run (car job)) (list :status 'pending :step 0))))

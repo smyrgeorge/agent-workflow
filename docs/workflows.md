@@ -118,6 +118,8 @@ A job's name is a lowercase letter, then lowercase letters, digits or `-`. A job
 | `outcomes` | What an agent's outcome does: `continue`, or `rerun JOB` ([below](#outcomes)) |
 | `max-rounds` | How many times this job may send the work back. The workflow's otherwise |
 | `concurrency` | How many of it run at once, across the workflow's runs (`merge: 1`) |
+| `workflow` | A whole workflow, run as this job: its jobs are put in the run ([below](#a-job-running-a-workflow)). Such a job takes only `needs`, `if` and `with` |
+| `with` | What a job running a workflow gives that workflow's [inputs](#inputs) |
 
 A step does one thing, and only one:
 
@@ -383,7 +385,7 @@ shell-quoted.
 | `{branch}`, `{worktree}` | The issue's branch, and where the step's agent works |
 | `{main}`, `{main-branch}`, `{project}` | Your checkout, its main branch, its folder's name |
 | `{diff.stat}` | The branch's changes against the main branch |
-| `{jobs.JOB.outcome}`, `{jobs.JOB.notes}` | What an earlier job said (JOB one of the workflow's) |
+| `{jobs.JOB.outcome}`, `{jobs.JOB.notes}` | What an earlier job said (JOB one of the workflow's, or `IMPORT.JOB`: a job of the workflow a job of its [runs](#a-job-running-a-workflow)) |
 | `{jobs.JOB.answer}` | What you picked of its [ask step](#ask-steps)'s options, with commas between |
 | `{inputs.NAME}` | What its run was given for the [input](#inputs) NAME; empty if nothing was |
 | `{output}` | A failing script's output |
@@ -518,6 +520,55 @@ worktree and no branch of its own.
 
 More: [In your checkout](running.md#in-your-checkout).
 
+## A job running a workflow
+
+A job can run a whole workflow, as a reusable workflow does in GitHub Actions. Each workflow stays one you can run on
+its own, and another puts them together. Here, your commits are audited for leaks before they're pushed, and the push
+waits for the audit:
+
+```yaml
+name: publish
+description: Your commits audited for leaks, then pushed and watched on GitHub.
+runs-in: checkout
+budget: {cost: 30, time: 5h}
+jobs:
+  leaks:
+    workflow: leaks
+    with: {pushed: 5}
+  github:
+    needs: leaks
+    workflow: github
+```
+
+The workflow it names is the project's, as `agent-workflow check` lists them: a starter, the project's or yours.
+
+- **One run.** Its jobs become the run's jobs, named after the job that runs them: `leaks.audit`, `leaks.fix`,
+  `github.check`. They're in one journal, one pane and one budget, and `back`, `status` and a dry run name them so
+  (`agent-workflow back publish leaks.fix "..."`).
+- **The order.** Its jobs that need none of its own come after the job's `needs`. A job that needs it waits for all of
+  its jobs, done or skipped. The job's `if` holds for every one of them: when it doesn't, they're all skipped.
+- **Inside, names are its own.** Its `needs`, `rerun`, `if` and `elisp` (`(job-outcome 'audit)`), `{jobs.audit.notes}`
+  and its inputs (`{inputs.pushed}`, `(input 'pushed)`, `INPUT_PUSHED`) mean what they mean when it runs alone.
+- **Outside**, a job of it is `IMPORT.JOB`: `{jobs.leaks.fix.notes}`, `(job-outcome 'leaks.fix)`.
+- **Its inputs** come from `with`, each a value its input takes. Text can name the importing workflow's inputs:
+  `with: {pushed: '{inputs.pushed}'}`, filled in as the run starts. An input not given has its default; a required one
+  must be given.
+- **What's the importing workflow's:** its `budget`, `concurrency`, `for`, `branch` and `description`. The imported
+  workflow's `max-rounds` stays with its jobs.
+- **A failure fails the whole run:** a step of it exiting 3, or an `elisp` step's abort, stops the jobs after it too.
+- **What the run keeps.** The workflows it runs are kept beside its copy (`workflows/NAME.yml`), so the run continues
+  as it started after Emacs restarts.
+- **Trust.** A workflow of yours that runs one of the project's runs only once you trust the project
+  ([Trust](running.md#trust)).
+
+The check refuses:
+
+- a workflow that isn't there, one with errors, or one that runs itself, directly or not (`a → b → a`);
+- one that works elsewhere (`runs-in`), or one on a ticket run by one on none;
+- a `with` key that isn't one of its inputs, a value its input doesn't take, a required input not given;
+- any key on the job but `needs`, `if` and `with`;
+- another job's `rerun` of it, or `{jobs.X.notes}` of it (name one of its jobs: `{jobs.X.JOB.notes}`).
+
 ## A pattern
 
 Reviews in parallel, an approval gate, a suite on the merge:
@@ -597,6 +648,9 @@ Errors:
 - `inputs` in a workflow on a ticket; an input's name that isn't one; a `type` that isn't one; `options` (fewer than
   two, or two the same) or `pattern` (not a regexp) on an input that isn't a string's; a `default` its input doesn't
   take; `{inputs.X}` of no input.
+- A job running a workflow: one that isn't there, has errors, goes round, works elsewhere, or is on a ticket in a
+  workflow on none; a `with` its inputs don't take, a required input not given; another key than `needs`, `if` and
+  `with`; a `rerun` of it, or `{jobs.X...}` of it rather than of one of its jobs ([above](#a-job-running-a-workflow)).
 
 Warnings:
 

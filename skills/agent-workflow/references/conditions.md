@@ -20,6 +20,9 @@ only reads it.
 | `(job-answer 'scope)` | what the user picked of a job's `ask` step's options, a list: `("The lexer")`; nil before it |
 | `(input 'version)` | its run's input ([format.md](format.md#inputs)): a string; a boolean `t` or `nil`; a number a number; empty `nil` |
 
+In a workflow a job runs (`workflow: leaks`), they name its own jobs and inputs: `(job-outcome 'audit)` is
+`leaks.audit`'s. Outside it, a job of it is `'leaks.audit`.
+
 ```yaml
 if: (member "security" (issue-labels))
 if: (and (eq (issue-type) 'bug) (<= (issue-priority) 1))
@@ -39,7 +42,7 @@ shell-quoted). Anything else in braces that looks like one (`{word}`, `{a.b}`) i
 | `{branch}`, `{worktree}` | the issue's branch, where the step's agent works |
 | `{main}`, `{main-branch}`, `{project}` | the user's checkout, its main branch, its folder's name |
 | `{diff.stat}` | the branch's changes against the main branch |
-| `{jobs.JOB.outcome}`, `{jobs.JOB.notes}` | what an earlier job said (JOB one of the workflow's) |
+| `{jobs.JOB.outcome}`, `{jobs.JOB.notes}` | what an earlier job said (JOB one of the workflow's, or `IMPORT.JOB`: one of the workflow a job of its runs) |
 | `{jobs.JOB.answer}` | what the user picked of its `ask` step's options, commas between |
 | `{inputs.NAME}` | what its run was given for its input NAME (a workflow with no ticket); empty if none |
 | `{output}` | a failing script's output |

@@ -66,6 +66,9 @@
 ;;       outcomes: {changes: rerun build, approved: continue}
 ;;       max-rounds: 10
 ;;       concurrency: 1
+;;     leaks:
+;;       workflow: leaks            a whole workflow, its jobs put in the
+;;       with: {pushed: 5}          run (imports.el); with: its inputs
 ;;   A step is agent: (with prompt:, and kind:, model: and effort:, over its
 ;;   agent's), run: (with shell:), elisp: (Lisp in
 ;;   your Emacs), uses: (a built-in: merge, its with: {suite: make
@@ -84,8 +87,11 @@
 ;; (:name :description :type string|text|number|boolean :options (LABEL...)
 ;; :default (as a run keeps it: a string) :required :pattern), JOB (:name :needs
 ;; :if :concurrency :approve :outcomes ((OUTCOME . continue|(rerun JOB))...)
-;; :max-rounds :steps (STEP...)), STEP (:kind agent|run|elisp|uses|ask :agent
-;; :name :prompt :agent-kind (its kind:) :model :effort :run :shell :elisp :uses
+;; :max-rounds :steps (STEP...)); one running a workflow (:name :needs :if
+;; :workflow NAME :with ((KEY . VALUE)...)) has no steps until its
+;; workflow is put in (`agent-workflow--imports-expand'), STEP (:kind
+;; agent|run|elisp|uses|ask :agent :name :prompt :agent-kind (its kind:)
+;; :model :effort :run :shell :elisp :uses
 ;; :with :ask (its question) :options ((:label :detail :outcome)...) :multiple
 ;; :note :timeout
 ;; :retries :retry-from (an index of its job's steps) :on-fail (an agent)
@@ -109,7 +115,9 @@
 ;; more (each a label, unique), options:, multiple: or note: on a step not
 ;; an ask:, an option's outcome: not done nor one of its job's outcomes:,
 ;; or with multiple: true, rewrites-history: on a step not a run: nor an
-;; elisp:, inputs: in a workflow on a ticket, an input's
+;; elisp:, inputs: in a workflow on a ticket, a job running a workflow
+;; (workflow:) with a key but needs:, if: and with:, a rerun of one, a
+;; {jobs.X...} of one (not of a job of its: X.JOB), an input's
 ;; name not a name, a type: not one there is, options: (fewer than two, or
 ;; two the same) or pattern: (not a regexp) on an input not a string's, a
 ;; default: its input doesn't take, {inputs.X} of no input.  Warnings: an
@@ -132,6 +140,7 @@
 (require 'agent-workflow-core)
 (require 'agent-workflow-agents)
 (require 'agent-workflow-tracker)
+(require 'agent-workflow-imports)
 
 (declare-function yaml-parse-string "yaml")
 
@@ -150,6 +159,12 @@ A for: naming another is warned about (`agent-workflow-issue-types').")
 (defvar agent-workflow--reading-inputs :any
   "While a workflow's jobs are read: the names of its inputs, a list.
 :any otherwise: {inputs.NAME} not checked (an agent's file).")
+
+(defvar agent-workflow--reading-imports nil
+  "While a workflow's jobs are read: those running a workflow (workflow:).
+Their names: a list.  A rerun or a {jobs.X...} of one is refused; a
+{jobs.X.JOB...}, a job of its workflow, checked once it's put in
+\(`agent-workflow--imports-expand').")
 
 (defconst agent-workflow--step-keys
   '("name" "agent" "prompt" "kind" "model" "effort" "run" "shell" "elisp" "uses" "with" "timeout" "retries"
@@ -396,7 +411,11 @@ project's workflows."
                                          (and (agent-workflow--mapping-p (cdr job))
                                               (agent-workflow--names (cdr (assoc "needs" (cdr job)))))))
                                  jobs))
-                  (read-jobs nil))
+                  (read-jobs nil)
+                  (agent-workflow--reading-imports
+                   (mapcar #'car (seq-filter (lambda (job) (and (agent-workflow--mapping-p (cdr job))
+                                                                (assoc "workflow" (cdr job))))
+                                             jobs))))
               (pcase-dolist (`(,job . ,spec) jobs)
                 (push (cons job (agent-workflow--job-read job spec needs definitions #'problem
                                                           #'count #'duration #'bool))
@@ -478,6 +497,16 @@ not checked); PROBLEM, COUNT, DURATION and BOOL report as
                         (setq read (plist-put read :if (string-trim value))))
                (funcall problem 'error at "if %s: one Lisp form, as (eq (issue-type) 'bug)"
                         (agent-workflow--shown value))))
+            ("workflow"
+             (if (and (stringp value) (string-match-p agent-workflow--name-regexp value))
+                 (setq read (plist-put read :workflow value))
+               (funcall problem 'error at "workflow %s: a workflow's name" (agent-workflow--shown value))))
+            ;; A job running a workflow: its own keys only.
+            ((guard (assoc "workflow" spec))
+             (if (equal key "with")
+                 (setq read (plist-put read :with (agent-workflow--import-with-read value at problem)))
+               (funcall problem 'error at "%s: a job running a workflow (workflow:) takes needs:, if: and with: only"
+                        key)))
             ("concurrency" (setq read (plist-put read :concurrency (funcall count at value 1 "concurrency"))))
             ("max-rounds" (setq read (plist-put read :max-rounds (funcall count at value 1 "max-rounds"))))
             ("approve" (setq read (plist-put read :approve (funcall bool at value "approve"))))
@@ -498,6 +527,9 @@ not checked); PROBLEM, COUNT, DURATION and BOOL report as
                           ((not (member other jobs))
                            (funcall problem 'error here "%s: rerun %s: no such job (%s)" outcome other
                                     (string-join jobs ", ")))
+                          ((member other agent-workflow--reading-imports)
+                           (funcall problem 'error here "%s: rerun %s: it runs a workflow (workflow:), no steps of its own to run again"
+                                    outcome other))
                           ;; Only one it ran after: another may not have run yet.
                           ((not (or (equal other job) (member other (agent-workflow--before needs job))))
                            (funcall problem 'error here "%s: rerun %s: not a job %s needs (directly or not): it may not have run yet"
@@ -509,45 +541,81 @@ not checked); PROBLEM, COUNT, DURATION and BOOL report as
             ("steps")
             ((pred (lambda (k) (member k agent-workflow--step-keys))))
             (_ (funcall problem 'warning at "unknown key %s: ignored" key)))))
-      (let* ((steps (cdr (assoc "steps" spec)))
-             ;; approve: a job's too (its last step's), beside steps: as well.
-             (own (seq-filter (lambda (pair) (and (member (car pair) agent-workflow--step-keys)
-                                                   (not (equal (car pair) "approve"))))
-                              spec)))
-        (cond
-         ((and (assoc "steps" spec) own)
-          (funcall problem 'error path "job %s: its steps (steps:) or one step's keys (%s), not both"
-                   job (string-join (mapcar #'car own) ", ")))
-         (own
-          (setq read (plist-put read :steps (list (agent-workflow--step-read own path job needs definitions
-                                                                            problem count duration bool)))))
-         ((not (assoc "steps" spec))
-          (funcall problem 'error path "job %s: no steps (steps: ...), nor one step's keys (agent:, run:...)" job))
-         ((not (and (consp steps) (seq-every-p (lambda (step) (and step (agent-workflow--mapping-p step))) steps)))
-          (funcall problem 'error (append path '("steps")) "steps: a list, each a step's keys (- run: ...)"))
-         (t
-          (setq read (plist-put read :steps
-                                (cl-loop for step in steps for i from 0
-                                         collect (agent-workflow--step-read
-                                                  step (append path (list "steps" i)) job needs definitions
-                                                  problem count duration bool))))))
-        (when (plist-get read :steps)
-          (let ((paths (if own (list path)
-                         (cl-loop for i from 0 below (length (plist-get read :steps))
-                                  collect (append path (list "steps" i))))))
+      (unless (assoc "workflow" spec)
+        (let* ((steps (cdr (assoc "steps" spec)))
+               ;; approve: a job's too (its last step's), beside steps: as well.
+               (own (seq-filter (lambda (pair) (and (member (car pair) agent-workflow--step-keys)
+                                                    (not (equal (car pair) "approve"))))
+                                spec)))
+          (cond
+           ((and (assoc "steps" spec) own)
+            (funcall problem 'error path "job %s: its steps (steps:) or one step's keys (%s), not both"
+                     job (string-join (mapcar #'car own) ", ")))
+           (own
+            (setq read (plist-put read :steps (list (agent-workflow--step-read own path job needs definitions
+                                                                               problem count duration bool)))))
+           ((not (assoc "steps" spec))
+            (funcall problem 'error path "job %s: no steps (steps: ...), nor one step's keys (agent:, run:...)" job))
+           ((not (and (consp steps) (seq-every-p (lambda (step) (and step (agent-workflow--mapping-p step))) steps)))
+            (funcall problem 'error (append path '("steps")) "steps: a list, each a step's keys (- run: ...)"))
+           (t
             (setq read (plist-put read :steps
-                                  (agent-workflow--steps-named (plist-get read :steps) paths problem)))
-            (agent-workflow--steps-session (plist-get read :steps) paths problem)
-            ;; An ask: option's outcome: done, or one its job's outcomes: route.
-            (cl-loop for step in (plist-get read :steps) for at in paths
-                     do (dolist (option (plist-get step :options))
-                          (let ((outcome (plist-get option :outcome)))
-                            (unless (or (null outcome) (equal outcome "done")
-                                        (assoc outcome (plist-get read :outcomes)))
-                              (funcall problem 'error (append at '("options"))
-                                       "outcome %s: done, or one of %s's outcomes: (%s)" outcome job
-                                       (string-join (mapcar #'car (plist-get read :outcomes)) ", "))))))))))
+                                  (cl-loop for step in steps for i from 0
+                                           collect (agent-workflow--step-read
+                                                    step (append path (list "steps" i)) job needs definitions
+                                                    problem count duration bool))))))
+          (when (plist-get read :steps)
+            (let ((paths (if own (list path)
+                           (cl-loop for i from 0 below (length (plist-get read :steps))
+                                    collect (append path (list "steps" i))))))
+              (setq read (plist-put read :steps
+                                    (agent-workflow--steps-named (plist-get read :steps) paths problem)))
+              (agent-workflow--steps-session (plist-get read :steps) paths problem)
+              ;; An ask: option's outcome: done, or one its job's outcomes: route.
+              (cl-loop for step in (plist-get read :steps) for at in paths
+                       do (dolist (option (plist-get step :options))
+                            (let ((outcome (plist-get option :outcome)))
+                              (unless (or (null outcome) (equal outcome "done")
+                                          (assoc outcome (plist-get read :outcomes)))
+                                (funcall problem 'error (append at '("options"))
+                                         "outcome %s: done, or one of %s's outcomes: (%s)" outcome job
+                                         (string-join (mapcar #'car (plist-get read :outcomes)) ", ")))))))))))
     read))
+
+(defun agent-workflow--import-with-read (value at problem)
+  "The with: of a job running a workflow, VALUE as read at AT.
+\((KEY . VALUE)...), VALUE text, a number, t or :false, as YAML gives
+it ({pushed: 5}: ((\"pushed\" . 5))); text may name the inputs of the
+workflow read ({inputs.NAME}), filled in as the run starts.  Those with
+errors said with PROBLEM and left out; its workflow's inputs checked
+once it's put in (`agent-workflow--imports-expand')."
+  (if (not (and value (agent-workflow--mapping-p value)))
+      (progn (funcall problem 'error at "with: its workflow's inputs, each a name and a value ({pushed: 5})")
+             nil)
+    (seq-filter
+     (pcase-lambda (`(,key . ,given))
+       (let ((here (append at (list key))))
+         (cond
+          ((not (or (stringp given) (numberp given) (memq given '(t :false))))
+           (funcall problem 'error here "with %s %s: a value (text, a number, true or false)" key
+                    (agent-workflow--shown given))
+           nil)
+          ((not (stringp given)) t)
+          (t (seq-every-p
+              (lambda (found)
+                (let ((input (agent-workflow--variable-input (car found))))
+                  (cond ((not input)
+                         (funcall problem 'error here "with %s: {%s}: only this workflow's inputs are filled in here ({inputs.NAME})"
+                                  key (car found))
+                         nil)
+                        ((and (listp agent-workflow--reading-inputs)
+                              (not (member input agent-workflow--reading-inputs)))
+                         (funcall problem 'error here "with %s: {%s}: no such input (%s)" key (car found)
+                                  (agent-workflow--inputs-said))
+                         nil)
+                        (t t))))
+              (agent-workflow-variables-in given))))))
+     value)))
 
 (defvar agent-workflow--reading-definitions nil
   "While a project's workflows are read:
@@ -668,6 +736,9 @@ the rest."
              (dolist (found (agent-workflow-variables-in value))
                (let* ((variable (car found))
                       (other (agent-workflow--variable-job variable))
+                      ;; A job of the workflow a job of this one runs
+                      ;; (leaks.fix): that job's (leaks).
+                      (owner (and other (car (split-string other "\\."))))
                       (input (agent-workflow--variable-input variable)))
                  (cond
                   ((not (agent-workflow-variable-p variable))
@@ -677,12 +748,18 @@ the rest."
                         (not (member input agent-workflow--reading-inputs)))
                    (funcall problem 'error at "prompt: {%s}: no such input (%s)" variable
                             (agent-workflow--inputs-said)))
-                  ((and other (not (assoc other needs)))
+                  ((and other (not (assoc owner needs)))
                    (funcall problem 'error at "prompt: {%s}: no such job (%s)" variable
                             (string-join (mapcar #'car needs) ", ")))
-                  ((and other (not (member other (agent-workflow--before needs job))))
+                  ((and other (equal owner other) (member other agent-workflow--reading-imports))
+                   (funcall problem 'error at "prompt: {%s}: %s runs a workflow: one of its jobs says it ({jobs.%s.JOB.%s})"
+                            variable other other (car (last (split-string variable "\\.")))))
+                  ((and other (not (equal owner other)) (not (member owner agent-workflow--reading-imports)))
+                   (funcall problem 'error at "prompt: {%s}: %s runs no workflow (workflow:): no job %s of its"
+                            variable owner (substring other (1+ (length owner)))))
+                  ((and other (not (member owner (agent-workflow--before needs job))))
                    (funcall problem 'warning at "prompt: {%s}: %s isn't before %s (its needs): empty when it starts"
-                            variable other job)))))
+                            variable owner job)))))
              (setq step (plist-put step :prompt value))))
           ("kind"
            (cond ((not (equal kind "agent")) (funcall problem 'error at "kind: only for an agent: step"))
@@ -1118,10 +1195,12 @@ of its name it replaced."
          (cached (gethash key agent-workflow--workflows-cache)))
     (if (equal (car cached) stamp)
         (cadr cached)
-      (let (workflows problems)
+      (let (workflows problems broken)
         (dolist (file files)
           (pcase-let ((`(,workflow . ,found) (agent-workflow--workflow-read-with (cdr file) definitions)))
             (setq problems (append problems found))
+            (unless workflow
+              (push (replace-regexp-in-string "\\.ya?ml\\'" "" (file-name-nondirectory (cdr file))) broken))
             (when workflow
               (let* ((name (plist-get workflow :name))
                      (replaced (alist-get name workflows nil nil #'equal)))
@@ -1129,7 +1208,19 @@ of its name it replaced."
                 (when replaced
                   (setq workflow (plist-put workflow :replaces (plist-get replaced :origin))))
                 (setf (alist-get name workflows nil nil #'equal) workflow)))))
-        (let ((value (cons (nreverse workflows) problems)))
+        (setq workflows (nreverse workflows))
+        ;; The workflows its jobs run put in, each as the project has it
+        ;; (its last of that name), those with errors said so.
+        (let ((known (append workflows (mapcar (lambda (name) (cons name :broken))
+                                               (seq-remove (lambda (name) (assoc name workflows)) broken))))
+              (kept nil))
+          (pcase-dolist (`(,name . ,workflow) workflows)
+            (pcase-let ((`(,whole . ,found) (agent-workflow--imports-expand workflow known)))
+              (setq problems (append problems found))
+              (when whole
+                (push (cons name whole) kept))))
+          (setq workflows (nreverse kept)))
+        (let ((value (cons workflows problems)))
           (puthash key (list stamp value) agent-workflow--workflows-cache)
           value)))))
 

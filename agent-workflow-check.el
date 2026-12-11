@@ -36,14 +36,19 @@
 (require 'agent-workflow-core)
 (require 'agent-workflow-agents)
 (require 'agent-workflow-workflows)
+(require 'agent-workflow-imports)
 
 (defun agent-workflow--check-file (file project)
   "FILE checked alone, as a workflow (.yml, .yaml) or an agent (.md):
 its problems, a workflow's against PROJECT's agents, as the project reads
-it (`agent-workflow--workflow-read-with')."
+it (`agent-workflow--workflow-read-with'), the workflows its jobs run
+\(workflow:) the project's."
   (cond
    ((string-match-p "\\.ya?ml\\'" file)
-    (cdr (agent-workflow--workflow-read-with file (agent-workflow-agent-definitions project))))
+    (pcase-let ((`(,workflow . ,problems)
+                 (agent-workflow--workflow-read-with file (agent-workflow-agent-definitions project))))
+      (append problems (and workflow (cdr (agent-workflow--imports-expand workflow
+                                                                          (agent-workflow-workflows project)))))))
    ((string-match-p "\\.md\\'" file) (cdr (agent-workflow-definition-read file)))
    (t (user-error "%s: a workflow (.yml) or an agent (.md)" (abbreviate-file-name file)))))
 
