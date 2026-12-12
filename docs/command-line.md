@@ -343,6 +343,11 @@ Emacs knows a request from an agent of a run by its processes: the agent whose s
 `check`, `dry-run`, `logs` and `status` are any shell's. An agent you ask in a session of your own, not the pool's, may
 do everything you may.
 
+An [agent-workspace](https://github.com/smyrgeorge/agent-workspace) crew's role may name the command `{agent-workflow}`,
+filled in as its agent's session starts with its path as every session is told it (`~/` for your home folder): its
+starter lead's `Bash({agent-workflow}:*)` lets it run the command without Claude Code asking you each time, for the
+runs you tell it to start or answer. Without Agent workflow loaded, a rule naming it is left out.
+
 ## Environment
 
 | Variable | What it does |
