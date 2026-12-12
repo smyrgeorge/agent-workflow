@@ -87,6 +87,7 @@
 (defvar tab-line-tabs-function)
 
 (declare-function agent-ui-canvas "agent-ui-canvas" (&optional name))
+(declare-function agent-ui-display "agent-ui-canvas" (canvas))
 (declare-function agent-workflow--sidebar-changed "agent-workflow-sidebar" (run))
 (declare-function agent-workflow--pane-boxes-tick "agent-workflow-pane-boxes" ())
 (declare-function agent-workflow--pane-boxes-of "agent-workflow-pane-boxes" (run))
@@ -271,7 +272,7 @@ were in last (`agent-workflow--pane-reveal-window'), selected."
                 (switch-to-buffer pane))))
         (unless (get-buffer-window pane t)
           (let ((agent-workflow--pane-showing t))
-            (funcall agent-ui-display-function pane)))
+            (agent-ui-display pane)))
         (when-let* (((eq show 'select))
                     (window (get-buffer-window pane t)))
           (select-frame-set-input-focus (window-frame window))

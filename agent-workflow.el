@@ -357,6 +357,7 @@ What you run from the shell, and what an agent runs to end its step.")
 (declare-function agent-workflow-restore-all "agent-workflow-resume" ())
 (declare-function agent-workflow--sidebar-refresh "agent-workflow-sidebar" ())
 (declare-function agent-workflow--quit-h "agent-workflow-pool" ())
+(declare-function agent-workflow--display-canvas-h "agent-workflow-pool" (canvas))
 (declare-function agent-workflow-issue-affixes "agent-workflow-queue" (info statuses))
 (declare-function agent-workflow--turn-tokens "agent-workflow-budget" (&rest args))
 
@@ -438,9 +439,11 @@ Emacs."
 
 (defun agent-workflow-unload-function ()
   "Agent workflow unloaded (`unload-feature'): its mode off, its advice gone.
-nil: the rest of the unloading as usual."
+Its hook on Agent UI's canvases too.  nil: the rest of the unloading as
+usual."
   (agent-workflow-mode -1)
   (advice-remove 'agent-shell--save-usage #'agent-workflow--turn-tokens)
+  (remove-hook 'agent-ui-display-functions #'agent-workflow--display-canvas-h)
   nil)
 
 (provide 'agent-workflow)

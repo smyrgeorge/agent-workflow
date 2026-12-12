@@ -32,7 +32,7 @@ window), questions not taking the focus; the workflow gate there too."
   (declare (indent 1))
   `(agent-workflow-test-awr ,name
      (let* ((shown nil)
-            (agent-workflow--canvas-fallback (lambda (buffer) (push buffer shown)))
+            (agent-ui-display-function (lambda (buffer) (push buffer shown)))
             (agent-ui-focus-questions nil)
             (agent-ui-close-answered t))
        (write-region agent-workflow-test-awp--gate nil (expand-file-name ".agent-workflow/workflows/gate.yml" project))

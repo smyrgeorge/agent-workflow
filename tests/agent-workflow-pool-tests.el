@@ -488,15 +488,15 @@ canvas as before."
   (agent-workflow-test-awp--with-project "canvas"
     (let* ((agent (agent-workflow-test-awp--start project "demo-1" "build"))
            (shown nil)
-           (agent-workflow--canvas-fallback (lambda (canvas) (push canvas shown)))
+           (agent-ui-display-function (lambda (canvas) (push canvas shown)))
            (ours (generate-new-buffer " canvas ours"))
            (other (generate-new-buffer " canvas other")))
       (unwind-protect
           (progn
             (with-current-buffer ours (setq-local agent-ui--session-buffer (agent-workflow-agent-buffer agent)))
             (with-current-buffer other (setq-local agent-ui--session-buffer (generate-new-buffer " a session")))
-            (agent-workflow--display-canvas ours)
-            (agent-workflow--display-canvas other)
+            (agent-ui-display ours)
+            (agent-ui-display other)
             (should (equal shown (list other))))
         (kill-buffer ours)
         (kill-buffer other)))))
@@ -505,18 +505,45 @@ canvas as before."
   "An agent of the pool's canvas opens no pane (it stays with its session),
 unless it asks you something there; any other canvas as before."
   (let* ((opened nil)
-         (agent-workflow--canvas-fallback (lambda (canvas) (push canvas opened)))
+         (agent-ui-display-function (lambda (canvas) (push canvas opened)))
          (asks nil))
+    (agent-workflow--take-canvases)
     (cl-letf (((symbol-function 'agent-workflow--canvas-agent) (lambda (canvas) (equal canvas "agent's")))
               ((symbol-function 'agent-workflow--pane-asks-p) (lambda (_canvas) asks))
               ((symbol-function 'agent-workflow--pane-quiet-p) #'ignore))
-      (agent-workflow--display-canvas "agent's")
+      (agent-ui-display "agent's")
       (should-not opened)
       (setq asks t)
-      (agent-workflow--display-canvas "agent's")
+      (agent-ui-display "agent's")
       (should (equal opened '("agent's")))
       (setq asks nil)
-      (agent-workflow--display-canvas "another")
+      (agent-ui-display "another")
       (should (equal opened '("another" "agent's"))))))
+
+(ert-deftest agent-workflow-pool/its-canvases-taken-beside-another-package-s ()
+  "Another package wrapping Agent UI's display function (as agent-workspace
+did), each taking canvases over again: a canvas neither's opens, once.
+The pool wrapped it too, each wrapped the other's, and no canvas opened
+\(Lisp nesting exceeds `max-lisp-eval-depth')."
+  (let* ((opened nil)
+         (agent-ui-display-functions nil)
+         (agent-ui-display-function (lambda (canvas) (push canvas opened)))
+         (before nil)
+         (theirs (lambda (canvas) (funcall before canvas)))
+         (take (lambda ()
+                 (unless (eq agent-ui-display-function theirs)
+                   (setq before agent-ui-display-function
+                         agent-ui-display-function theirs)))))
+    (cl-letf (((symbol-function 'agent-workflow--canvas-agent) #'ignore)
+              ((symbol-function 'agent-workflow--pane-quiet-p) #'ignore))
+      ;; Theirs loads, an agent starts, theirs taken over again (reloaded),
+      ;; another agent starts.
+      (funcall take)
+      (agent-workflow--take-canvases)
+      (funcall take)
+      (agent-workflow--take-canvases)
+      (agent-ui-display "a canvas")
+      (should (equal opened '("a canvas")))
+      (should (equal agent-ui-display-functions '(agent-workflow--display-canvas-h))))))
 
 ;;; agent-workflow-pool-tests.el ends here

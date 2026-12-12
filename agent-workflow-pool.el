@@ -76,7 +76,6 @@
 (defvar agent-shell--state)
 (defvar agent-shell-buffer-name-format)
 (defvar shell-maker-prompt-before-killing-buffer)
-(defvar agent-ui-display-function)
 (defvar agent-shell-system-prompt)
 
 ;; ====== AN AGENT ======
@@ -674,33 +673,27 @@ then killed.  In `kill-emacs-hook'."
 
 ;; ====== ITS CANVAS ======
 
-(defvar agent-workflow--canvas-fallback nil
-  "Agent UI's display function before the pool's:
-for canvases not an agent's of the pool.")
-
 (defun agent-workflow--canvas-agent (canvas)
   "The pool's agent whose session CANVAS is, or nil."
   (when-let* ((session (agent-ui-canvas-session canvas)))
     (agent-workflow-buffer-agent session)))
 
-(defun agent-workflow--display-canvas (canvas)
-  "Agent UI's display function:
-an agent's of the pool CANVAS opens no pane (kept with its session: its
-run's pane's Show session), unless it asks you something there; nor does
-a run's pane that stays out of the windows (pane.el); any other as
-before."
-  (unless (or (and (agent-workflow--canvas-agent canvas)
-                   (not (and (fboundp 'agent-workflow--pane-asks-p) (agent-workflow--pane-asks-p canvas))))
-              (and (fboundp 'agent-workflow--pane-quiet-p) (agent-workflow--pane-quiet-p canvas)))
-    (funcall (or agent-workflow--canvas-fallback #'ignore) canvas)))
+(defun agent-workflow--display-canvas-h (canvas)
+  "Whether CANVAS stays out of panes, Agent UI about to show it:
+an agent's of the pool opens none (kept with its session: its run's
+pane's Show session), unless it asks you something there; nor does a
+run's pane that stays out of the windows (pane.el).  Any other: nil,
+Agent UI shows it.  In `agent-ui-display-functions'."
+  (or (and (agent-workflow--canvas-agent canvas)
+           (not (and (fboundp 'agent-workflow--pane-asks-p) (agent-workflow--pane-asks-p canvas))))
+      (and (fboundp 'agent-workflow--pane-quiet-p) (agent-workflow--pane-quiet-p canvas))))
 
 (defun agent-workflow--take-canvases ()
   "The pool's agents' canvases kept out of panes (see above).
-Once Agent UI's parts are loaded: an agent starting, a run's pane made."
-  (when (and (boundp 'agent-ui-display-function)
-             (not (eq agent-ui-display-function #'agent-workflow--display-canvas)))
-    (setq agent-workflow--canvas-fallback agent-ui-display-function
-          agent-ui-display-function #'agent-workflow--display-canvas)))
+An agent starting.  Agent UI's hook, not its display function wrapped:
+another package wrapping it too, each taking it over again, wrapped this
+one's, which wrapped it, and no canvas opened."
+  (add-hook 'agent-ui-display-functions #'agent-workflow--display-canvas-h))
 
 (provide 'agent-workflow-pool)
 
