@@ -84,7 +84,7 @@ For example, its priority before it and its status after it:
 | Option | Default | What it does |
 |---|---|---|
 | `agent-workflow-pane-log-lines` | `200` | How many of a run's last log lines its pane keeps. Its Log shows the last 12, scrolling back through these. |
-| `agent-workflow-pane-where-every` *(variable)* | `15` | Seconds between looks at where the work of runs not over is (a commit, files changed), while their panes are open. |
+| `agent-workflow-pane-where-every` *(variable)* | `15` | Seconds between looks at where the work of runs not over is (a commit, files changed), while a window shows their panes. |
 | `agent-workflow-pane-box-lines` *(variable)* | `5` | How many lines a job's live box shows: its agent's last actions, its script's last lines of output. |
 | `agent-workflow-pane-on-start` | `here` | How a run started from Emacs shows its pane: `here`, in the window you're in; `hidden`, in no window, listed under treemacs only (it doesn't open by itself, even when its run needs you); or a function, called with the run. |
 | `agent-workflow-sidebar` | `t` | The open runs of the projects treemacs shows, under it: those not over, and those over while their pane is open ([Under treemacs](running.md#under-treemacs)). `M-x agent-workflow-toggle-sidebar` switches it there and then. |

@@ -61,11 +61,89 @@ its output, or a user error with what git said."
         (agent-workflow--refuse "git %s: %s" (car args) (string-trim (buffer-string))))
       (string-trim (buffer-string)))))
 
+(defvar agent-workflow--git-heard nil
+  "While git is read in the background (`agent-workflow--git-later'):
+what it answered so far, a hash table of (DIRECTORY . ARGS) to what
+`agent-workflow--git-call' returns, or (:signal . ERROR) if it couldn't
+start there.")
+
+(defun agent-workflow--git-call (args)
+  "Git run with ARGS in `default-directory': (STATUS . OUTPUT).
+STATUS its exit status (0: it succeeded), OUTPUT what it printed, its
+errors left out.  While git is read in the background
+\(`agent-workflow--git-later'): its answer from there, or ARGS thrown
+there to be asked."
+  (if agent-workflow--git-heard
+      (let ((key (cons (file-name-as-directory (expand-file-name default-directory)) args)))
+        (pcase (or (gethash key agent-workflow--git-heard)
+                   (throw 'agent-workflow--git-later (list :ask key)))
+          (`(:signal . ,err) (signal (car err) (cdr err)))
+          (answer answer)))
+    (with-temp-buffer
+      (cons (apply #'process-file "git" nil '(t nil) nil args) (buffer-string)))))
+
 (defun agent-workflow--git-lines (&rest args)
   "The lines git prints for ARGS in `default-directory'; none if it fails."
-  (with-temp-buffer
-    (when (eql 0 (apply #'process-file "git" nil '(t nil) nil args))
-      (split-string (buffer-string) "\n" t))))
+  (pcase-let ((`(,status . ,output) (agent-workflow--git-call args)))
+    (and (eql status 0) (split-string output "\n" t))))
+
+(defun agent-workflow--git-p (&rest args)
+  "Whether git succeeds with ARGS in `default-directory':
+\(\"merge-base\" \"--is-ancestor\" A B) whether commit A is in B."
+  (eql 0 (car (agent-workflow--git-call args))))
+
+(defun agent-workflow--git-later (read then)
+  "READ, a function asking git, with git run in the background:
+THEN called with what it returns, Emacs never waiting on git.
+
+READ asks git with `agent-workflow--git-lines' or `agent-workflow--git-p'.
+Each time it asks something git hasn't answered yet, it's stopped there,
+git started on it (a process Emacs doesn't wait on), and READ called again
+once git answered, with every answer so far: called again and again, it
+only reads.  Git not starting (its folder gone) is READ's to handle, as
+`process-file' would signal it; an error of READ's is said, THEN called
+with nil."
+  (let ((heard (make-hash-table :test #'equal)))
+    (cl-labels
+        ((try ()
+           (pcase (with-demoted-errors "Agent workflow: reading git: %S"
+                    (catch 'agent-workflow--git-later
+                      (let ((agent-workflow--git-heard heard))
+                        (list :read (funcall read)))))
+             (`(:read ,value) (funcall then value))
+             (`(:ask ,key) (ask key))
+             (_ (funcall then nil))))
+         (ask (key)
+           (let ((default-directory (car key))
+                 (buffer (generate-new-buffer " *agent-workflow-git*" t))
+                 (errors nil))
+             (condition-case err
+                 (progn
+                   ;; Its folder gone: refused, as `process-file' refuses it
+                   ;; (a process would start, and fail).
+                   (unless (file-accessible-directory-p default-directory)
+                     (signal 'file-missing (list "Setting current directory" "No such file or directory"
+                                                 default-directory)))
+                   ;; Its errors left out, as `agent-workflow--git-call's.
+                   (setq errors (make-pipe-process :name "agent-workflow-git errors" :buffer nil :noquery t
+                                                   :filter #'ignore :sentinel #'ignore))
+                   (make-process
+                    :name "agent-workflow-git" :buffer buffer :command (cons "git" (cdr key))
+                    :connection-type 'pipe :noquery t :stderr errors
+                    :sentinel (lambda (process _event)
+                                (unless (process-live-p process)
+                                  (delete-process errors)
+                                  (puthash key (cons (process-exit-status process)
+                                                     (with-current-buffer buffer (buffer-string)))
+                                           heard)
+                                  (kill-buffer buffer)
+                                  (try)))))
+               (error
+                (when errors (delete-process errors))
+                (kill-buffer buffer)
+                (puthash key (cons :signal err) heard)
+                (try))))))
+      (try))))
 
 (defun agent-workflow--keep-out-of-git (project)
   "PROJECT's .agent-shell/ kept out of git, if it isn't:

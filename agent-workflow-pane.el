@@ -167,12 +167,17 @@ where its work is, as its header shows it (`agent-workflow-run-where').")
 its place's stamp as git left it once last read
 \(`agent-workflow--where-stamp-read'), while its run waits for you.")
 
+(defvar-local agent-workflow--pane-where-stale nil
+  "In a run's pane: non-nil once a look at where its work is passed it by.
+Passed by in no window (`agent-workflow--pane-where-tick'): looked at
+once a window shows it (`agent-workflow--pane-shown-h').")
+
 (defvar agent-workflow-pane-where-every 15
   "Seconds between looks at where the work of runs not over is.
 
 Seconds between looks at where the work of runs not over is (a commit,
-files changed), while their panes are open: their headers drawn again if it
-changed.")
+files changed), while a window shows their panes: their headers drawn again
+if it changed.")
 
 (defvar agent-workflow--pane-where-timer nil
   "The timer looking at where runs' work is, while a pane of one not over is open.")
@@ -358,6 +363,7 @@ run (ISSUE · WORKFLOW · run 2): two runs of an issue never share a pane
                   ;; countdown closing them (one giving its own :close, it).
                   agent-ui-close-finished nil)
       (add-hook 'kill-buffer-hook #'agent-workflow--pane-killed nil t)
+      (add-hook 'window-buffer-change-functions #'agent-workflow--pane-shown-h nil t)
       ;; Its times, rounds and Log's lines, event by event (a job done: how
       ;; long its round took, its round's start then).
       (dolist (event (agent-workflow--journal-events (agent-workflow-run-dir run)))
@@ -1311,40 +1317,79 @@ Shown, or removed once it has none."
       (agent-ui-remove "branch" :canvas pane))))
 
 (defun agent-workflow--pane-where-tick ()
-  "Where the work of each run not over with a pane is looked at again:
-its pane drawn again if it changed (a commit, files changed between its
-run's events), else its header (its time, what it spent).  Stopped once
-there's none."
+  "Where the work of each run not over with a pane is looked at again.
+Its pane's look (`agent-workflow--pane-look') while a window shows it;
+in none, nothing read, looked at once one does
+\(`agent-workflow--pane-shown-h').  Stopped once there's none."
   (let ((any nil))
     (dolist (run agent-workflow--runs)
       (when-let* (((not (memq (agent-workflow-run-state run) agent-workflow--ended)))
                   (pane (agent-workflow--pane-live run)))
         (setq any t)
-        (with-demoted-errors "agent workflow's pane: %S"
-          (let* ((waiting (eq (agent-workflow-run-state run) 'waiting))
-                 (stamp (and waiting (agent-workflow--where-stamp run))))
-            (if (or
-                 ;; Waiting for you, nothing committed or staged since it was
-                 ;; last read: git not asked again (no agent at work on it).
-                 (and stamp (equal stamp (buffer-local-value 'agent-workflow--pane-where-stamp pane)))
-                 (equal (agent-workflow-run-where run) (buffer-local-value 'agent-workflow--pane-where-shown pane)))
-                ;; Its header's time and spending, moving on.
-                (let ((agent-ui-display-function #'ignore))
-                  (agent-ui-show (agent-workflow--pane-header run) :canvas pane))
-              (agent-workflow--pane-draw run))
-            (when waiting
-              (with-current-buffer pane
-                (setq agent-workflow--pane-where-stamp (agent-workflow--where-stamp-read stamp run))))))))
+        (if (get-buffer-window pane 'visible)
+            (with-demoted-errors "agent workflow's pane: %S"
+              (agent-workflow--pane-look run pane))
+          (with-current-buffer pane
+            (setq agent-workflow--pane-where-stale t)))))
     (unless any
       (when (timerp agent-workflow--pane-where-timer)
         (cancel-timer agent-workflow--pane-where-timer))
       (setq agent-workflow--pane-where-timer nil))))
 
+(defun agent-workflow--pane-look (run pane)
+  "Where RUN's work is looked at again for its PANE, git read in the background.
+PANE drawn again if it changed (a commit, files changed between its run's
+events), else its header (its time, what it spent).  Read with
+`agent-workflow--where-read-later': Emacs doesn't wait on git, as it would
+on its ten or so commands each time."
+  (with-current-buffer pane
+    (setq agent-workflow--pane-where-stale nil))
+  (let* ((waiting (eq (agent-workflow-run-state run) 'waiting))
+         (stamp (and waiting (agent-workflow--where-stamp run))))
+    (if (and stamp (equal stamp (buffer-local-value 'agent-workflow--pane-where-stamp pane)))
+        ;; Waiting for you, nothing committed or staged since it was last
+        ;; read: git not asked again (no agent at work on it).
+        (agent-workflow--pane-show-header run pane)
+      (agent-workflow--where-read-later
+       run
+       (lambda (where)
+         (when (eq (agent-workflow--pane-live run) pane)
+           (with-demoted-errors "agent workflow's pane: %S"
+             (if (equal where (buffer-local-value 'agent-workflow--pane-where-shown pane))
+                 (agent-workflow--pane-show-header run pane)
+               (agent-workflow--pane-draw run))
+             (when waiting
+               (with-current-buffer pane
+                 (setq agent-workflow--pane-where-stamp (agent-workflow--where-stamp-read stamp run)))))))))))
+
+(defun agent-workflow--pane-show-header (run pane)
+  "RUN's header in PANE drawn again: its time and spending, moving on."
+  (let ((agent-ui-display-function #'ignore))
+    (agent-ui-show (agent-workflow--pane-header run) :canvas pane)))
+
+(defun agent-workflow--pane-shown-h (window)
+  "WINDOW shows a run's pane: where its work is looked at, if passed by.
+Passed by while it was in no window (`agent-workflow--pane-where-stale').
+In the pane's `window-buffer-change-functions'."
+  (when-let* ((pane (window-buffer window))
+              ((buffer-local-value 'agent-workflow--pane-where-stale pane)))
+    (with-current-buffer pane
+      (setq agent-workflow--pane-where-stale nil))
+    ;; Out of redisplay, which runs this hook.
+    (run-at-time 0 nil (lambda ()
+                         (when-let* (((buffer-live-p pane))
+                                     (run (buffer-local-value 'agent-workflow--pane-run pane))
+                                     ((eq (agent-workflow--pane-live run) pane))
+                                     ((not (memq (agent-workflow-run-state run) agent-workflow--ended))))
+                           (with-demoted-errors "agent workflow's pane: %S"
+                             (agent-workflow--pane-look run pane)))))))
+
 (defun agent-workflow--pane-draw-in (run pane made)
   "RUN's PANE drawn again, PANE's buffer current.
 MADE: just made, nothing of it shown yet (see `agent-workflow--pane-draw')."
   (let ((agent-ui-display-function (if made #'ignore agent-ui-display-function)))
-      (setq agent-workflow--pane-where-shown (agent-workflow-run-where run))
+      (setq agent-workflow--pane-where-shown (agent-workflow-run-where run)
+            agent-workflow--pane-where-stale nil)
       ;; A workflow's own run: what it was given, said nowhere else, over
       ;; its tiles (first shown, first in the pane).
       (when-let* ((inputs (agent-workflow--pane-inputs run)))

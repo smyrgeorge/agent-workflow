@@ -100,6 +100,45 @@ none; a pause, ┊ and how long."
   "ELEMENT's buttons' labels."
   (mapcar (lambda (action) (plist-get action :label)) (plist-get element :actions)))
 
+(defun agent-workflow-test-awp--git-asked (thunk &optional ended)
+  "THUNK called, the reads of where runs' work is it started in the
+background waited for: the git commands run meanwhile, each (WAITED .
+ARGS), WAITED non-nil for one Emacs waited on (`process-file'), nil for
+one in the background (`make-process').  ENDED called with each one's
+ARGS once it ended, before what it said is read.  Runs' events drawing
+their panes left out meanwhile (`agent-workflow--pane-changed', reading
+git too): what's asked and drawn, the look's alone."
+  (let ((calls nil)
+        (process-file-real (symbol-function 'process-file))
+        (make-process-real (symbol-function 'make-process)))
+    (cl-letf (((symbol-function 'agent-workflow--pane-changed) #'ignore)
+              ((symbol-function 'process-file)
+               (lambda (program &rest args)
+                 (prog1 (apply process-file-real program args)
+                   (when (equal program "git")
+                     (push (cons t (nthcdr 3 args)) calls)
+                     (when ended (funcall ended (nthcdr 3 args)))))))
+              ((symbol-function 'make-process)
+               (lambda (&rest args)
+                 (let ((command (plist-get args :command))
+                       (sentinel (plist-get args :sentinel)))
+                   (when (equal (car command) "git")
+                     (push (cons nil (cdr command)) calls)
+                     (setq args (plist-put (copy-sequence args) :sentinel
+                                           (lambda (process event)
+                                             (when (and ended (not (process-live-p process)))
+                                               (funcall ended (cdr command)))
+                                             (funcall sentinel process event)))))
+                   (apply make-process-real args)))))
+      (funcall thunk)
+      (should (agent-workflow-test-awr--wait (lambda () (zerop (hash-table-count agent-workflow--where-reading))))))
+    (nreverse calls)))
+
+(defun agent-workflow-test-awp--tick ()
+  "The panes' look at where runs' work is, its reads in the background
+waited for."
+  (agent-workflow-test-awp--git-asked #'agent-workflow--pane-where-tick))
+
 ;; ====== ITS LOG ======
 
 (ert-deftest agent-workflow-pane/log-lines ()
@@ -482,7 +521,7 @@ jobs:
 " nil (expand-file-name ".agent-workflow/workflows/chores.yml" project))
     (let* ((issue (agent-workflow-test-awr--issue project "Steps" "--type" "chore"))
            (run (agent-workflow-start-run project issue))
-           (pane (agent-workflow-pane run))
+           (pane (agent-workflow-pane run 'here))
            (agent-workflow-pane-where-every 3600))
       (cl-flet ((job () (car (plist-get (agent-ui-get "jobs" :canvas pane :section "run") :steps)))
                 (step (name) (seq-find (lambda (step) (equal (plist-get step :name) name))
@@ -493,11 +532,14 @@ jobs:
         (should (agent-workflow-test-awr--wait (lambda () (equal (plist-get (step "two") :status) "failed"))))
         (should (equal (plist-get (job) :detail) "fixing"))
         (should (string-match-p "build fixing it · try 1 of 2" (plist-get (step "two") :detail)))
-        ;; Its header: drawn again on its tick, nothing else changing.
+        ;; Its header: drawn again on its tick, nothing else drawing it (its
+        ;; fix going on as its tick reads git: running, or its agent's turn
+        ;; over, waiting).
         (with-current-buffer pane
           (agent-ui-show '(:id "run" :type "text" :text "stale") :canvas pane))
-        (agent-workflow--pane-where-tick)
-        (should (equal (car (agent-workflow-test-awp--figure (agent-ui-get "run" :canvas pane) "State")) "● running"))
+        (agent-workflow-test-awp--tick)
+        (should (member (car (agent-workflow-test-awp--figure (agent-ui-get "run" :canvas pane) "State"))
+                        '("● running" "◆ needs you")))
         (agent-workflow--cancel run)))))
 
 (ert-deftest agent-workflow-pane/a-cancelled-run-asks-nothing ()
@@ -533,15 +575,10 @@ one ls-files --others."
            (agent-workflow--where-age 0)
            (calls nil))
       (agent-workflow-test-awr--finish-step run "build" "built it")
-      (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'waiting))))
+      ;; Waiting for your OK (not its agent's turn): its events over.
+      (should (agent-workflow-test-awr--wait (lambda () (eq (plist-get (cdr (agent-workflow-asking run)) :kind) 'approve))))
       (cl-flet ((git-calls (thunk)
-                  (setq calls nil)
-                  (cl-letf* ((process-file-real (symbol-function 'process-file))
-                             ((symbol-function 'process-file)
-                              (lambda (program &rest args)
-                                (when (equal program "git") (push (nthcdr 3 args) calls))
-                                (apply process-file-real program args))))
-                    (funcall thunk))
+                  (setq calls (agent-workflow-test-awp--git-asked thunk))
                   (length calls)))
         (git-calls #'agent-workflow--pane-where-tick)
         (should (= (git-calls #'agent-workflow--pane-where-tick) 0))
@@ -551,7 +588,7 @@ one ls-files --others."
           (agent-workflow-test-awr--commit worktree "c.txt" "a commit")
           (should (> (git-calls #'agent-workflow--pane-where-tick) 0))
           (git-calls (lambda () (agent-workflow--where-files worktree "HEAD")))
-          (should (= (seq-count (lambda (args) (equal (car args) "ls-files")) calls) 1))))
+          (should (= (seq-count (lambda (call) (equal (cadr call) "ls-files")) calls) 1))))
       (agent-workflow--cancel run))))
 
 (ert-deftest agent-workflow-pane/git-left-alone-its-index-rewritten-by-reading ()
@@ -566,38 +603,148 @@ reads: git asked again at the next."
            (agent-workflow--where-age 0)
            (worktree (agent-workflow-worktree-directory project issue))
            (index nil)
-           (during nil)
-           (calls 0))
+           (during nil))
       (agent-workflow-test-awr--finish-step run "build" "built it")
-      (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'waiting))))
+      ;; Waiting for your OK (not its agent's turn): its events over.
+      (should (agent-workflow-test-awr--wait (lambda () (eq (plist-get (cdr (agent-workflow-asking run)) :kind) 'approve))))
       (setq index (expand-file-name "index" (let ((default-directory worktree))
                                               (car (process-lines "git" "rev-parse" "--absolute-git-dir")))))
-      (cl-letf* ((process-file-real (symbol-function 'process-file))
-                 ((symbol-function 'process-file)
-                  (lambda (program &rest args)
-                    (prog1 (apply process-file-real program args)
-                      (when (equal program "git")
-                        (cl-incf calls)
-                        (when (and during (equal (nth 3 args) "status"))
-                          (funcall during)))))))
-        (cl-flet ((git-calls () (setq calls 0) (agent-workflow--pane-where-tick) calls)
-                  (rewrite () (set-file-times index (time-add nil (random 1000)))))
-          ;; Each read rewrites the index: read once, then left alone.
-          (setq during #'rewrite)
-          (rewrite)
-          (should (> (git-calls) 0))
-          (should (= (git-calls) 0))
-          (should (= (git-calls) 0))
-          ;; A commit as it reads: read again.
-          (rewrite)
-          (setq during (lambda ()
-                         (setq during nil)
-                         (agent-workflow-test-awr--commit worktree "c.txt" "a commit")))
-          (should (> (git-calls) 0))
-          (should-not during)
-          (should (> (git-calls) 0))
-          (should (= (git-calls) 0))))
+      (cl-flet ((git-calls ()
+                  (length (agent-workflow-test-awp--git-asked #'agent-workflow--pane-where-tick
+                                                              (lambda (args)
+                                                                (when (and during (equal (car args) "status"))
+                                                                  (funcall during))))))
+                (rewrite () (set-file-times index (time-add nil (random 1000)))))
+        ;; Each read rewrites the index: read once, then left alone.
+        (setq during #'rewrite)
+        (rewrite)
+        (should (> (git-calls) 0))
+        (should (= (git-calls) 0))
+        (should (= (git-calls) 0))
+        ;; A commit as it reads: read again.
+        (rewrite)
+        (setq during (lambda ()
+                       (setq during nil)
+                       (agent-workflow-test-awr--commit worktree "c.txt" "a commit")))
+        (should (> (git-calls) 0))
+        (should-not during)
+        (should (> (git-calls) 0))
+        (should (= (git-calls) 0)))
       (agent-workflow--cancel run))))
+
+(ert-deftest agent-workflow-pane/its-look-waits-on-no-git ()
+  "A running run's tick, its pane shown: git run in the background, Emacs
+waiting on none of it (it waited on ten or so commands, every 15 s); its
+agent's commit and file changed drawn once read, as git says them waited
+on."
+  (agent-workflow-test-awp "look-in-background"
+    (let* ((issue (agent-workflow-test-awr--issue project "Looked at"))
+           (run (car (car (agent-workflow-run-ticket (list issue) nil project))))
+           (pane (agent-workflow-run-pane run))
+           (dir (progn (agent-workflow-test-awr--agent run "build") (agent-workflow-worktree-directory project issue)))
+           (calls nil))
+      ;; Its agent's turn over: nothing of the run's own drawing it meanwhile.
+      (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-test-awr--job run "build") 'waiting))))
+      (should (get-buffer-window pane 'visible))
+      (agent-workflow-test-awr--commit dir "a.txt" "a commit of its own")
+      (write-region "x" nil (expand-file-name "b.txt" dir))
+      (setq calls (agent-workflow-test-awp--tick))
+      (should calls)
+      (should-not (seq-filter #'car calls))
+      (should (equal (plist-get (agent-ui-get "changes" :canvas pane) :files)
+                     '((:path "a.txt" :status "added" :added 1 :removed 0)
+                       (:path "b.txt" :status "added" :note "not committed"))))
+      (should (equal (cadr (car (plist-get (agent-ui-get "commits" :canvas pane) :rows))) "a commit of its own"))
+      (should (equal (cdr (gethash run agent-workflow--where-cache)) (agent-workflow-run-where run t)))
+      (agent-workflow--cancel run))))
+
+(ert-deftest agent-workflow-pane/in-no-window-looked-at-once-shown ()
+  "A running run's pane in no window: its tick asks git nothing (it read it
+all the same, shown or not). Shown again: looked at then, in the
+background, what changed meanwhile drawn; once."
+  (agent-workflow-test-awp "look-once-shown"
+    (let* ((issue (agent-workflow-test-awr--issue project "Looked at once shown"))
+           (run (car (car (agent-workflow-run-ticket (list issue) nil project))))
+           (pane (agent-workflow-run-pane run))
+           (dir (progn (agent-workflow-test-awr--agent run "build") (agent-workflow-worktree-directory project issue)))
+           (calls nil))
+      (cl-flet ((changed () (member "b.txt" (mapcar (lambda (file) (plist-get file :path))
+                                                    ;; None before its first file changed.
+                                                    (plist-get (ignore-errors (agent-ui-get "changes" :canvas pane))
+                                                               :files))))
+                ;; As redisplay does, a window showing it anew.
+                (shown () (set-window-buffer (selected-window) pane)
+                       (with-current-buffer pane
+                         (run-hook-with-args 'window-buffer-change-functions (selected-window)))))
+        (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-test-awr--job run "build") 'waiting))))
+        (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+        (should-not (get-buffer-window pane t))
+        (write-region "x" nil (expand-file-name "b.txt" dir))
+        (should-not (agent-workflow-test-awp--tick))
+        (should-not (changed))
+        (setq calls (agent-workflow-test-awp--git-asked (lambda ()
+                                                          (shown)
+                                                          (should (agent-workflow-test-awr--wait #'changed)))))
+        (should calls)
+        (should-not (seq-filter #'car calls))
+        ;; Looked at already: shown again, not again.
+        (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+        (should-not (agent-workflow-test-awp--git-asked (lambda () (shown) (accept-process-output nil 0.2)))))
+      (agent-workflow--cancel run))))
+
+(ert-deftest agent-workflow-pane/where-asked-as-it-is-read ()
+  "Where a run's work is, asked for again as it's read in the background:
+read again once that read ends, given to those who asked meanwhile (the
+read under way may have begun before what they ask about changed); the
+first given the first read."
+  (agent-workflow-test-awr "where-asked-again"
+    (let ((run (agent-workflow-run--make :issue "x" :state 'running :workflow '(:name "w")))
+          (reads 0)
+          (got nil))
+      (cl-letf (((symbol-function 'agent-workflow--where-read)
+                 ;; Each read: git asked, then its count (called again as
+                 ;; git answers; counted once it's read through).
+                 (lambda (_run)
+                   (agent-workflow--git-lines "rev-parse" "HEAD")
+                   (list :read (cl-incf reads)))))
+        (agent-workflow--where-read-later run (lambda (where) (push (cons 'first where) got)))
+        (agent-workflow--where-read-later run (lambda (where) (push (cons 'second where) got)))
+        (agent-workflow--where-read-later run (lambda (where) (push (cons 'third where) got)))
+        (should (agent-workflow-test-awr--wait (lambda () (zerop (hash-table-count agent-workflow--where-reading)))))
+        (should (equal (reverse got) '((first :read 1) (second :read 2) (third :read 2))))
+        (should (equal (cdr (gethash run agent-workflow--where-cache)) '(:read 2)))))))
+
+(ert-deftest agent-workflow-pane/git-read-in-the-background ()
+  "Git read in the background says what it would say waited on: its
+lines, whether it succeeded; a folder gone refused as `process-file'
+refuses it (its reader's to handle); an error of its reader's said, nil
+given."
+  (agent-workflow-test-awr "git-later"
+    (let ((got nil)
+          (gone (expand-file-name "git-later-gone/" agent-workflow-test-tmp)))
+      (cl-flet ((later (read)
+                  (setq got nil)
+                  (agent-workflow--git-later read (lambda (value) (setq got (list value))))
+                  (should (agent-workflow-test-awr--wait (lambda () got)))
+                  (car got)))
+        (should (equal (later (lambda () (list (agent-workflow--git-lines "rev-parse" "--abbrev-ref" "HEAD")
+                                               (agent-workflow--git-p "rev-parse" "--verify" "--quiet" "HEAD")
+                                               (agent-workflow--git-p "rev-parse" "--verify" "--quiet" "nope"))))
+                       (list (agent-workflow--git-lines "rev-parse" "--abbrev-ref" "HEAD") t nil)))
+        (should (eq (later (lambda () (let ((default-directory gone))
+                                        (condition-case nil
+                                            (agent-workflow--git-lines "status")
+                                          (file-error 'refused)))))
+                    'refused))
+        (should (eq (let ((default-directory gone))
+                      (condition-case nil
+                          (agent-workflow--git-lines "status")
+                        (file-error 'refused)))
+                    'refused))
+        (let ((inhibit-message t))
+          (should-not (later (lambda () (agent-workflow--git-lines "status") (error "Its reader broke"))))
+          (should (string-match-p "reading git: (error \"Its reader broke\")"
+                                  (with-current-buffer (messages-buffer) (buffer-string)))))))))
 
 (ert-deftest agent-workflow-pane/opens-before-any-session ()
   "Started from Emacs before any agent-shell session: its pane opens all
@@ -1870,7 +2017,7 @@ status has the same; kept in its state.json. Done: its worktree removed
       ;; Its agent commits, changes a file: said once looked at again.
       (agent-workflow-test-awr--commit dir "a.txt" "a commit of its own")
       (write-region "x" nil (expand-file-name "b.txt" dir))
-      (agent-workflow--pane-where-tick)
+      (agent-workflow-test-awp--tick)
       (should (equal (plist-get (agent-ui-get "changes" :canvas pane) :files)
                      '((:path "a.txt" :status "added" :added 1 :removed 0)
                        (:path "b.txt" :status "added" :note "not committed"))))

@@ -238,7 +238,8 @@ From the top:
   - Started from a branch other than the main branch, it says so: that branch's commits not in the main branch are
     merged with it.
   - A worktree about to be removed by itself counts down, with **Keep worktree** ([Cancelling](#cancelling)).
-  - It's looked at again every 15 seconds while the pane is open (`agent-workflow-pane-where-every`).
+  - It's looked at again every 15 seconds while a window shows the pane (`agent-workflow-pane-where-every`), git read
+    in the background: Emacs doesn't wait on it. A pane in no window is looked at once it's shown again.
 - **Its jobs**, in a box titled `Jobs · 1 of 4 done` (`Jobs · 4` before the first is done, `Jobs · 4 done` at the end;
   `· ◆ review needs you` after it while the run waits for you):
   - Its checklist and the graph of its jobs side by side, each half the box (one under the other where the pane is

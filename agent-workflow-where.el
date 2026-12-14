@@ -44,10 +44,16 @@
 ;; into (the main branch), its own commits, those of its base branch the
 ;; merge takes too (a branch other than the main one), what isn't
 ;; committed, the snapshots its reading jobs read.  Read from git when asked,
-;; again a few seconds after.
+;; again a few seconds after; or in the background, Emacs not waiting on git
+;; (its pane's looks, every few seconds).
 
 (defvar agent-workflow--where-cache (make-hash-table :test #'eq :weakness 'key)
   "Each run's `agent-workflow-run-where' and when it was read: (TIME . WHERE).")
+
+(defvar agent-workflow--where-reading (make-hash-table :test #'eq :weakness 'key)
+  "Each run whose where is read in the background: (BEGAN . NEXT).
+BEGAN when it began (a time), NEXT the functions asking for it since,
+called with a read begun once it ends (`agent-workflow--where-read-later').")
 
 (defconst agent-workflow--where-age 3
   "Seconds after which a run's `agent-workflow-run-where' is read again.")
@@ -72,6 +78,31 @@ FRESH; nil if git can't say."
       (let ((where (ignore-error (user-error file-error) (agent-workflow--where-read run))))
         (puthash run (cons (float-time) where) agent-workflow--where-cache)
         where))))
+
+(defun agent-workflow--where-read-later (run then)
+  "Where RUN's work is, read with git in the background, THEN called with it.
+As `agent-workflow-run-where' with FRESH, but Emacs doesn't wait on git
+\(`agent-workflow--git-later'); kept for it as it does.  Read already:
+read again once that read ends, THEN called with the new one (the one
+under way may have begun before what THEN asks about changed)."
+  (if-let* ((reading (gethash run agent-workflow--where-reading)))
+      (setcdr reading (cons then (cdr reading)))
+    (let ((reading (list (float-time))))
+      (puthash run reading agent-workflow--where-reading)
+      (agent-workflow--git-later
+       ;; Git refusing (its worktree going): unknown for now.
+       (lambda () (ignore-error (user-error file-error) (agent-workflow--where-read run)))
+       (lambda (where)
+         (remhash run agent-workflow--where-reading)
+         ;; Read since it began, Emacs waiting on it (a run's event): as
+         ;; new, kept.
+         (unless (> (or (car (gethash run agent-workflow--where-cache)) 0) (car reading))
+           (puthash run (cons (float-time) where) agent-workflow--where-cache))
+         (unwind-protect
+             (funcall then (cdr (gethash run agent-workflow--where-cache)))
+           (when-let* ((next (reverse (cdr reading))))
+             (agent-workflow--where-read-later
+              run (lambda (where) (dolist (then next) (funcall then where)))))))))))
 
 (defun agent-workflow--where-read (run)
   "Where RUN's work is, read from git (see `agent-workflow-run-where')."
@@ -143,8 +174,7 @@ files aren't committed there; :checkout t, nothing merged or deleted."
                   0)
           :uncommitted (if live (let ((default-directory dir)) (length (agent-workflow--git-lines "status" "--porcelain")))
                          0)
-          :merged (or (and made (> own 0)
-                           (eql 0 (process-file "git" nil nil nil "merge-base" "--is-ancestor" made into)))
+          :merged (or (and made (> own 0) (agent-workflow--git-p "merge-base" "--is-ancestor" made into))
                       deleted
                       ;; Its own commits unknown (where it started is), its
                       ;; merge done.
