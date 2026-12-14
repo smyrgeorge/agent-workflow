@@ -32,6 +32,7 @@ and every canvas gone after."
            (delete-other-windows)
            (unwind-protect (progn ,@body)
              (agent-workflow--sidebar-cancel)
+             (clrhash agent-workflow--sidebar-matches)
              (remove-hook 'window-state-change-functions #'agent-workflow--sidebar-state-h)
              (dolist (buffer (buffer-list))
                (when (eq (buffer-local-value 'major-mode buffer) 'agent-workflow-sidebar-mode)
@@ -53,7 +54,7 @@ and every canvas gone after."
 (ert-deftest agent-workflow-sidebar/a-run-in-two-lines ()
   "A run in two lines, as wide as the window: its mark and name, its time
 at the right; a cell a job, how many done, what it's at. Waiting: ◆, what
-it waits for. The header line's tally."
+it waits for. Its tally."
   (agent-workflow-test-awt "lines"
     (let* ((issue (agent-workflow-test-awr--issue project "Lines"))
            (run (agent-workflow-start-run project issue))
@@ -71,9 +72,6 @@ it waits for. The header line's tally."
         (should (string-match-p (format "\\`   [■□]\\{%d\\} 0/%d · build\\'" jobs jobs) (cadr lines))))
       (should (eq (get-text-property 0 'agent-workflow-run (car (agent-workflow--sidebar-run-lines run 34))) run))
       (should (equal (substring-no-properties (agent-workflow--sidebar-tally (list run))) "● 1"))
-      (setq treemacs t)
-      (let ((agent-workflow--runs (list run)))
-        (should (string-match-p "\\` WORKFLOWS +● 1 \\'" (substring-no-properties (agent-workflow--sidebar-header)))))
       (agent-workflow--set-state run 'waiting "build: its result waits for your OK")
       (let ((lines (mapcar #'substring-no-properties (agent-workflow--sidebar-run-lines run 60))))
         (should (string-prefix-p (format " ◆ %s · feature" issue) (car lines)))
@@ -332,6 +330,101 @@ opened then: the run back under treemacs, as it ended."
         (should window)
         (should (string-match-p (regexp-quote (format "✗ %s · feature" issue))
                                 (with-current-buffer (window-buffer window) (buffer-string))))))))
+
+;; ====== DRAWN AGAIN ======
+
+(defun agent-workflow-test-awt--run (project issue why)
+  "A run of PROJECT on ISSUE, made by hand: waiting for you on WHY, 12s
+spent.  A job, build, waiting."
+  (agent-workflow-run--make
+   :project project :issue issue :n 1 :state 'waiting :why why :active 12
+   :workflow '(:name "feature" :jobs (("build" :name "build" :steps ((:kind run :run "make")))))
+   :spent '(:cost 0 :tokens 0)
+   :jobs (list (cons "build" (list :status 'waiting :step 0 :why why)))))
+
+(ert-deftest agent-workflow-sidebar/drawn-again-as-it-changes ()
+  "Each second only while a run there counts its time (running, queued),
+not while they wait for you; its text put again only once it changed,
+what a cut line says on hover too, point kept on its run; its header
+line the tally drawn, its redisplay reading no run."
+  (agent-workflow-test-awt "drawn"
+    (setq treemacs (agent-workflow-test-awt--treemacs))
+    (let* ((why "build: its result waits for your OK")
+           (one (agent-workflow-test-awt--run project "demo-1" why))
+           (two (agent-workflow-test-awt--run project "demo-2" why))
+           (agent-workflow--runs (list one two)))
+      (agent-workflow--sidebar-refresh)
+      (let* ((window (agent-workflow-test-awt--shown))
+             (buffer (window-buffer window))
+             (tick (buffer-modified-tick buffer))
+             (text (with-current-buffer buffer (buffer-string))))
+        (should (string-match-p "◆ demo-1 · feature.*\n.*\n ◆ demo-2 · feature" text))
+        ;; Waiting for you: their times stand still, nothing to draw each second.
+        (should-not agent-workflow--sidebar-timer)
+        (cl-letf (((symbol-function 'agent-workflow--sidebar-runs) (lambda (&rest _) (error "Runs read"))))
+          (should (string-match-p "\\` WORKFLOWS +◆ 2 \\'"
+                                  (substring-no-properties
+                                   (with-selected-window window (agent-workflow--sidebar-header))))))
+        ;; As it was: not put again.
+        (agent-workflow--sidebar-refresh)
+        (should (= (buffer-modified-tick buffer) tick))
+        ;; What the first waits for changed past its line's cut, on hover:
+        ;; put again, point still on the second.
+        (set-window-point window (with-current-buffer buffer
+                                   (save-excursion (goto-char (point-min)) (forward-line 3) (point))))
+        (setf (agent-workflow-run-why one) (concat why ", again"))
+        (agent-workflow--sidebar-refresh)
+        (should (> (buffer-modified-tick buffer) tick))
+        (with-current-buffer buffer
+          (should (equal (buffer-string) text))
+          (should (eq (get-text-property (window-point window) 'agent-workflow-run) two))
+          (should (= (window-point window) (save-excursion (goto-char (point-min)) (forward-line 2) (point)))))
+        ;; Running, queued: its time goes on, drawn again each second.
+        (setf (agent-workflow-run-state two) 'running
+              (agent-workflow-run-why two) nil
+              (agent-workflow-run-active-since two) (float-time))
+        (agent-workflow--sidebar-refresh)
+        (should (timerp agent-workflow--sidebar-timer))
+        (should (string-match-p "\\` WORKFLOWS +● 1  ◆ 1 \\'"
+                                (substring-no-properties
+                                 (with-selected-window window (agent-workflow--sidebar-header)))))
+        (setf (agent-workflow-run-state two) 'queued)
+        (agent-workflow--sidebar-refresh)
+        (should (timerp agent-workflow--sidebar-timer))
+        ;; Waiting for you again: none.
+        (setf (agent-workflow-run-state two) 'waiting
+              (agent-workflow-run-why two) why
+              (agent-workflow-run-active-since two) nil)
+        (agent-workflow--sidebar-refresh)
+        (should-not agent-workflow--sidebar-timer)))))
+
+(ert-deftest agent-workflow-sidebar/a-project-matched-once ()
+  "A run's project matched against the folders treemacs shows once for
+them: drawn again, no file name read; other folders, matched again; no
+run open, forgotten."
+  (agent-workflow-test-awt "matched"
+    (setq treemacs (agent-workflow-test-awt--treemacs))
+    (let* ((run (agent-workflow-test-awt--run project "demo-1" "build: its result waits for your OK"))
+           (agent-workflow--runs (list run))
+           (read 0)
+           (truename (symbol-function 'file-truename)))
+      (cl-letf (((symbol-function 'file-truename) (lambda (&rest args) (cl-incf read) (apply truename args))))
+        (should (memq run (agent-workflow--sidebar-runs)))
+        (should (> read 0))
+        (setq read 0)
+        (should (memq run (agent-workflow--sidebar-runs)))
+        (should (= read 0))
+        (setq folders (list (agent-workflow-test-tmp-file "elsewhere/")))
+        (should-not (agent-workflow--sidebar-runs))
+        (should (> read 0))
+        (setq read 0)
+        (should-not (agent-workflow--sidebar-runs))
+        (should (= read 0)))
+      (agent-workflow--sidebar-refresh)
+      (should (> (hash-table-count agent-workflow--sidebar-matches) 0))
+      (setf (agent-workflow-run-state run) 'done)
+      (agent-workflow--sidebar-refresh)
+      (should (= (hash-table-count agent-workflow--sidebar-matches) 0)))))
 
 ;; ====== ITS PANE, REVEALED ======
 

@@ -62,10 +62,13 @@
 ;; OK, a question of the run's own): its pane.
 ;;
 ;; Drawn again as runs change and their panes close (a few times a second
-;; at most), and each second while it shows a run not over (their times);
-;; whether it's shown is worked out then and, while there are open runs or
-;; it's shown, as a frame's windows change (treemacs shown or hidden, a
-;; workspace switched): no hook nor timer otherwise.
+;; at most), and each second while it shows a run whose time goes on
+;; (running, queued: waiting for you or over, it stands still), its text
+;; put again only if it changed; whether it's shown is worked out then
+;; and, while there are open runs or it's shown, as a frame's windows
+;; change (treemacs shown or hidden, a workspace switched): no hook nor
+;; timer otherwise.  Its header line says what was drawn: redisplay reads
+;; no run.
 
 ;;; Code:
 
@@ -106,6 +109,18 @@
 (defvar agent-workflow--sidebar-timer nil
   "The runs under treemacs: their next drawing.")
 
+(defvar agent-workflow--sidebar-matches (make-hash-table :test #'equal)
+  "Whether a project's runs go under treemacs, by (PROJECT . FOLDERS).
+t or `no', FOLDERS those treemacs shows: drawing the runs again reads no
+file name (`file-truename') while it shows the same.  Emptied once no
+run is open.")
+
+(defvar-local agent-workflow--sidebar-drawn nil
+  "Under treemacs: what's drawn, (RUNS . TEXT); put again once it changes.")
+
+(defvar-local agent-workflow--sidebar-counted nil
+  "Under treemacs: the runs drawn counted by state, for its header line.")
+
 (define-derived-mode agent-workflow-sidebar-mode special-mode "Runs"
   "The open runs, under treemacs (see THE RUNS UNDER TREEMACS)."
   (setq-local truncate-lines t
@@ -135,13 +150,23 @@ None without treemacs, or while its window shows no workspace."
                                (treemacs-current-workspace))))
         (mapcar #'treemacs-project->path (treemacs-workspace->projects workspace))))))
 
-(defun agent-workflow--sidebar-of-p (run folders)
-  "Whether RUN's project is one of FOLDERS', or holds one."
-  (let ((project (file-name-as-directory (file-truename (agent-workflow-run-project run)))))
+(defun agent-workflow--sidebar-match-p (project folders)
+  "Whether PROJECT (a folder) is one of FOLDERS, or holds one.
+Their true names: /tmp/p/ is /private/tmp/p/ on macOS."
+  (let ((project (file-name-as-directory (file-truename project))))
     (seq-some (lambda (folder)
                 (let ((folder (file-name-as-directory (file-truename folder))))
                   (or (string-prefix-p folder project) (string-prefix-p project folder))))
               folders)))
+
+(defun agent-workflow--sidebar-of-p (run folders)
+  "Whether RUN's project is one of FOLDERS', or holds one.
+Worked out once for its project and FOLDERS
+\(`agent-workflow--sidebar-matches')."
+  (let ((key (cons (agent-workflow-run-project run) folders)))
+    (eq t (or (gethash key agent-workflow--sidebar-matches)
+              (puthash key (if (agent-workflow--sidebar-match-p (car key) folders) t 'no)
+                       agent-workflow--sidebar-matches)))))
 
 (defun agent-workflow--sidebar-runs (&optional frame)
   "The open runs under treemacs in FRAME (default: this one's).
@@ -297,12 +322,13 @@ session, where it waits for you" doing agent))
             (list first second))))
 
 (defun agent-workflow--sidebar-header ()
-  "The header line of the runs under treemacs: WORKFLOWS, their tally at right."
-  (let ((runs (agent-workflow--sidebar-runs (or agent-workflow--sidebar-frame (selected-frame)))))
-    (string-replace "%" "%%"
-                    (agent-workflow--sidebar-line (concat " " (propertize "WORKFLOWS" 'face 'bold))
-                                                  (concat (agent-workflow--sidebar-tally runs) " ")
-                                                  (window-total-width)))))
+  "The header line of the runs under treemacs: WORKFLOWS, their tally at right.
+The tally of the runs drawn (`agent-workflow--sidebar-counted'): each
+redisplay of its window reads no run."
+  (string-replace "%" "%%"
+                  (agent-workflow--sidebar-line (concat " " (propertize "WORKFLOWS" 'face 'bold))
+                                                (concat agent-workflow--sidebar-counted " ")
+                                                (window-total-width))))
 
 (defun agent-workflow--sidebar-windows ()
   "The windows showing the runs under treemacs, every frame's."
@@ -310,28 +336,45 @@ session, where it waits for you" doing agent))
                 (eq (buffer-local-value 'major-mode (window-buffer window)) 'agent-workflow-sidebar-mode))
               (apply #'append (mapcar (lambda (frame) (window-list frame 'nomini)) (frame-list)))))
 
+(defun agent-workflow--sidebar-same-p (runs text)
+  "Whether RUNS drawn as TEXT is what this buffer shows already.
+The same runs (`eq'), the same text and properties (what a cut line
+says on hover)."
+  (when-let* ((drawn agent-workflow--sidebar-drawn)
+              ;; The runs `eq' first: `equal' on the properties then never
+              ;; walks a run.
+              ((length= runs (length (car drawn))))
+              ((cl-every #'eq runs (car drawn)))
+              ((string= text (cdr drawn))))
+    (equal (object-intervals text) (object-intervals (cdr drawn)))))
+
 (defun agent-workflow--sidebar-draw ()
   "The runs under treemacs drawn again where they're shown.
-Each window as tall as they are; again in a second while they're shown
-\(their times)."
+Each window as tall as they are, its text put again only if it changed
+\(`agent-workflow--sidebar-same-p').  Again in a second while a run there
+counts its time (running, queued): waiting for you or over, it stands
+still, and a change of the run draws it again."
   (agent-workflow--sidebar-cancel)
   (let ((going nil))
     (dolist (window (agent-workflow--sidebar-windows))
       (let* ((runs (agent-workflow--sidebar-runs (window-frame window)))
              ;; Its truncation mark's column left free (no fringes).
              (width (window-max-chars-per-line window))
-             (run-at-point (with-selected-window window
-                             (get-text-property (point) 'agent-workflow-run))))
+             (text (mapconcat (lambda (run)
+                                (concat (string-join (agent-workflow--sidebar-run-lines run width) "\n") "\n"))
+                              runs "")))
         (with-current-buffer (window-buffer window)
-          (let ((inhibit-read-only t)
-                (at nil))
-            (erase-buffer)
-            (dolist (run runs)
-              (when (eq run run-at-point) (setq at (point)))
-              (insert (string-join (agent-workflow--sidebar-run-lines run width) "\n") "\n"))
-            (set-window-point window (or at (point-min)))
-            (agent-workflow--sidebar-fit window (length runs))))
-        (when (seq-remove #'agent-workflow--sidebar-over-p runs)
+          (unless (agent-workflow--sidebar-same-p runs text)
+            (let ((at (when-let* ((run (get-text-property (window-point window) 'agent-workflow-run)))
+                        (text-property-any 0 (length text) 'agent-workflow-run run text)))
+                  (inhibit-read-only t))
+              (erase-buffer)
+              (insert text)
+              (set-window-point window (+ (point-min) (or at 0)))
+              (setq agent-workflow--sidebar-drawn (cons runs text)
+                    agent-workflow--sidebar-counted (agent-workflow--sidebar-tally runs))))
+          (agent-workflow--sidebar-fit window (length runs)))
+        (when (seq-some #'agent-workflow-run-active-since runs)
           (setq going t))))
     (when going
       (setq agent-workflow--sidebar-timer (run-at-time 1 nil #'agent-workflow--sidebar-refresh)))))
@@ -488,6 +531,7 @@ than come back as they were drawn last, nothing drawing them again."
       (add-hook 'window-state-change-functions #'agent-workflow--sidebar-state-h)
     (remove-hook 'window-state-change-functions #'agent-workflow--sidebar-state-h)
     (agent-workflow--sidebar-cancel)
+    (clrhash agent-workflow--sidebar-matches)
     (dolist (buffer (buffer-list))
       (when (eq (buffer-local-value 'major-mode buffer) 'agent-workflow-sidebar-mode)
         (kill-buffer buffer)))))
