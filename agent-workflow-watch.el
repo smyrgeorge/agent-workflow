@@ -42,6 +42,8 @@
 ;;   is now, or stop.  A rebase the run did, or its agent does (a merge's
 ;;   conflicts), isn't that: its commits are there anew; nor is a step of
 ;;   its own rewriting its history (rewrites-history:), while it runs.
+;;
+;; The run is saved and drawn again only if something changed.
 
 ;;; Code:
 
@@ -99,50 +101,71 @@ own (rewrites-history:): its commits move then, not lost
                                 (not (eql 0 (process-file "git" nil nil nil "merge-base" "--is-ancestor" commit "HEAD")))))
                             (agent-workflow-run-jobs run)))))))
 
+(defun agent-workflow--watched-p (run)
+  "Non-nil if the watch looks at RUN.
+Not over, nor asking already whether to go on after its issue was
+closed, or its commits gone."
+  (not (or (memq (agent-workflow-run-state run) agent-workflow--ended)
+           (seq-some (lambda (job) (memq (plist-get (plist-get (cdr job) :ask) :kind) '(closed moved)))
+                     (agent-workflow-run-jobs run)))))
+
 (defun agent-workflow-watch-run (run)
   "RUN's issue and branch looked at again: see the top of this file."
-  (unless (or (memq (agent-workflow-run-state run) agent-workflow--ended)
-              ;; Asked already for one of these.
-              (seq-some (lambda (job) (memq (plist-get (plist-get (cdr job) :ask) :kind) '(closed moved)))
-                        (agent-workflow-run-jobs run)))
-    (let* ((before (agent-workflow-run-info run))
-           ;; Not its tracker's issue (a task, no ticket): its branch only.
-           (now (and (agent-workflow-run-tracked-p run)
-                     (condition-case nil
-                         (agent-workflow-issue (agent-workflow-run-project run) (agent-workflow-run-issue run))
-                       (user-error nil)))))
-      (when now
-        ;; Its text: the next steps read it anew.
-        (dolist (key '(:title :description :acceptance :notes))
-          (unless (equal (plist-get before key) (plist-get now key))
-            (setf (plist-get (agent-workflow-run-info run) key) (plist-get now key))
-            (agent-workflow--journal run "issue-changed" :what (substring (symbol-name key) 1))))
-        ;; Its type, its workflow label: its workflow kept.
-        (let ((label (lambda (info) (seq-find (lambda (l) (string-prefix-p "workflow:" l)) (plist-get info :labels)))))
-          (unless (and (equal (plist-get before :type) (plist-get now :type))
-                       (equal (funcall label before) (funcall label now)))
-            (agent-workflow--journal run "issue-changed" :what "type or workflow label"
-                                     :type (plist-get now :type) :label (funcall label now))
-            (message "%s: its issue's type or workflow label changed: it keeps its workflow"
-                     (agent-workflow-run-name run))
-            (setf (plist-get (agent-workflow-run-info run) :type) (plist-get now :type)
-                  (plist-get (agent-workflow-run-info run) :labels) (plist-get now :labels))))
-        ;; Its blockers.
-        (let ((blockers (and (not (eq (agent-workflow-run-state run) 'queued)) (plist-get now :blockers))))
-          (unless (equal blockers (agent-workflow-run-blocked run))
-            (setf (agent-workflow-run-blocked run) blockers)
-            (agent-workflow--journal run "issue-changed" :what "blockers" :blockers (vconcat blockers))
-            (agent-workflow--tick-soon)))
-        ;; Closed, deferred.
-        (when (member (plist-get now :status) '("closed" "deferred"))
-          (agent-workflow--journal run "issue-changed" :what "status" :status (plist-get now :status))
-          (agent-workflow--stop-running run 'closed (format "its issue was %s by hand: go on (it's in progress again), or cancel the run?"
-                                                            (plist-get now :status)))))
-      ;; Its branch.
-      (when-let* ((gone (agent-workflow--commits-gone run)))
-        (agent-workflow--journal run "branch-moved" :jobs (vconcat gone))
-        (agent-workflow--stop-running run 'moved (format "the commits of %s aren't on the branch any more (a reset, a force-push?): go on as it is now, or stop?"
-                                                         (string-join gone ", "))))
+  (when (agent-workflow--watched-p run)
+    (agent-workflow--watch-look
+     run
+     ;; Not its tracker's issue (a task, no ticket): its branch only.
+     (and (agent-workflow-run-tracked-p run)
+          (condition-case nil
+              (agent-workflow-issue (agent-workflow-run-project run) (agent-workflow-run-issue run))
+            (user-error nil))))))
+
+(defun agent-workflow--watch-look (run now)
+  "RUN looked at, NOW its issue as its tracker has it (nil: its branch only).
+What changed by hand acted on, then RUN saved and shown again
+\(`agent-workflow--changed'), only if something did: every
+`agent-workflow-queue-check' seconds, the run as it was isn't drawn
+again."
+  (let ((before (agent-workflow-run-info run))
+        changed)
+    (when now
+      ;; Its text: the next steps read it anew.
+      (dolist (key '(:title :description :acceptance :notes))
+        (unless (equal (plist-get before key) (plist-get now key))
+          (setf (plist-get (agent-workflow-run-info run) key) (plist-get now key)
+                changed t)
+          (agent-workflow--journal run "issue-changed" :what (substring (symbol-name key) 1))))
+      ;; Its type, its workflow label: its workflow kept.
+      (let ((label (lambda (info) (seq-find (lambda (l) (string-prefix-p "workflow:" l)) (plist-get info :labels)))))
+        (unless (and (equal (plist-get before :type) (plist-get now :type))
+                     (equal (funcall label before) (funcall label now)))
+          (agent-workflow--journal run "issue-changed" :what "type or workflow label"
+                                   :type (plist-get now :type) :label (funcall label now))
+          (message "%s: its issue's type or workflow label changed: it keeps its workflow"
+                   (agent-workflow-run-name run))
+          (setf (plist-get (agent-workflow-run-info run) :type) (plist-get now :type)
+                (plist-get (agent-workflow-run-info run) :labels) (plist-get now :labels)
+                changed t)))
+      ;; Its blockers.
+      (let ((blockers (and (not (eq (agent-workflow-run-state run) 'queued)) (plist-get now :blockers))))
+        (unless (equal blockers (agent-workflow-run-blocked run))
+          (setf (agent-workflow-run-blocked run) blockers
+                changed t)
+          (agent-workflow--journal run "issue-changed" :what "blockers" :blockers (vconcat blockers))
+          (agent-workflow--tick-soon)))
+      ;; Closed, deferred.
+      (when (member (plist-get now :status) '("closed" "deferred"))
+        (agent-workflow--journal run "issue-changed" :what "status" :status (plist-get now :status))
+        (agent-workflow--stop-running run 'closed (format "its issue was %s by hand: go on (it's in progress again), or cancel the run?"
+                                                          (plist-get now :status)))
+        (setq changed t)))
+    ;; Its branch.
+    (when-let* ((gone (agent-workflow--commits-gone run)))
+      (agent-workflow--journal run "branch-moved" :jobs (vconcat gone))
+      (agent-workflow--stop-running run 'moved (format "the commits of %s aren't on the branch any more (a reset, a force-push?): go on as it is now, or stop?"
+                                                       (string-join gone ", ")))
+      (setq changed t))
+    (when changed
       (agent-workflow--changed run))))
 
 (defun agent-workflow-watch ()

@@ -1133,6 +1133,24 @@ stopped, asked."
       (should (string-match-p "the commits of build aren't on the branch any more"
                               (or (agent-workflow-run-why run) ""))))))
 
+(ert-deftest agent-workflow-runs/watch-changing-nothing ()
+  "Its issue and branch as they were: the watch neither saves the run nor
+tells `agent-workflow-run-functions' (its pane not drawn again, every
+30 s); its issue edited: once."
+  (agent-workflow-test-awr "watch-same"
+    (let* ((issue (agent-workflow-test-awr--issue project "Same"))
+           (run (agent-workflow-start-run project issue))
+           (told 0)
+           (agent-workflow-run-functions (list (lambda (changed) (when (eq changed run) (cl-incf told))))))
+      (agent-workflow-test-awr--agent run "build")
+      (setq told 0)
+      (agent-workflow-watch-run run)
+      (should (= told 0))
+      (agent-workflow-test-awr--update project issue :description "Edited.")
+      (agent-workflow-watch-run run)
+      (should (= told 1))
+      (should (equal (plist-get (agent-workflow-run-info run) :description) "Edited.")))))
+
 (ert-deftest agent-workflow-runs/runs-folder-removed-by-hand ()
   "An issue's runs' folder removed while its runs are still here: the next
 run takes the number after theirs, its own folder; the runs' list shows
