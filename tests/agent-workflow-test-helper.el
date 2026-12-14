@@ -328,7 +328,14 @@ the test tracker's.  No starters, no runs or agents before or after."
        (unwind-protect (progn ,@body)
          (mapc #'agent-workflow-stop-agent agent-workflow--agents)
          (when (timerp agent-workflow--wait-timer) (cancel-timer agent-workflow--wait-timer))
-         (setq agent-workflow--wait-timer nil)))))
+         (setq agent-workflow--wait-timer nil)
+         ;; Its runs' timers gone with them: a worktree removed by itself
+         ;; soon, its panes' looks.  Due later, they read git as another
+         ;; test waits.
+         (maphash (lambda (_run removal) (cancel-timer (car removal))) agent-workflow--worktree-removals)
+         (clrhash agent-workflow--worktree-removals)
+         (when (timerp agent-workflow--pane-where-timer) (cancel-timer agent-workflow--pane-where-timer))
+         (setq agent-workflow--pane-where-timer nil)))))
 
 (defun agent-workflow-test-awr--issue (project title &rest args)
   "An issue of PROJECT in the test tracker: TITLE, a feature unless ARGS
