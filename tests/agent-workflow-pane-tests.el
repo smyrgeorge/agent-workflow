@@ -658,6 +658,35 @@ on."
       (should (equal (cdr (gethash run agent-workflow--where-cache)) (agent-workflow-run-where run t)))
       (agent-workflow--cancel run))))
 
+(ert-deftest agent-workflow-pane/a-checkout-runs-look-waits-on-no-git ()
+  "A run in your checkout (runs-in: checkout), its pane shown: its tick
+runs git in the background too, Emacs waiting on none of it; a file
+changed there counted once read, as git says it waited on."
+  (agent-workflow-test-awp "look-in-checkout"
+    (write-region "description: x\nticket: true\nfor: [task]\nruns-in: checkout\njobs:\n  build:\n    agent: build\n"
+                  nil (expand-file-name ".agent-workflow/workflows/here.yml" project))
+    ;; Its files committed: your checkout clean, its job that edits starts.
+    (let ((default-directory project))
+      (call-process "git" nil nil nil "add" "-A")
+      (call-process "git" nil nil nil "commit" "-q" "-m" "workflows"))
+    (let* ((issue (agent-workflow-test-awr--issue project "Looked at in place" "--type" "task"))
+           (run (car (car (agent-workflow-run-ticket (list issue) "here" project))))
+           (pane (agent-workflow-run-pane run))
+           (calls nil)
+           (uncommitted nil))
+      (should (agent-workflow-run-checkout-p run))
+      (agent-workflow-test-awr--agent run "build")
+      (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-test-awr--job run "build") 'waiting))))
+      (should (get-buffer-window pane 'visible))
+      (setq uncommitted (plist-get (agent-workflow-run-where run t) :uncommitted))
+      (write-region "x" nil (expand-file-name "b.txt" project))
+      (setq calls (agent-workflow-test-awp--tick))
+      (should calls)
+      (should-not (seq-filter #'car calls))
+      (should (equal (plist-get (cdr (gethash run agent-workflow--where-cache)) :uncommitted) (1+ uncommitted)))
+      (should (equal (cdr (gethash run agent-workflow--where-cache)) (agent-workflow-run-where run t)))
+      (agent-workflow--cancel run))))
+
 (ert-deftest agent-workflow-pane/in-no-window-looked-at-once-shown ()
   "A running run's pane in no window: its tick asks git nothing (it read it
 all the same, shown or not). Shown again: looked at then, in the
