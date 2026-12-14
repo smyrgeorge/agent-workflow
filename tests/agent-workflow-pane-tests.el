@@ -1699,6 +1699,77 @@ a pane drawn before (a box on its own): gone, in the box."
       (kill-buffer pane)
       (kill-buffer session))))
 
+(ert-deftest agent-workflow-pane/live-boxes-drawn-while-shown ()
+  "The boxes' tick draws a pane's live boxes while a window shows it; in
+none (another tab, another workspace), not at all, its timer kept; shown
+again, drawn at once, what its agent did meanwhile in them. An ended
+run's pane, showing no box, passed by."
+  (let* ((session (generate-new-buffer " *test agent session*"))
+         (agent (agent-workflow-agent--make :issue "github" :job "docs" :definition "docs" :buffer session))
+         (workflow '(:name "github" :jobs (("docs" :name "docs" :steps ((:kind agent :agent "docs"))))))
+         (run (agent-workflow-run--make :project "/p/" :issue "github" :n 1 :state 'running :workflow workflow
+                                        :spent '(:cost 0 :tokens 0)
+                                        :jobs (list (cons "docs" (list :status 'running :step 0 :agent agent)))))
+         (ended (agent-workflow-run--make :project "/p/" :issue "over" :n 1 :state 'done :workflow workflow
+                                          :spent '(:cost 0 :tokens 0)
+                                          :jobs (list (cons "docs" (list :status 'done)))))
+         (agent-ui-display-function #'ignore)
+         (agent-workflow--pane-activity (make-hash-table :test #'eq :weakness 'key))
+         (agent-workflow--pane-boxes-timer nil)
+         (agent-workflow--runs (list run ended))
+         (pane (agent-ui-canvas (make-temp-name "boxes-")))
+         (over (agent-ui-canvas (make-temp-name "over-")))
+         (show-boxes (symbol-function 'agent-workflow--pane-show-boxes)))
+    (cl-flet ((lines () (mapcar (lambda (line) (if (stringp line) line (plist-get line :text)))
+                                (plist-get (agent-ui-get "now-docs" :canvas pane :section "run") :lines)))
+              (did (text) (puthash agent (list :turn (float-time) :count 1 :actions (list (list "t1" "read" text)))
+                                   agent-workflow--pane-activity))
+              ;; The runs whose panes the tick drew.
+              (tick () (let ((drawn nil))
+                         (cl-letf (((symbol-function 'agent-workflow--pane-show-boxes)
+                                    (lambda (run pane) (push run drawn) (funcall show-boxes run pane))))
+                           (agent-workflow--pane-boxes-tick))
+                         drawn))
+              ;; As redisplay does, a window showing it anew.
+              (shown () (set-window-buffer (selected-window) pane)
+                     (with-current-buffer pane
+                       (run-hook-with-args 'window-buffer-change-functions (selected-window)))))
+      (unwind-protect
+          (progn
+            (dolist (each (list (cons run pane) (cons ended over)))
+              (setf (agent-workflow-run-pane (car each)) (cdr each))
+              (with-current-buffer (cdr each)
+                (setq-local agent-workflow--pane-run (car each)
+                            agent-workflow--pane-times (make-hash-table :test #'equal))
+                (add-hook 'window-buffer-change-functions #'agent-workflow--pane-shown-h nil t)
+                (agent-ui-section (cdr each) "run" :title "Run" :divider nil)
+                (funcall show-boxes (car each) (cdr each))))
+            ;; Shown: what changed drawn; the ended run's pane passed by.
+            (set-window-buffer (selected-window) pane)
+            (did "Read a.md")
+            (should (equal (tick) (list run)))
+            (should (member "Read a.md" (lines)))
+            (should-not (buffer-local-value 'agent-workflow--pane-boxes-stale over))
+            ;; In no window: not drawn, its timer kept.
+            (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+            (should-not (get-buffer-window pane t))
+            (did "Read b.md")
+            (should-not (tick))
+            (should-not (member "Read b.md" (lines)))
+            (should (timerp agent-workflow--pane-boxes-timer))
+            ;; Shown again: drawn at once, not at the next tick (none now).
+            (cancel-timer agent-workflow--pane-boxes-timer)
+            (setq agent-workflow--pane-boxes-timer nil)
+            (shown)
+            (agent-workflow-test-timers-run)
+            (should (member "Read b.md" (lines)))
+            (should-not (buffer-local-value 'agent-workflow--pane-boxes-stale pane)))
+        (when (timerp agent-workflow--pane-boxes-timer) (cancel-timer agent-workflow--pane-boxes-timer))
+        (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+        (kill-buffer pane)
+        (kill-buffer over)
+        (kill-buffer session)))))
+
 (ert-deftest agent-workflow-pane/what-it-asks-under-its-job-s-box ()
   "What a run asks you, right under the live box of the job it's about: a
 panel of both, no line between them; its box drawn again in its place, the

@@ -206,6 +206,11 @@ shows a job running.")
 its live boxes shown, an alist of a job to the element last shown (drawn
 again only once it changed).")
 
+(defvar-local agent-workflow--pane-boxes-stale nil
+  "In a run's pane: non-nil once the boxes' tick passed it by.
+Passed by in no window (`agent-workflow--pane-boxes-tick'): its live
+boxes drawn once a window shows it (`agent-workflow--pane-shown-h').")
+
 (defconst agent-workflow--pane-action-marks
   '(("execute" . "❯") ("read" . "≡") ("search" . "◎") ("fetch" . "↓")
     ("edit" . "±") ("delete" . "⊖") ("move" . "→") ("think" . "∴"))
@@ -357,7 +362,8 @@ run (ISSUE · WORKFLOW · run 2): two runs of an issue never share a pane
             agent-workflow--pane-doing nil
             agent-workflow--pane-asked nil
             agent-workflow--pane-log-span nil
-            agent-workflow--pane-boxes nil)
+            agent-workflow--pane-boxes nil
+            agent-workflow--pane-boxes-stale nil)
       (setq-local agent-ui-answer-function #'agent-workflow--pane-answer
                   ;; An agent's elements finished (its plan done) stay: no
                   ;; countdown closing them (one giving its own :close, it).
@@ -1368,21 +1374,27 @@ on its ten or so commands each time."
     (agent-ui-show (agent-workflow--pane-header run) :canvas pane)))
 
 (defun agent-workflow--pane-shown-h (window)
-  "WINDOW shows a run's pane: where its work is looked at, if passed by.
-Passed by while it was in no window (`agent-workflow--pane-where-stale').
-In the pane's `window-buffer-change-functions'."
-  (when-let* ((pane (window-buffer window))
-              ((buffer-local-value 'agent-workflow--pane-where-stale pane)))
-    (with-current-buffer pane
-      (setq agent-workflow--pane-where-stale nil))
-    ;; Out of redisplay, which runs this hook.
-    (run-at-time 0 nil (lambda ()
-                         (when-let* (((buffer-live-p pane))
-                                     (run (buffer-local-value 'agent-workflow--pane-run pane))
-                                     ((eq (agent-workflow--pane-live run) pane))
-                                     ((not (memq (agent-workflow-run-state run) agent-workflow--ended))))
-                           (with-demoted-errors "agent workflow's pane: %S"
-                             (agent-workflow--pane-look run pane)))))))
+  "WINDOW shows a run's pane: what passed it by in no window, done now.
+Its live boxes drawn (`agent-workflow--pane-boxes-stale'), where its work
+is looked at (`agent-workflow--pane-where-stale').  In the pane's
+`window-buffer-change-functions'."
+  (let* ((pane (window-buffer window))
+         (boxes (buffer-local-value 'agent-workflow--pane-boxes-stale pane))
+         (where (buffer-local-value 'agent-workflow--pane-where-stale pane)))
+    (when (or boxes where)
+      (with-current-buffer pane
+        (setq agent-workflow--pane-boxes-stale nil
+              agent-workflow--pane-where-stale nil))
+      ;; Out of redisplay, which runs this hook.
+      (run-at-time 0 nil (lambda ()
+                           (when-let* (((buffer-live-p pane))
+                                       (run (buffer-local-value 'agent-workflow--pane-run pane))
+                                       ((eq (agent-workflow--pane-live run) pane)))
+                             (with-demoted-errors "agent workflow's pane: %S"
+                               (when boxes
+                                 (agent-workflow--pane-show-boxes run pane))
+                               (when (and where (not (memq (agent-workflow-run-state run) agent-workflow--ended)))
+                                 (agent-workflow--pane-look run pane)))))))))
 
 (defun agent-workflow--pane-draw-in (run pane made)
   "RUN's PANE drawn again, PANE's buffer current.
@@ -1402,10 +1414,13 @@ MADE: just made, nothing of it shown yet (see `agent-workflow--pane-draw')."
               (run-at-time agent-workflow-pane-where-every agent-workflow-pane-where-every
                            #'agent-workflow--pane-where-tick)))
       ;; A pane drawn before: its graph, checklist and rounds on their own
-      ;; (its rounds, a timeline, no more).
+      ;; (its rounds, a timeline, no more), its sections of its jobs' agents.
       (dolist (id '("graph" "jobs" "rounds"))
         (when (agent-workflow--pane-has-p pane id "run")
           (agent-ui-remove id :canvas pane :section "run")))
+      (dolist (section (mapcar (lambda (section) (plist-get section :name)) (agent-ui-sections pane)))
+        (when (string-prefix-p "job." section)
+          (agent-ui-remove-section pane section)))
       (agent-workflow--pane-show-jobs-box run pane (agent-workflow--pane-needs run pane))
       (agent-ui-section pane "run" :state (pcase (agent-workflow-run-state run)
                                             ('running 'running) ('waiting 'needs-you) ('queued 'waiting)

@@ -255,8 +255,9 @@ From the top:
   - A job that started unfolds to its rounds (`RET` on it, `▸` before its detail): when each started and ended, how
     long it took, and how it ended if not done (`changes`, `replaced`, `cancelled`, `failed`). One that runs says
     `running`. What you unfold stays unfolded as the pane is drawn again.
-- **A box per running job**, last in its jobs' box, each redrawn every second. Its header shows ● running or ◆ waiting for
-  you, the job in its Log colour, what it runs, and how long. Its last lines follow on a rail
+- **A box per running job**, last in its jobs' box, each redrawn every second while a window shows the pane (in none,
+  behind another tab or in another workspace, it's redrawn as it's shown again). Its header shows ● running or ◆
+  waiting for you, the job in its Log colour, what it runs, and how long. Its last lines follow on a rail
   (`agent-workflow-pane-box-lines`, 5), and a footer closes them.
   - **A script's box:** its step, `step 2 of 3` and its try, then its command (muted) and the last lines of its output.
     Errors are red and warnings yellow. Colour codes are removed, and a line redrawn in place shows its last state. Its

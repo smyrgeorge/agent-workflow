@@ -334,12 +334,8 @@ RUN's live boxes in PANE's jobs' box, a box each job running
 job's): the same jobs at work, each drawn again in its place only once it
 changed; one starting or ending,
 the box drawn again with them (`agent-workflow--pane-show-jobs-box', what
-it asks you as shown).  Its old sections of its jobs' agents (a pane drawn
-before): gone."
+it asks you as shown)."
   (with-current-buffer pane
-    (dolist (section (mapcar (lambda (section) (plist-get section :name)) (agent-ui-sections pane)))
-      (when (string-prefix-p "job." section)
-        (agent-ui-remove-section pane section)))
     (let ((agent-ui-display-function #'ignore)
           (shown agent-workflow--pane-boxes)
           (now (agent-workflow--pane-boxes-of run)))
@@ -352,14 +348,29 @@ before): gone."
             (setq agent-workflow--pane-boxes now))
         (agent-workflow--pane-show-jobs-box run pane (agent-workflow--pane-asks-now pane))))))
 
+;; IN NO WINDOW
+;; Each box's time changes every second, and the boxes are its jobs' box's
+;; children: each second, the whole box was drawn again, its checklist and
+;; its graph with them, in panes no window showed too (another tab, another
+;; workspace), and Agent UI drew those all the same (a canvas out of its
+;; window still changes).  The tick draws only the panes a window shows; one
+;; in none is drawn once shown (`agent-workflow--pane-shown-h'), and an
+;; ended run's pane, showing no box, is passed by.
+
 (defun agent-workflow--pane-boxes-tick ()
   "Each second, while a pane shows a job running:
-its boxes drawn again (what changed); stopped once none does."
+its boxes drawn again (what changed), in the panes a window shows, the
+others once shown (see IN NO WINDOW); stopped once none shows one."
   (let ((any nil))
     (dolist (run agent-workflow--runs)
-      (when-let* ((pane (agent-workflow--pane-live run)))
-        (with-demoted-errors "agent workflow's pane: %S"
-          (agent-workflow--pane-show-boxes run pane))
+      (when-let* ((pane (agent-workflow--pane-live run))
+                  ((or (buffer-local-value 'agent-workflow--pane-boxes pane)
+                       (not (memq (agent-workflow-run-state run) agent-workflow--ended)))))
+        (if (get-buffer-window pane 'visible)
+            (with-demoted-errors "agent workflow's pane: %S"
+              (agent-workflow--pane-show-boxes run pane))
+          (with-current-buffer pane
+            (setq agent-workflow--pane-boxes-stale t)))
         (when (buffer-local-value 'agent-workflow--pane-boxes pane)
           (setq any t))))
     (unless any
