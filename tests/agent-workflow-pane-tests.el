@@ -731,6 +731,17 @@ given."
                                                (agent-workflow--git-p "rev-parse" "--verify" "--quiet" "HEAD")
                                                (agent-workflow--git-p "rev-parse" "--verify" "--quiet" "nope"))))
                        (list (agent-workflow--git-lines "rev-parse" "--abbrev-ref" "HEAD") t nil)))
+        ;; Asked from elsewhere: its every answer from there, though read
+        ;; again from git's sentinel, in whatever buffer's current.
+        (let ((elsewhere (agent-workflow-test-awr--project "git-later-elsewhere"))
+              (ask (lambda () (list (agent-workflow--git-lines "rev-parse" "--show-toplevel")
+                                    (agent-workflow--git-lines "rev-parse" "--absolute-git-dir")))))
+          (setq got nil)
+          (let ((default-directory elsewhere))
+            (agent-workflow--git-later ask (lambda (value) (setq got (list value)))))
+          (should (agent-workflow-test-awr--wait (lambda () got)))
+          (should (equal (car got) (let ((default-directory elsewhere)) (funcall ask))))
+          (should-not (equal (car got) (funcall ask))))
         (should (eq (later (lambda () (let ((default-directory gone))
                                         (condition-case nil
                                             (agent-workflow--git-lines "status")

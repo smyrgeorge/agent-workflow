@@ -103,12 +103,16 @@ once git answered, with every answer so far: called again and again, it
 only reads.  Git not starting (its folder gone) is READ's to handle, as
 `process-file' would signal it; an error of READ's is said, THEN called
 with nil."
-  (let ((heard (make-hash-table :test #'equal)))
+  (let ((heard (make-hash-table :test #'equal))
+        (directory default-directory))
     (cl-labels
         ((try ()
            (pcase (with-demoted-errors "Agent workflow: reading git: %S"
                     (catch 'agent-workflow--git-later
-                      (let ((agent-workflow--git-heard heard))
+                      ;; Where it was called from, each time: called again
+                      ;; from git's sentinel, in whatever buffer's current.
+                      (let ((agent-workflow--git-heard heard)
+                            (default-directory directory))
                         (list :read (funcall read)))))
              (`(:read ,value) (funcall then value))
              (`(:ask ,key) (ask key))
