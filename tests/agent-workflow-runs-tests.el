@@ -1165,8 +1165,9 @@ at."
            (agent-workflow-trackers
             (list (append (list :issue-later (lambda (_project id callback) (push (cons id callback) reads)))
                           agent-workflow-test-tracker)))
-           ;; Its question: build's, or the next job's once build waits.
-           (asked (lambda () (seq-some (lambda (job) (eq (plist-get (plist-get (cdr job) :ask) :kind) 'closed))
+           ;; Its question: build's, or the next job's once build waits
+           ;; (its agent's turn over, asking first: the run's why its).
+           (asked (lambda () (seq-find (lambda (job) (eq (plist-get (plist-get (cdr job) :ask) :kind) 'closed))
                                        (agent-workflow-run-jobs run)))))
       (agent-workflow-test-awr--agent run "build")
       (agent-workflow-test-awr--close project issue)
@@ -1186,7 +1187,7 @@ at."
         (should-not (agent-workflow-test-awr--wait asked 0.3))
         (funcall read (cdr (car reads)))
         (should (agent-workflow-test-awr--wait asked))
-        (should (string-match-p ": its issue was closed by hand: go on" (or (agent-workflow-run-why run) "")))
+        (should (string-match-p ": its issue was closed by hand: go on" (or (plist-get (cdr (funcall asked)) :why) "")))
         (should-not agent-workflow--watch-reading)
         ;; Asking: not read again.
         (agent-workflow-watch-run run)
