@@ -99,6 +99,22 @@ A user error if there's none, or no tracker."
       (user-error "No issue %s" id))
     (agent-workflow--issue-normal issue)))
 
+(defun agent-workflow--issue-later (project id callback)
+  "Issue ID of PROJECT read by its tracker, CALLBACK called with it:
+as `agent-workflow-issue' gives it, or nil if there's none or it
+couldn't be read.  Read without making Emacs wait by the tracker's
+:issue-later, CALLBACK called once it's read, from a timer (never in
+the middle of the tracker's own code: its sentinel, its :wait); a
+tracker without one reads it now, with its :issue, CALLBACK called
+before this returns."
+  (let ((read (lambda (issue)
+                (funcall callback (and (plist-get issue :id) (agent-workflow--issue-normal issue))))))
+    (if-let* ((later (agent-workflow--tracker-function project :issue-later)))
+        (funcall later project id (lambda (issue) (run-at-time 0 nil read issue)))
+      (funcall read (condition-case nil
+                        (funcall (agent-workflow--tracker-function project :issue t) project id)
+                      (user-error nil))))))
+
 (defun agent-workflow-open-issues (project)
   "PROJECT's open issues, as its tracker lists them:
 plists as `agent-workflow-issue' has them, each with :data (all the

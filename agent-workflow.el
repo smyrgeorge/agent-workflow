@@ -267,6 +267,12 @@ Optional:
 
   :children (PROJECT ID): the ids of the open issues of the epic ID (an
             issue of type \"epic\").  None: an epic isn't run.
+  :issue-later (PROJECT ID CALLBACK): the issue read without making
+            Emacs wait (a process of its own), then CALLBACK called
+            with it, as :issue gives it (nil if there's none or it
+            couldn't be read), once.  The watch reads a run's issue
+            every `agent-workflow-queue-check' seconds: without it,
+            with :issue, Emacs waiting.
   :update   (PROJECT ID CHANGES): CHANGES written on the issue, a
             plist: :status (\"in_progress\" as its run starts or comes
             back, \"open\" once it's cancelled or failed), :notes (a

@@ -569,7 +569,8 @@ pushes:
 
 Each run not over is looked at again every `agent-workflow-queue-check` seconds (30). It notices what you change by
 hand in its issue and its branch. Only your tracker's issues are looked at: a task's run, or one without a ticket,
-has its branch looked at alone. `M-x agent-workflow-watch` looks at the runs again now.
+has its branch looked at alone. `M-x agent-workflow-watch` looks at the runs again now. A tracker that reads later
+(`:issue-later`) has Emacs not wait for these reads ([Reading later](trackers.md#reading-later)).
 
 - **Its issue closed or deferred:** its running steps stop, their work and their agents' sessions kept. The run asks: go
   on (the issue in progress again), or cancel it.

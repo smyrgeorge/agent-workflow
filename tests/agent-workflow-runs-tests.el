@@ -1151,6 +1151,47 @@ tells `agent-workflow-run-functions' (its pane not drawn again, every
       (should (= told 1))
       (should (equal (plist-get (agent-workflow-run-info run) :description) "Edited.")))))
 
+(ert-deftest agent-workflow-runs/watch-reading-later ()
+  "A tracker reading later (:issue-later): the watch doesn't wait for its
+read, and begins no other of the run's until it's read; the run looked
+at once it is (closed by hand: asked).  A read not over after twice
+`agent-workflow-queue-check': read again, the first's answer not looked
+at."
+  (agent-workflow-test-awr "watch-later"
+    (let* ((issue (agent-workflow-test-awr--issue project "Later"))
+           (run (agent-workflow-start-run project issue))
+           (reads nil)
+           (agent-workflow--watch-reading nil)
+           (agent-workflow-trackers
+            (list (append (list :issue-later (lambda (_project id callback) (push (cons id callback) reads)))
+                          agent-workflow-test-tracker)))
+           ;; Its question: build's, or the next job's once build waits.
+           (asked (lambda () (seq-some (lambda (job) (eq (plist-get (plist-get (cdr job) :ask) :kind) 'closed))
+                                       (agent-workflow-run-jobs run)))))
+      (agent-workflow-test-awr--agent run "build")
+      (agent-workflow-test-awr--close project issue)
+      (agent-workflow-watch-run run)
+      (should (equal (mapcar #'car reads) (list issue)))
+      (should-not (funcall asked))
+      (agent-workflow-watch-run run)
+      (should (= (length reads) 1))
+      ;; Taken for lost: read again.
+      (setcdr (assq run agent-workflow--watch-reading) (- (float-time) (* 3 agent-workflow-queue-check)))
+      (agent-workflow-watch-run run)
+      (should (= (length reads) 2))
+      (let ((read (lambda (callback)
+                    (funcall callback (funcall (plist-get agent-workflow-test-tracker :issue) project issue)))))
+        ;; The lost one's answer: not looked at.
+        (funcall read (cdr (cadr reads)))
+        (should-not (agent-workflow-test-awr--wait asked 0.3))
+        (funcall read (cdr (car reads)))
+        (should (agent-workflow-test-awr--wait asked))
+        (should (string-match-p ": its issue was closed by hand: go on" (or (agent-workflow-run-why run) "")))
+        (should-not agent-workflow--watch-reading)
+        ;; Asking: not read again.
+        (agent-workflow-watch-run run)
+        (should (= (length reads) 2))))))
+
 (ert-deftest agent-workflow-runs/runs-folder-removed-by-hand ()
   "An issue's runs' folder removed while its runs are still here: the next
 run takes the number after theirs, its own folder; the runs' list shows

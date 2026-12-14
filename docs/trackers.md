@@ -32,6 +32,7 @@ These are optional:
 | Key | What |
 |---|---|
 | `:children` | `(PROJECT ID)`: the ids of the open issues of the epic ID ([Epics](#epics)). Without it, an epic isn't run |
+| `:issue-later` | `(PROJECT ID CALLBACK)`: the issue read without making Emacs wait, then CALLBACK called with it, once ([Reading later](#reading-later)) |
 | `:update` | `(PROJECT ID CHANGES)`: CHANGES written on the issue ([What a run writes](#what-a-run-writes)). It must return at once |
 | `:close` | `(PROJECT ID REASON)`: the issue closed, REASON saying why: its branch merged, or its run done in your checkout |
 | `:wait` | `(TIMEOUT)`: wait until what it writes later is written, TIMEOUT seconds at most; non-nil if it is. Called as Emacs quits |
@@ -108,6 +109,18 @@ may be replaced by a newer one: only the run as it is now matters. Queue `:close
 `:issue` may wait for the writes queued for its issue first, so that it reads what they write.
 
 `:wait` is called as Emacs quits, with 10: it waits for what's left, 10 seconds at most.
+
+### Reading later
+
+Each run not over has its issue read again every `agent-workflow-queue-check` seconds (30), to see what you changed by
+hand ([Changed by hand](running.md#changed-by-hand)). With `:issue` alone, Emacs waits for each read. Give the tracker
+`:issue-later` too, and it doesn't:
+
+- It's called with the project, the issue's id and CALLBACK, and returns at once. It reads the issue in a process of
+  its own (`make-process`), then calls CALLBACK once with the issue as `:issue` gives it, or with nil if there's none
+  or it couldn't be read.
+- Queue it after the writes queued before it, as `:issue` waits for them: it reads what they write.
+- CALLBACK may be called from anywhere, a process's sentinel or your `:wait`: the run is looked at later, from a timer.
 
 ## What an agent is told and given
 

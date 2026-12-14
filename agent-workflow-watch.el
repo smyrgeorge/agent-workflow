@@ -43,7 +43,9 @@
 ;;   conflicts), isn't that: its commits are there anew; nor is a step of
 ;;   its own rewriting its history (rewrites-history:), while it runs.
 ;;
-;; The run is saved and drawn again only if something changed.
+;; Its issue is read without making Emacs wait when its tracker can (its
+;; :issue-later), the run looked at once it's read; and saved and drawn
+;; again only if something changed.
 
 ;;; Code:
 
@@ -101,6 +103,11 @@ own (rewrites-history:): its commits move then, not lost
                                 (not (eql 0 (process-file "git" nil nil nil "merge-base" "--is-ancestor" commit "HEAD")))))
                             (agent-workflow-run-jobs run)))))))
 
+(defvar agent-workflow--watch-reading nil
+  "The runs whose issue the watch is reading: ((RUN . SINCE)...).
+SINCE, the time it began.  One not read after twice
+`agent-workflow-queue-check' seconds is taken for lost: read again.")
+
 (defun agent-workflow--watched-p (run)
   "Non-nil if the watch looks at RUN.
 Not over, nor asking already whether to go on after its issue was
@@ -110,15 +117,27 @@ closed, or its commits gone."
                      (agent-workflow-run-jobs run)))))
 
 (defun agent-workflow-watch-run (run)
-  "RUN's issue and branch looked at again: see the top of this file."
-  (when (agent-workflow--watched-p run)
-    (agent-workflow--watch-look
-     run
-     ;; Not its tracker's issue (a task, no ticket): its branch only.
-     (and (agent-workflow-run-tracked-p run)
-          (condition-case nil
-              (agent-workflow-issue (agent-workflow-run-project run) (agent-workflow-run-issue run))
-            (user-error nil))))))
+  "RUN's issue and branch looked at again: see the top of this file.
+Its issue read by its tracker without making Emacs wait if it can (its
+:issue-later: `agent-workflow-trackers'), RUN looked at once it's read;
+a read of RUN's not over yet: nothing."
+  (when-let* (((agent-workflow--watched-p run))
+              ((not (when-let* ((reading (assq run agent-workflow--watch-reading)))
+                      (< (- (float-time) (cdr reading)) (* 2 agent-workflow-queue-check)))))
+              (reading (cons run (float-time))))
+    (setq agent-workflow--watch-reading (cons reading (assq-delete-all run agent-workflow--watch-reading)))
+    (let ((look (lambda (now)
+                  ;; A read taken for lost, or RUN over or asking since:
+                  ;; what it read isn't looked at.
+                  (when (memq reading agent-workflow--watch-reading)
+                    (setq agent-workflow--watch-reading (delq reading agent-workflow--watch-reading))
+                    (when (agent-workflow--watched-p run)
+                      (with-demoted-errors "agent workflow: %S"
+                        (agent-workflow--watch-look run now)))))))
+      (if (agent-workflow-run-tracked-p run)
+          (agent-workflow--issue-later (agent-workflow-run-project run) (agent-workflow-run-issue run) look)
+        ;; Not its tracker's issue (a task, no ticket): its branch only.
+        (funcall look nil)))))
 
 (defun agent-workflow--watch-look (run now)
   "RUN looked at, NOW its issue as its tracker has it (nil: its branch only).
@@ -174,6 +193,9 @@ this looked at again later while there's one."
   (interactive)
   (let ((active (seq-remove (lambda (run) (memq (agent-workflow-run-state run) agent-workflow--ended))
                             agent-workflow--runs)))
+    ;; A read for a run over since, its answer never come: forgotten.
+    (setq agent-workflow--watch-reading (seq-filter (lambda (reading) (memq (car reading) active))
+                                                    agent-workflow--watch-reading))
     (dolist (run active)
       (with-demoted-errors "agent workflow: %S" (agent-workflow-watch-run run)))
     (cond ((and active (not (timerp agent-workflow--watch-timer)))
