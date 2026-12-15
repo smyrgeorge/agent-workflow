@@ -6,11 +6,14 @@
 #
 # Agent UI, which Agent workflow is built on, isn't on MELPA yet: melpazoid
 # would leave it out of its image, and nothing of Agent workflow compiles
-# without it. So it's installed there first, from AGENT_UI (a working copy,
+# without it. So it's installed there, from AGENT_UI (a working copy,
 # default .deps/agent-ui, `make deps' clones it): made into a package's tar,
 # served to the image's build over HTTP for the time it takes, installed
-# with package.el before the rest of Package-Requires (from MELPA). Gone
-# once Agent UI is on MELPA.
+# with package.el in a step of its own, after MELPA's packages (its
+# Package-Requires, Agent UI's too). Docker keeps MELPA's step from a run to
+# the next while they and melpazoid stay the same (a day at most: melpazoid
+# dates it), and Agent UI's while its files do. Gone once Agent UI is on
+# MELPA.
 #
 #   scripts/melpazoid.sh
 #
@@ -59,34 +62,51 @@ done
 printf '(define-package "agent-ui" "%s" "A canvas where coding agents show their work" (quote %s))\n' \
   "$version" "$requires" >"$tmp/$pkg/agent-ui-pkg.el"
 (cd "$tmp" && tar -cf "$pkg.tar" "$pkg")
-# Its hash in the image's setup: Docker's cache keeps no Agent UI older than
-# the working copy's.
-hash=$(shasum -a 256 "$tmp/$pkg.tar" | cut -c1-12)
+# Its hash in its step's script, so that Docker's cache keeps no Agent UI
+# older than the working copy's: of its files, not of the tar, whose times
+# change each run.
+hash=$(cd "$tmp" && { find "$pkg" -type f -exec shasum -a 256 {} +; find "$pkg" -type f -perm -u+x; } |
+  LC_ALL=C sort | shasum -a 256 | cut -c1-12)
 
-(cd "$tmp" && exec python3 -m http.server "$PORT" --bind 0.0.0.0 >/dev/null 2>&1) &
-server=$!
-sleep 1
+# melpazoid built from a copy of its own, whose Dockerfile installs Agent UI
+# in a step after MELPA's packages (_requirements.el): a change of Agent UI
+# doesn't redo them.
+mkdir "$tmp/melpazoid"
+cp -R "$MELPAZOID/Makefile" "$MELPAZOID/docker" "$MELPAZOID/melpazoid" "$tmp/melpazoid/"
+after='RUN emacs --script $WORKSPACE/_requirements.el'
+awk -v after="$after" '
+  { print }
+  $0 == after {
+    print "COPY _agent-ui.el $WORKSPACE"
+    print "RUN emacs --script $WORKSPACE/_agent-ui.el"
+    found = 1
+  }
+  END { exit !found }' "$MELPAZOID/docker/Dockerfile" >"$tmp/melpazoid/docker/Dockerfile" ||
+  { echo "melpazoid.sh: no '$after' in melpazoid's Dockerfile to install Agent UI after" >&2; exit 2; }
+cat >"$tmp/melpazoid/_agent-ui.el" <<EOF
+;; Agent UI, after MELPA's packages (_requirements.el): its
+;; Package-Requires are there already.
+(setq load-file-name nil)
+(require 'package)
+(add-to-list 'package-archives '("melpa" . "http://melpa.org/packages/"))
+(package-initialize)
+(setq package-install-upgrade-built-in t)
+(message "Installing agent-ui $version from its working copy ($hash)")
+(let ((tar (make-temp-file "agent-ui" nil ".tar")))
+  (url-copy-file "http://$AGENT_UI_HOST:$PORT/$pkg.tar" tar t)
+  (package-install-file tar))
+EOF
 
 # melpazoid run as its Makefile runs it, its image's setup (_requirements.el)
-# installing Agent UI first.
+# installing Agent UI's Package-Requires with the package's.
 cat >"$tmp/run.py" <<EOF
 import os, sys
+from pathlib import Path
 sys.path.insert(0, os.path.join(os.getcwd(), 'melpazoid'))
 import melpazoid
 written = melpazoid._write_requirements
 def with_agent_ui(name, files):
-    written(name, files)
-    with open('_requirements.el', encoding='utf-8') as f:
-        text = f.read()
-    install = (
-        '\n(message "Installing agent-ui $version from its working copy ($hash)")\n'
-        '(let ((tar (make-temp-file "agent-ui" nil ".tar")))\n'
-        '  (url-copy-file "http://$AGENT_UI_HOST:$PORT/$pkg.tar" tar t)\n'
-        '  (package-install-file tar))\n'
-    )
-    marker = "(package-install 'package-lint)\n"
-    with open('_requirements.el', 'w', encoding='utf-8') as f:
-        f.write(text.replace(marker, marker + install, 1))
+    written(name, [*files, Path('$tmp/$pkg/agent-ui.el')])
 melpazoid._write_requirements = with_agent_ui
 # Its entry point: main() now (no arguments: RECIPE and LOCAL_REPO from the
 # environment, as before), _main() in its older versions.
@@ -95,6 +115,12 @@ sys.argv = sys.argv[:1]
 sys.exit(melpazoid._return_code())
 EOF
 
-cd "$MELPAZOID"
+(cd "$tmp" && exec python3 -m http.server "$PORT" --bind 0.0.0.0 >/dev/null 2>&1) &
+server=$!
+sleep 1
+
+# PYTHONHASHSEED: melpazoid writes Package-Requires from a set, in another
+# order each run otherwise, and Docker would redo MELPA's step each time.
+cd "$tmp/melpazoid"
 LOCAL_REPO="$ROOT" RECIPE="$RECIPE" EXIST_OK=${EXIST_OK:-false} WARN_IS_ERROR=${WARN_IS_ERROR:-true} \
-  python3 "$tmp/run.py"
+  PYTHONHASHSEED=0 python3 "$tmp/run.py"
