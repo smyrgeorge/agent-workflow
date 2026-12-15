@@ -747,7 +747,9 @@ first given the first read."
   "Git read in the background says what it would say waited on: its
 lines, whether it succeeded; a folder gone refused as `process-file'
 refuses it (its reader's to handle); an error of its reader's said, nil
-given."
+given, the debugger not entered with `debug-on-error' (Emacs 29's ERT
+sets it, its debugger failing the test; the debugger left THEN never
+called)."
   (agent-workflow-test-awr "git-later"
     (let ((got nil)
           (gone (expand-file-name "git-later-gone/" agent-workflow-test-tmp)))
@@ -781,8 +783,12 @@ given."
                           (agent-workflow--git-lines "status")
                         (file-error 'refused)))
                     'refused))
-        (let ((inhibit-message t))
+        (let* ((inhibit-message t)
+               (entered nil)
+               (debug-on-error t)
+               (debugger (lambda (&rest _) (setq entered t) nil)))
           (should-not (later (lambda () (agent-workflow--git-lines "status") (error "Its reader broke"))))
+          (should-not entered)
           (should (string-match-p "reading git: (error \"Its reader broke\")"
                                   (with-current-buffer (messages-buffer) (buffer-string)))))))))
 

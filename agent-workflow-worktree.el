@@ -102,18 +102,21 @@ git started on it (a process Emacs doesn't wait on), and READ called again
 once git answered, with every answer so far: called again and again, it
 only reads.  Git not starting (its folder gone) is READ's to handle, as
 `process-file' would signal it; an error of READ's is said, THEN called
-with nil."
+with nil, `debug-on-error' or not: from git's sentinel, the debugger
+would leave THEN never called, what waits on it waiting."
   (let ((heard (make-hash-table :test #'equal))
         (directory default-directory))
     (cl-labels
         ((try ()
-           (pcase (with-demoted-errors "Agent workflow: reading git: %S"
-                    (catch 'agent-workflow--git-later
-                      ;; Where it was called from, each time: called again
-                      ;; from git's sentinel, in whatever buffer's current.
-                      (let ((agent-workflow--git-heard heard)
-                            (default-directory directory))
-                        (list :read (funcall read)))))
+           (pcase (condition-case err
+                      (catch 'agent-workflow--git-later
+                        ;; Where it was called from, each time: called again
+                        ;; from git's sentinel, in whatever buffer's current.
+                        (let ((agent-workflow--git-heard heard)
+                              (default-directory directory))
+                          (list :read (funcall read))))
+                    (error (message "Agent workflow: reading git: %S" err)
+                           nil))
              (`(:read ,value) (funcall then value))
              (`(:ask ,key) (ask key))
              (_ (funcall then nil))))
