@@ -83,6 +83,27 @@ awk -v after="$after" '
   }
   END { exit !found }' "$MELPAZOID/docker/Dockerfile" >"$tmp/melpazoid/docker/Dockerfile" ||
   { echo "melpazoid.sh: no '$after' in melpazoid's Dockerfile to install Agent UI after" >&2; exit 2; }
+# The copy's Dockerfile also gets Emacs's source from another mirror when
+# mirrors.kernel.org fails: from GitHub's runners it often doesn't answer
+# (curl giving up after 135 s) or breaks off, and tar then fails the image's
+# build. Each mirror tried thrice, 20 s at most to connect. melpazoid's
+# download changed: its own kept, said.
+python3 - "$tmp/melpazoid/docker/Dockerfile" <<'EOF'
+import sys
+path = sys.argv[1]
+old = 'curl -fsSL https://mirrors.kernel.org/gnu/emacs/emacs-${EMACS_VERSION}.tar.gz | tar -xz -C /tmp'
+new = ('for mirror in https://mirrors.kernel.org/gnu https://ftpmirror.gnu.org https://ftp.gnu.org/gnu; do'
+       ' curl -fsSL --connect-timeout 20 --retry 2 --retry-all-errors -o /tmp/emacs.tar.gz'
+       ' "$mirror/emacs/emacs-${EMACS_VERSION}.tar.gz" && break; done'
+       ' && tar -xzf /tmp/emacs.tar.gz -C /tmp')
+with open(path, encoding='utf-8') as f:
+    text = f.read()
+if old in text:
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(text.replace(old, new, 1))
+else:
+    print("melpazoid.sh: melpazoid's Dockerfile gets Emacs's source another way: its own kept", file=sys.stderr)
+EOF
 cat >"$tmp/melpazoid/_agent-ui.el" <<EOF
 ;; Agent UI, after MELPA's packages (_requirements.el): its
 ;; Package-Requires are there already.
