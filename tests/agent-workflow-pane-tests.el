@@ -106,12 +106,15 @@ background waited for: the git commands run meanwhile, each (WAITED .
 ARGS), WAITED non-nil for one Emacs waited on (`process-file'), nil for
 one in the background (`make-process').  ENDED called with each one's
 ARGS once it ended, before what it said is read.  Runs' events drawing
-their panes left out meanwhile (`agent-workflow--pane-changed', reading
-git too): what's asked and drawn, the look's alone."
+their panes left out meanwhile (`agent-workflow--pane-changed'), and the
+watch's look every `agent-workflow-queue-check' seconds
+\(`agent-workflow-watch', due meanwhile on a busy machine), both reading
+git too: what's asked and drawn, the look's alone."
   (let ((calls nil)
         (process-file-real (symbol-function 'process-file))
         (make-process-real (symbol-function 'make-process)))
     (cl-letf (((symbol-function 'agent-workflow--pane-changed) #'ignore)
+              ((symbol-function 'agent-workflow-watch) #'ignore)
               ((symbol-function 'process-file)
                (lambda (program &rest args)
                  (prog1 (apply process-file-real program args)
