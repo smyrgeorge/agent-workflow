@@ -1264,6 +1264,16 @@ OUTPUT). Asynchronously: this Emacs, its server, answers it meanwhile."
                  (with-current-buffer output (string-trim (buffer-string))))
       (kill-buffer output))))
 
+(ert-deftest agent-workflow-files/a-test-s-server-leaves-nothing-for-exit ()
+  "A test's server stopped, nothing is left to stop as this Emacs exits:
+`server-force-stop' run then would stop the server the global
+`server-name' names in the global `server-socket-dir', deleting its
+socket when it doesn't answer at once."
+  (agent-workflow-test-awf--with-server
+    (should server-process))
+  (should-not server-process)
+  (should-not (memq #'server-force-stop kill-emacs-hook)))
+
 (ert-deftest agent-workflow-files/the-script-on-bash-3 ()
   "An empty outcome or exit list (review=) read under /bin/bash (macOS's
 3.2, which takes an empty array for unbound under set -u) (doom-38o.85)."
