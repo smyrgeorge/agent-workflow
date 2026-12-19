@@ -1264,6 +1264,20 @@ OUTPUT). Asynchronously: this Emacs, its server, answers it meanwhile."
                  (with-current-buffer output (string-trim (buffer-string))))
       (kill-buffer output))))
 
+(ert-deftest agent-workflow-files/out-of-reach-of-the-user-s-server ()
+  "Run by scripts/test.sh, the tests can't reach the user's Emacs server:
+this Emacs's socket folder, where its servers go and the scripts'
+emacsclient looks, is one of its own, not one of the user's
+\(TEST_USER_SOCKET_DIRS), and no EMACS_SOCKET_NAME names theirs."
+  (let ((runtime (getenv "XDG_RUNTIME_DIR"))
+        (users (split-string (or (getenv "TEST_USER_SOCKET_DIRS") "") ":" t)))
+    (should users)
+    (should runtime)
+    (should (equal server-socket-dir (expand-file-name "emacs" runtime)))
+    (should-not (member server-socket-dir users))
+    (should-not (member (expand-file-name (format "emacs%d" (user-uid)) (or (getenv "TMPDIR") "/tmp")) users))
+    (should-not (getenv "EMACS_SOCKET_NAME"))))
+
 (ert-deftest agent-workflow-files/a-test-s-server-leaves-nothing-for-exit ()
   "A test's server stopped, nothing is left to stop as this Emacs exits:
 `server-force-stop' run then would stop the server the global

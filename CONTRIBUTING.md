@@ -311,9 +311,16 @@ make test TEST_FILES="tests/agent-workflow-test-helper.el tests/agent-workflow-s
 make AGENT_UI=~/dev/agent-ui test   # against your checkout of Agent UI
 ```
 
+`make test` runs `scripts/test.sh`, which keeps the tests out of reach of your Emacs server. Their Emacs gets an
+`XDG_RUNTIME_DIR` and a `TMPDIR` of its own (where Emacs puts its server's socket and `emacsclient` looks for it), and
+no `EMACS_SOCKET_NAME`. A test that starts a server binds `server-socket-dir` to a temp folder of its own too. If your
+socket (`server`, in `$TMPDIR/emacsUID/` or `$XDG_RUNTIME_DIR/emacs/`) was deleted or made anew during the run, the run
+fails and says so: `M-x server-start` makes it again.
+
 Run the tests in batch, not in your own Emacs: the test helper points `user-emacs-directory`,
 `temporary-file-directory` and Agent UI's trust file at a temp folder, sets `GIT_CONFIG_GLOBAL` and
-`GIT_CONFIG_NOSYSTEM` in Emacs's environment, and adds a mock agent kind, none of which you want in your session.
+`GIT_CONFIG_NOSYSTEM` in Emacs's environment, advises `server-start`, and adds a mock agent kind, none of which you
+want in your session.
 
 ## Documentation
 

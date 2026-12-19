@@ -79,12 +79,11 @@ checkdoc:
 	$(BATCH) -l scripts/checkdoc-batch.el $(ELS)
 
 # Its tests run runs on throwaway git projects (git on PATH), their
-# issues a test tracker's (in memory).
+# issues a test tracker's (in memory), out of reach of the user's Emacs
+# server: in a socket folder of their own, the user's watched
+# (scripts/test.sh).
 test:
-	$(BATCH) -L tests $(addprefix -L ,$(wildcard $(TEST_DEPS))) \
-	  --eval '(setq ert-load-file-name "test-results")' \
-	  $(addprefix --load ,$(TEST_FILES)) \
-	  -f ert-run-tests-batch-and-exit
+	scripts/test.sh $(BATCH) -L tests $(addprefix -L ,$(wildcard $(TEST_DEPS))) -- $(TEST_FILES)
 
 # The README's screenshots, made again (macOS; see scripts/media.sh).
 media:
