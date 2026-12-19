@@ -121,6 +121,11 @@ sleep 1
 
 # PYTHONHASHSEED: melpazoid writes Package-Requires from a set, in another
 # order each run otherwise, and Docker would redo MELPA's step each time.
+# Its Docker through scripts/melpazoid-docker.sh: a failing build of its
+# image shows Docker's output and is tried again (a DOCKER given, podman, is
+# the one it runs).
+docker=${DOCKER:-docker}
 cd "$tmp/melpazoid"
 LOCAL_REPO="$ROOT" RECIPE="$RECIPE" EXIST_OK=${EXIST_OK:-false} WARN_IS_ERROR=${WARN_IS_ERROR:-true} \
+  MELPAZOID_DOCKER="$docker" DOCKER="$ROOT/scripts/melpazoid-docker.sh" \
   PYTHONHASHSEED=0 python3 "$tmp/run.py"
