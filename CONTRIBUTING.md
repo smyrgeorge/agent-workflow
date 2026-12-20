@@ -234,7 +234,8 @@ option.
 ### Docstrings: checkdoc-clean, with examples
 
 `make checkdoc` must pass on Emacs 29 and 30, whose checkdoc wants docstring lines within 80 columns and a first line
-that's a complete sentence.
+that's a complete sentence. They measure a line as it is in the file, an escaped quote (`\"`) counting 2. Emacs 31's
+checkdoc doesn't measure lines, so `make checkdoc` measures them there as 29 and 30 do.
 
 Include concrete examples in docstrings, so readers can understand a function without reading its implementation.
 This is especially useful for inputs that are converted into some output: `agent-workflow--duration`'s docstring says
