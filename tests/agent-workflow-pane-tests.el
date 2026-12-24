@@ -91,6 +91,16 @@ none; a pause, ┊ and how long."
   "PANE's Log's lines as words (`agent-workflow-test-awp--line')."
   (mapcar #'agent-workflow-test-awp--line (plist-get (agent-ui-get "log" :canvas pane :section "log") :lines)))
 
+(defun agent-workflow-test-awp--item (run job state)
+  "JOB of RUN in STATE, as its checklist has it."
+  (car (plist-get (car (agent-workflow-jobs-components (list (agent-workflow--pane-job run job state)))) :steps)))
+
+(defun agent-workflow-test-awp--node (run)
+  "RUN's first job, as its graph has it."
+  (with-temp-buffer
+    (setq-local agent-workflow--pane-times (make-hash-table :test #'equal))
+    (car (plist-get (cadr (agent-workflow--pane-jobs run)) :nodes))))
+
 (defun agent-workflow-test-awp--figure (header label)
   "HEADER's (a run pane's \"run\" element) tile LABEL: (VALUE CHANGE FACE)."
   (let ((figure (seq-find (lambda (f) (equal (plist-get f :label) label)) (plist-get header :figures))))
@@ -1299,7 +1309,7 @@ tile its state alone."
     (let ((item (with-temp-buffer
                   (setq-local agent-workflow--pane-times (make-hash-table :test #'equal))
                   (puthash "a" (list :started 100.0 :steps '((2 :started 150.0))) agent-workflow--pane-times)
-                  (agent-workflow--pane-job run "a" (cdr (assoc "a" (agent-workflow-run-jobs run)))))))
+                  (agent-workflow-test-awp--item run "a" (cdr (assoc "a" (agent-workflow-run-jobs run)))))))
       (should (equal (plist-get item :status) "pending"))
       (should-not (plist-get item :started))
       (should (string-match-p "waits: a: waiting for an agent: 3 of 3 work" (plist-get item :detail)))
@@ -1316,7 +1326,7 @@ tile its state alone."
                                         :jobs (list (cons "green" (list :status 'running :step 0 :tries '((0 . 1))))))))
     (cl-flet ((detail () (with-temp-buffer
                            (setq-local agent-workflow--pane-times (make-hash-table :test #'equal))
-                           (plist-get (agent-workflow--pane-job run "green" (cdr (assoc "green" (agent-workflow-run-jobs run))))
+                           (plist-get (agent-workflow-test-awp--item run "green" (cdr (assoc "green" (agent-workflow-run-jobs run))))
                                       :detail))))
       (should-not (detail))
       (setf (cdr (assoc "green" (agent-workflow-run-jobs run))) (list :status 'running :step 0 :tries '((0 . 2))))
@@ -1340,7 +1350,7 @@ all on its line. A merge's conflicts: resolving them."
                                                                        :tries '((0 . 2))))))))
     (with-temp-buffer
       (setq-local agent-workflow--pane-times (make-hash-table :test #'equal))
-      (cl-flet ((item (job) (agent-workflow--pane-job run job (cdr (assoc job (agent-workflow-run-jobs run))))))
+      (cl-flet ((item (job) (agent-workflow-test-awp--item run job (cdr (assoc job (agent-workflow-run-jobs run))))))
         (let* ((green (item "green"))
                (watch (nth 1 (plist-get green :steps))))
           (should (equal (plist-get green :status) "running"))
@@ -1591,7 +1601,7 @@ said it (its step started or ended); neither known, its agent alone."
           (setq-local agent-workflow--pane-run run
                       agent-workflow--pane-times (make-hash-table :test #'equal)
                       agent-workflow--pane-models nil)
-          (cl-flet ((detail () (plist-get (agent-workflow--pane-job run "docs" state) :detail)))
+          (cl-flet ((detail () (plist-get (agent-workflow-test-awp--item run "docs" state) :detail)))
             ;; Nothing known: its agent alone.
             (should (equal (detail) "agent docs"))
             ;; Its session says it.
@@ -1979,12 +1989,12 @@ each does after its name."
                                         :jobs (list (cons "green" (list :status 'failed :step 1))))))
     (should (equal (agent-workflow-test-awp--figure (agent-workflow--pane-header run) "State")
                    '("✗ failed" nil "error")))
-    (let ((node (car (plist-get (agent-workflow--pane-graph run) :nodes))))
+    (let ((node (agent-workflow-test-awp--node run)))
       (should (equal (plist-get node :label) "green ✗"))
       (should (equal (plist-get node :status) "error")))
     (let ((item (with-temp-buffer
                   (setq-local agent-workflow--pane-times (make-hash-table :test #'equal))
-                  (agent-workflow--pane-job run "green" (cdr (assoc "green" (agent-workflow-run-jobs run)))))))
+                  (agent-workflow-test-awp--item run "green" (cdr (assoc "green" (agent-workflow-run-jobs run)))))))
       (should (equal (plist-get item :status) "failed"))
       (should (equal (mapcar (lambda (step) (list (plist-get step :name) (plist-get step :status) (plist-get step :detail)))
                              (plist-get item :steps))
@@ -2001,12 +2011,12 @@ on, the rest grey; ⊘ in the graph, not coloured."
          (run (agent-workflow-run--make :project "/p/" :issue "github" :n 1 :state 'cancelled
                                         :workflow workflow :spent '(:cost 0 :tokens 0)
                                         :jobs (list (cons "green" (list :status 'cancelled :step 1))))))
-    (let ((node (car (plist-get (agent-workflow--pane-graph run) :nodes))))
+    (let ((node (agent-workflow-test-awp--node run)))
       (should (equal (plist-get node :label) "green ⊘"))
       (should-not (plist-get node :status)))
     (let ((item (with-temp-buffer
                   (setq-local agent-workflow--pane-times (make-hash-table :test #'equal))
-                  (agent-workflow--pane-job run "green" (cdr (assoc "green" (agent-workflow-run-jobs run)))))))
+                  (agent-workflow-test-awp--item run "green" (cdr (assoc "green" (agent-workflow-run-jobs run)))))))
       (should (equal (plist-get item :status) "skipped"))
       (should (equal (plist-get item :detail) "cancelled"))
       (should (equal (mapcar (lambda (step) (plist-get step :status)) (plist-get item :steps)) '("done" "skipped"))))))

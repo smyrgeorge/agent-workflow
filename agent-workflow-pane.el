@@ -57,8 +57,9 @@
 ;; its session: Show session.  Its canvas opens a pane of its own only while
 ;; it asks you something there (pool.el).
 ;;
-;; Its parts: this file, the pane and what it shows; pane-answer.el, Needs
-;; you and its buttons; pane-boxes.el, the live boxes.
+;; Its parts: this file, the pane and what it shows; jobs.el, its checklist
+;; and graph, drawn from data; pane-answer.el, Needs you and its buttons;
+;; pane-boxes.el, the live boxes.
 ;;
 ;; Started from Emacs (M-x agent-workflow-run-ticket, agent-workflow-run),
 ;; its pane opens, in the window you're in; from the shell, it's made when
@@ -81,6 +82,7 @@
 (require 'agent-workflow-resume)
 (require 'agent-workflow-budget)
 (require 'agent-workflow-log)
+(require 'agent-workflow-jobs)
 
 ;; tab-line's, where a pane may be a tab (`agent-workflow--window-tabs').
 (defvar tab-line-mode)
@@ -1054,26 +1056,8 @@ its name, else what it does (`agent-workflow--pane-step-does')."
     ('ask (format "ask: %s" (agent-ui-truncate (format "%s" (plist-get step :ask)) 40)))
     (_ "a step")))
 
-(defun agent-workflow--pane-status (status)
-  "A job's STATUS as a checklist's: waiting for you, ◆;
-cancelled (its run over), as skipped (–, grey: no spinner), its detail
-saying it."
-  (pcase status
-    ('running "running") ('waiting "waiting") ('done "done") ((or 'skipped 'cancelled) "skipped") ('failed "failed")
-    (_ "pending")))
-
-(defun agent-workflow--pane-timed (item times status)
-  "ITEM, a checklist's step, with its TIMES (:started :ended)
-for STATUS (its checklist's): its start while it runs, how long it took
-once done."
-  (let ((started (plist-get times :started))
-        (ended (plist-get times :ended)))
-    (cond ((and started (member status '("running" "waiting"))) (append item (list :started started)))
-          ((and started ended (equal status "done")) (append item (list :seconds (max 0 (- ended started)))))
-          (t item))))
-
 (defun agent-workflow--pane-job (run job state)
-  "JOB of RUN in STATE as a step of its checklist, its steps under it."
+  "JOB of RUN in STATE as data, for `agent-workflow-jobs-components'."
   (let* ((spec (agent-workflow--job-spec run job))
          (steps (plist-get spec :steps))
          (status (plist-get state :status))
@@ -1091,18 +1075,15 @@ once done."
          (fixing (and (memq status '(running waiting)) (plist-get state :retry)
                       (agent-workflow--pane-fixing run job state)))
          (model (and agent (agent-workflow--pane-job-model job state)))
+         (who (cond ((eq status 'skipped) nil)
+                    (agent (concat "agent " (plist-get agent :agent) (if model (format " (%s)" model) "")))
+                    ((and asks (eq status 'done) (plist-get state :answer))
+                     (format "ask · %s" (string-join (plist-get state :answer) ", ")))
+                    (asks "ask")))
          (detail (string-join
                   (delq nil (list (when-let* (((eq status 'skipped))
                                               (conditions (agent-workflow--conditions-text job spec)))
                                     (format "its if: %s" conditions))
-                                  (and agent (not (eq status 'skipped))
-                                       (concat "agent " (plist-get agent :agent) (if model (format " (%s)" model) "")))
-                                  (and asks (not (eq status 'skipped))
-                                       (if (and (eq status 'done) (plist-get state :answer))
-                                           (format "ask · %s" (string-join (plist-get state :answer) ", "))
-                                         "ask"))
-                                  (and (numberp (plist-get state :round)) (> (plist-get state :round) 1)
-                                       (format "round %d" (plist-get state :round)))
                                   ;; One step: its fixing said on its job's line; several, fixing
                                   ;; there, who and its try on its step's.
                                   (and fixing (if (cdr steps) "fixing" fixing))
@@ -1122,42 +1103,41 @@ once done."
                                   (and (eq status 'cancelled) "cancelled")
                                   (and (or (eq status 'pending) pooled) (plist-get state :why)
                                        (format "waits: %s" (plist-get state :why)))))
-                  " · "))
-         (mapped (if pooled "pending" (agent-workflow--pane-status status)))
-         (item (list :name job :status mapped))
-         (rounds (agent-workflow--pane-job-rounds job)))
-    (unless (string-empty-p detail)
-      (setq item (append item (list :detail detail))))
-    ;; What its rounds were, unfolding (RET): when, how long, how ended.
-    (when rounds
-      (setq item (append item (list :body rounds))))
-    (setq item (agent-workflow--pane-timed item times mapped))
-    (if (not (cdr steps))
-        item
-      (append item
-              (list :steps
-                    (cl-loop for step in steps for i from 0
-                             collect (let* ((fixed (and fixing (= i index)))
-                                            (sub (cond ((memq status '(done skipped)) (if (eq status 'done) "done" "skipped"))
+                  " · ")))
+    (append
+     (list :name job
+           :status (if pooled 'queued status)
+           :needs (plist-get spec :needs)
+           :round (plist-get state :round)
+           :who who
+           :detail (and (not (string-empty-p detail)) detail)
+           ;; What its rounds were, unfolding (RET): when, how long, how ended.
+           :body (agent-workflow--pane-job-rounds job)
+           :started (plist-get times :started)
+           :ended (plist-get times :ended))
+     (and (cdr steps)
+          (list :steps
+                (cl-loop for step in steps for i from 0
+                         collect (let* ((fixed (and fixing (= i index)))
+                                        (ran (alist-get i (plist-get times :steps)))
+                                        (does (and (plist-get step :name) (agent-workflow--pane-step-does step)))
+                                        ;; Named: what it does after it; being fixed, who fixes
+                                        ;; it and its try.
+                                        (said (delq nil (list does (and fixed fixing)))))
+                                   (list :name (agent-workflow--pane-step-name step)
+                                         :status (cond ((memq status '(done skipped)) status)
                                                        ;; Being fixed: it failed.
-                                                       (fixed "failed")
+                                                       (fixed 'failed)
                                                        ((memq status '(running waiting failed))
-                                                        (cond ((< i index) "done")
-                                                              ((and (= i index) pooled) "pending")
-                                                              ((= i index) (symbol-name status))
-                                                              (t "pending")))
+                                                        (cond ((< i index) 'done)
+                                                              ((and (= i index) (not pooled)) status)
+                                                              (t 'pending)))
                                                        ;; Its run cancelled: those it didn't end, grey.
-                                                       ((eq status 'cancelled) (if (< i index) "done" "skipped"))
-                                                       (t "pending")))
-                                            (does (and (plist-get step :name) (agent-workflow--pane-step-does step))))
-                                       (agent-workflow--pane-timed
-                                        (append (list :name (agent-workflow--pane-step-name step) :status sub)
-                                                ;; Named: what it does after it; being fixed, who fixes
-                                                ;; it and its try.
-                                                (and (or does fixed)
-                                                     (list :detail (string-join (delq nil (list does (and fixed fixing)))
-                                                                                " · "))))
-                                        (alist-get i (plist-get times :steps)) sub))))))))
+                                                       ((eq status 'cancelled) (if (< i index) 'done 'skipped))
+                                                       (t 'pending))
+                                         :detail (and said (string-join said " · "))
+                                         :started (plist-get ran :started)
+                                         :ended (plist-get ran :ended)))))))))
 
 (defun agent-workflow--pane-job-model (job state)
   "The model JOB's agent runs on (STATE its job's), as its line says it:
@@ -1187,41 +1167,19 @@ try 1 of 6: its try that failed, of all it may have)."
         (format "%s resolving its conflicts" who)
       (format "%s fixing it · try %d of %d" who tries (1+ (or (plist-get step :retries) 0))))))
 
-(defun agent-workflow--pane-graph (run)
-  "RUN's jobs as a graph, beside its checklist in its jobs' box:
-each a node, marked and coloured by its state (its round past 1 said), an
-arrow from each job to those needing it."
-  (let ((specs (plist-get (agent-workflow-run-workflow run) :jobs)))
-    (list :id "graph" :type "graph"
-          :nodes (mapcar (lambda (job)
-                           (let* ((state (cdr job))
-                                  (status (plist-get state :status))
-                                  (round (plist-get state :round)))
-                             (append
-                              (list :id (car job)
-                                    :label (concat (car job) " "
-                                                   (pcase status
-                                                     ('done "✓") ('running "●") ('waiting "◆")
-                                                     ('skipped "–") ('failed "✗") ('cancelled "⊘") (_ "○"))
-                                                   (if (and (numberp round) (> round 1)) (format " r%d" round) "")))
-                              (pcase status
-                                ('done '(:status "ok")) ('running '(:status "active"))
-                                ('waiting '(:status "warning")) ('failed '(:status "error"))))))
-                         (agent-workflow-run-jobs run))
-          :edges (cl-loop for (job . spec) in specs
-                          append (mapcar (lambda (need) (list need job)) (plist-get spec :needs))))))
-
 (defun agent-workflow--pane-jobs (run)
-  "RUN's checklist: its jobs, in its jobs' box (its count its title's).
-Each unfolds to its rounds (RET on it), those you unfolded kept so as
-it's drawn again.  Finished, it stays (its pane with it)."
+  "RUN's jobs, in its jobs' box (its count its title's): (CHECKLIST GRAPH).
+Each job a line, which unfolds to its rounds (RET on it), those you
+unfolded kept so as it's drawn again, and a node, whatever its round.
+Finished, they stay (their pane with them)."
   (let ((open (and (derived-mode-p 'agent-ui-canvas-mode)
                    (agent-workflow--pane-has-p (current-buffer) "jobs-box" "run")
                    (plist-get (agent-ui-get "jobs" :canvas (current-buffer) :section "run") :open))))
-    (append (list :id "jobs" :type "steps" :close :false
-                  :steps (mapcar (lambda (job) (agent-workflow--pane-job run (car job) (cdr job)))
-                                 (agent-workflow-run-jobs run)))
-            (and open (list :open open)))))
+    (pcase-let ((`(,checklist ,graph)
+                 (agent-workflow-jobs-components
+                  (mapcar (lambda (job) (agent-workflow--pane-job run (car job) (cdr job)))
+                          (agent-workflow-run-jobs run)))))
+      (list (append checklist (and open (list :open open))) graph))))
 
 (defun agent-workflow--pane-jobs-title (run &optional asking)
   "RUN's jobs' box's title: Jobs, how many, how many done; who needs you.
@@ -1260,7 +1218,7 @@ both); else last (the run's own question, of a job at work on nothing)."
     (append (apply #'agent-workflow--pane-boxed
                    "jobs-box" (agent-workflow--pane-jobs-title run asking)
                    (append (list (list :id "jobs-row" :type "panel" :layout "row" :border :false :min-width 20
-                                       :children (list (agent-workflow--pane-jobs run) (agent-workflow--pane-graph run))))
+                                       :children (agent-workflow--pane-jobs run)))
                            boxes
                            (and (not under) asks)))
             (list :dividers t))))

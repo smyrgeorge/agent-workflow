@@ -292,7 +292,7 @@ vouch for its quality.
 
 Every change comes with tests: a new feature, tests for it; a fix, a test that fails without it.
 
-Tests live under the `tests` directory, a file for each area (`tests/agent-workflow-AREA-tests.el`: files, flows, pane,
+Tests live under the `tests` directory, a file for each area (`tests/agent-workflow-AREA-tests.el`: files, flows, jobs, pane,
 pick, pool, runs, sidebar, skill, steps, tracker), named `agent-workflow-AREA/what-it-checks`:
 
 ```sh

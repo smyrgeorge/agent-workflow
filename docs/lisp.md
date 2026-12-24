@@ -7,8 +7,8 @@ script run by `emacsclient`. A run is an `agent-workflow-run` structure, and an 
 ## Loading
 
 Only `agent-workflow.el` is loaded with Emacs. These functions are autoloaded from it, so calling one loads the rest:
-`agent-workflow-project`, `agent-workflow-workflows`, `agent-workflow-flows`, `agent-workflow-runs-of`,
-`agent-workflow-run-of`, `agent-workflow-start-run`, `agent-workflow-start-workflow-run`,
+`agent-workflow-project`, `agent-workflow-workflows`, `agent-workflow-flows`, `agent-workflow-jobs-components`,
+`agent-workflow-runs-of`, `agent-workflow-run-of`, `agent-workflow-start-run`, `agent-workflow-start-workflow-run`,
 `agent-workflow-start-task-run`, `agent-workflow-tracker-wait`, `agent-workflow-pane` and
 `agent-workflow-agent-context`, and every command. `agent-workflow-skill-context` and `agent-workflow-trackers` are in
 `agent-workflow.el` itself. For the others, `(require 'agent-workflow-parts)` first.
@@ -130,6 +130,57 @@ the commands do.
 | Function | What it does |
 |---|---|
 | `(agent-workflow-pane RUN &optional SHOW)` | RUN's pane, made (drawn from its state, journal and log) if it has none: an Agent UI canvas buffer. SHOW: shown if it's in no window, in another window, and opening by itself from now on when its run needs you; `select`: its window selected too; `here`: in the selected window, as when you open it (a window of its frame already showing it is selected instead); `reveal`: where it is, else in the window with it as a tab, else in the window you were in last (not treemacs's, nor a side window's), selected (as from under treemacs). |
+
+## Jobs drawn from data
+
+A run's pane shows its jobs as a checklist beside a graph. Your code can draw the same two from data of its own, with no
+run: an issue's steps in a [flow](#flows), say.
+
+| Function | What it does |
+|---|---|
+| `(agent-workflow-jobs-components JOBS)` | JOBS as `(CHECKLIST GRAPH)`, two Agent UI components (a `steps`, its id `jobs`, and a `graph`, its id `graph`), to show with `agent-ui-show`, side by side in a `panel` or as you like. |
+
+Each job is a plist. Only its `:name` is needed:
+
+| Key | What it is |
+|---|---|
+| `:name` | The job's name. |
+| `:status` | A symbol, as below (default: `pending`). |
+| `:needs` | The names of the jobs it comes after: an arrow from each. One that isn't in JOBS has none. |
+| `:round` | Its round, a number: said past 1. |
+| `:who` | Who does it, in words, first after its name in the checklist. |
+| `:started`, `:ended` | When, in seconds, as `float-time` gives them: its time counts while it runs or waits, and is how long it took once done. |
+| `:detail` | What else to say of it in the checklist, in words: its cost, what it waits for. |
+| `:body` | What its line unfolds to (`RET` on it), Markdown. |
+| `:steps` | Its own steps, under it in the checklist: plists like it. |
+| `:to`, `:reason` | Of a job that sent the work back (`back`): the job it went back to, and why. |
+
+| `:status` | In the graph | Is |
+|---|---|---|
+| `pending` | `○` | To come. |
+| `queued` | `●` | Its turn, but nobody is on it yet: still to come in the checklist. |
+| `running` | `●` | At work. |
+| `waiting` | `◆` | Waiting for you. |
+| `done` | `✓` | Done. |
+| `back` | `↩` | Done, and it sent the work back: in the warning colour, `:reason` on its arrow to the round that does it again (cut to 40 columns; whole in the checklist). |
+| `skipped`, `failed`, `cancelled` | `–`, `✗`, `⊘` | As they say. |
+
+**Rounds.** Give a job once, and it's one node, whatever its `:round`, as in a run's pane. Give it several times, and
+each is a round with a node and a line of its own: `build`, `build r2`. Give JOBS in the order they happened then, those
+to come last: a job's arrow comes from the last round of what it needs before it.
+
+```elisp
+;; Reviewed once, sent back, and being built again.
+(agent-ui-show
+ (list :id "flow" :type "panel" :title "demo-a1b" :layout "row"
+       :children (agent-workflow-jobs-components
+                  `((:name "build" :status done :who "ken" :started 1000.0 :ended 1600.0)
+                    (:name "review" :status back :who "ada" :needs ("build")
+                           :to "build" :reason "misses the escapes")
+                    (:name "build" :status running :who "ken" :started ,(float-time))
+                    (:name "review" :needs ("build")))))
+ :canvas (agent-ui-canvas "demo-a1b"))
+```
 
 ## Trackers
 

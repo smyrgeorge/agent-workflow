@@ -57,6 +57,7 @@
   (require 'agent-workflow-budget)
   (require 'agent-workflow-watch)
   (require 'agent-workflow-log)
+  (require 'agent-workflow-jobs)
   (require 'agent-workflow-pane)
   (require 'agent-workflow-pane-answer)
   (require 'agent-workflow-pane-boxes)
