@@ -1,0 +1,10 @@
+name: alert
+description: An alert of the running system, up to what it asks for.
+jobs:
+  investigate:
+    role: investigator
+    outcomes:
+      fix: flow ticket
+      verify: flow verify
+      both: [flow ticket, flow verify]
+      nothing: end

@@ -1,0 +1,17 @@
+name: renovate
+description: The open dependency updates combined, checked, published.
+jobs:
+  gather:
+    run: echo gather, combine
+  check:
+    needs: gather
+    run: echo check
+    retries: 3
+    on-fail: build
+  approve:
+    needs: check
+    ask: The updates pass. Publish them?
+    options: [Publish, Not now]
+  publish:
+    needs: approve
+    run: echo publish, close, report

@@ -1,0 +1,20 @@
+name: workspace-change
+description: A change to the workspace repository itself.
+jobs:
+  build:
+    role: builder
+  review:
+    needs: build
+    role: reviewer
+    outcomes:
+      ok: goto merge
+      ask: continue
+  decide:
+    needs: review
+    role: user
+    outcomes:
+      approved: continue
+      changes: rerun build
+  merge:
+    needs: decide
+    role: reviewer

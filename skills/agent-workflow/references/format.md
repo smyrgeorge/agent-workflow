@@ -98,6 +98,13 @@ agent if it couldn't: scripts.md), `approve`, `rewrites-history` (`true`, a `run
 commits new ids: its job edits, and the jobs' commits it rewrites aren't taken for a reset by the user, which would
 stop the run).
 
+## Flows
+
+A **flow** is written like a workflow, in a folder of its own, but nothing runs it: it says how issues move between the
+roles of a crew's agents. Only its jobs take `role: NAME` (`role: user`: the user's step), and only its outcomes may be
+`goto JOB`, `flow NAME [JOB]` (or a list of them) or `end`. In a workflow, each is an error. A flow's jobs take `needs`,
+`outcomes`, and `role` or `workflow`, nothing else. Its format: `docs/workflows.md` of the package, "Flows".
+
 ## What the check refuses
 
 An error leaves the workflow out: YAML that doesn't parse; no jobs; a job's name that isn't one; `needs` naming no job,

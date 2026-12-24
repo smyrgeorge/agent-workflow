@@ -569,6 +569,77 @@ The check refuses:
 - any key on the job but `needs`, `if` and `with`;
 - another job's `rerun` of it, or `{jobs.X.notes}` of it (name one of its jobs: `{jobs.X.JOB.notes}`).
 
+## Flows
+
+A **flow** is written as a workflow is, but nothing runs it: it says how an issue moves between the roles of a crew,
+agents that each take issues by themselves. Whose step comes after whose, and what each step's outcome does. Another
+package or your own code reads it, to show it or follow it, with `agent-workflow-flows`
+([Emacs Lisp interface](lisp.md#flows)).
+
+Flows are the `NAME.yml` files of a folder of their own, the reader's choice, never `.agent-workflow/workflows/`:
+
+```yaml
+name: change
+description: A change, built, reviewed, merged; you decide what the reviewer won't.
+jobs:
+  build:
+    role: builder
+  review:
+    needs: build
+    role: reviewer
+    outcomes:
+      ok: goto merge
+      ask: continue
+  decide:
+    needs: review
+    role: user
+    outcomes:
+      approved: continue
+      changes: rerun build
+      dropped: end
+  merge:
+    needs: decide
+    role: reviewer
+    outcomes:
+      merged: end
+      follow-up: [flow change, flow audit check]
+```
+
+A flow has a `name`, a `description` (which issues it's for) and its `jobs`. A job takes `needs`, `outcomes`, and one
+of these:
+
+| Key | Whose step it is |
+|---|---|
+| `role: NAME` | An agent's of that role: any free one. A role may have several steps |
+| `role: user` | Yours: the issue waits for you |
+| `workflow: NAME` | A workflow of the project's, whole |
+
+An issue is at one step at a time, and an outcome says where it goes:
+
+| Outcome's value | Then |
+|---|---|
+| `continue` | On to the job that needs this one. None does: the issue closes |
+| `rerun JOB` | Back to JOB, a job before this one (or this one), one round more |
+| `goto JOB` | On to JOB, a job after this one by `needs`, directly or not; those between are skipped |
+| `flow NAME`, `flow NAME JOB` | The issue closes, and another one is at JOB of the flow NAME (its first that needs none, without JOB). A list of them: several issues. NAME is a flow of the same folder, itself too |
+| `end` | The issue closes |
+
+A job without `outcomes` has one, `done`, which is `continue`. A job with `outcomes` has only those.
+
+Errors leave a flow out:
+
+- YAML that doesn't parse, no jobs, a name that isn't one, `needs` naming no job or going round, as in a workflow.
+- A job with neither `role` nor `workflow`, or both; a role there isn't; a workflow the project doesn't have, or with
+  errors.
+- `approve`, `if`, `steps`, or another key of a workflow's jobs and steps: nothing runs a flow to act on them.
+- An outcome that isn't one above; one naming no job or no flow; a `rerun` of a job that isn't before it, a `goto` of
+  one that isn't after it.
+
+Warnings: no description, an unknown key, `continue` from a job that several need (`goto` says which).
+
+A flow isn't among the workflows you pick from. Asked to run one, Agent workflow refuses, and says it's a flow. In a
+workflow, `role`, `goto`, `flow` and `end` are errors.
+
 ## A pattern
 
 Reviews in parallel, an approval gate, a suite on the merge:
@@ -643,6 +714,7 @@ Errors:
 - An agent other than Claude Code in a workflow that runs in your checkout; `uses: merge` there.
 - An `if` that isn't one Lisp form; `elisp` that isn't Lisp.
 - A variable that isn't one; `jobs.X...` of no job; an outcome's `rerun` naming no job.
+- `role`, or an outcome that is `goto`, `flow` or `end`: only in a [flow](#flows).
 - A number, duration or `true`/`false` that isn't one; `branch` neither `delete` nor `keep`; `ticket` neither `true`
   nor `false`; `runs-in` neither `worktree` nor `checkout`.
 - `inputs` in a workflow on a ticket; an input's name that isn't one; a `type` that isn't one; `options` (fewer than

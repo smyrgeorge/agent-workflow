@@ -1,0 +1,30 @@
+name: ticket
+description: A ticket's work in the code repositories, up to its merge request.
+jobs:
+  open:
+    role: user
+  build:
+    needs: open
+    role: builder
+  review:
+    needs: build
+    role: reviewer
+  approve:
+    needs: review
+    role: user
+    outcomes:
+      approved: continue
+      changes: rerun build
+  publish:
+    needs: approve
+    role: reviewer
+    outcomes:
+      published: flow ticket check
+      conflict: rerun build
+      red: rerun build
+  check:
+    role: user
+    outcomes:
+      checked: flow ticket ready
+  ready:
+    role: reviewer

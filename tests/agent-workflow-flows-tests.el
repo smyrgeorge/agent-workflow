@@ -1,0 +1,266 @@
+;;; agent-workflow-flows-tests.el --- Tests for Agent workflow: flows read and checked  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; agent-workflow-flows.el: a folder's flows read (tests/flows/, those of a
+;; crew: its jobs roles' steps, its outcomes going on, back, forward or to
+;; another flow), the workflows they name the project's; their problems, at
+;; their file and line; what only a flow has refused in a workflow; a flow
+;; asked to run refused, saying what it is.
+
+;;; Code:
+
+(require 'agent-workflow-test-helper)
+
+;; ====== HELPERS ======
+
+(defconst agent-workflow-test-flows (expand-file-name "tests/flows/" agent-workflow-test-root)
+  "The flows of a crew, and the workflows (workflows/) two of them name.")
+
+(defconst agent-workflow-test-flows-roles '("builder" "reviewer" "tester" "investigator")
+  "The roles they name, but user.")
+
+(defun agent-workflow-test-flows--project (name)
+  "A new git project NAME, its workflows those of tests/flows/workflows/."
+  (let* ((dir (file-name-as-directory (make-temp-file (agent-workflow-test-tmp-file (concat "flows-" name)) t)))
+         (project (file-name-as-directory (file-truename dir)))
+         (workflows (expand-file-name ".agent-workflow/workflows/" project)))
+    (let ((default-directory project))
+      (should (eql 0 (process-file "git" nil nil nil "init" "-q" "-b" "main"))))
+    (make-directory workflows t)
+    (dolist (file (directory-files (expand-file-name "workflows" agent-workflow-test-flows) t "\\.yml\\'"))
+      (copy-file file workflows))
+    project))
+
+(defun agent-workflow-test-flows--write (project &rest files)
+  "FILES (a name, its text...) written in PROJECT's flows/: that folder."
+  (let ((dir (expand-file-name "flows/" project)))
+    (make-directory dir t)
+    (cl-loop for (name text) on files by #'cddr
+             do (with-temp-file (expand-file-name name dir) (insert text)))
+    dir))
+
+(defun agent-workflow-test-flows--said (text)
+  "What's said of the flow a.yml, TEXT, beside another, b: (FLOW . PROBLEMS).
+PROBLEMS (LEVEL LINE \"what\") each, those of a only."
+  (let* ((project (agent-workflow-test-flows--project "said"))
+         (read (agent-workflow-flows
+                (agent-workflow-test-flows--write project "a.yml" text
+                                                  "b.yml" "description: b\njobs:\n  one:\n    role: user\n")
+                :roles '("builder" "reviewer"))))
+    (cons (cdr (assoc "a" (car read)))
+          (cl-loop for (level _ file line what) in (cdr read)
+                   when (equal (file-name-nondirectory file) "a.yml") collect (list level line what)))))
+
+(defun agent-workflow-test-flows--jobs (flow)
+  "The jobs of FLOW: (NAME NEEDS ROLE-OR-WORKFLOW OUTCOMES) each."
+  (mapcar (pcase-lambda (`(,name . ,job))
+            (list name (plist-get job :needs) (or (plist-get job :role) (list (plist-get job :workflow)))
+                  (plist-get job :outcomes)))
+          (plist-get flow :jobs)))
+
+;; ====== READ ======
+
+(ert-deftest agent-workflow-flows/a-crew-s ()
+  "Six flows, with no problem: their descriptions, jobs, needs, outcomes,
+and the workflows they name, the project's."
+  (pcase-let* ((project (agent-workflow-test-flows--project "crew"))
+               (`(,flows . ,problems) (agent-workflow-flows agent-workflow-test-flows :project project
+                                                            :roles agent-workflow-test-flows-roles)))
+    (should-not problems)
+    (should (equal (mapcar #'car flows) '("alert" "renovate" "review" "ticket" "verify" "workspace-change")))
+    (cl-flet ((flow (name) (cdr (assoc name flows))))
+      (should (equal (plist-get (flow "ticket") :description)
+                     "A ticket's work in the code repositories, up to its merge request."))
+      (should (equal (plist-get (flow "ticket") :file) (expand-file-name "ticket.yml" agent-workflow-test-flows)))
+      (should (equal (agent-workflow-test-flows--jobs (flow "alert"))
+                     '(("investigate" nil "investigator"
+                        (("fix" flow ("ticket" "open")) ("verify" flow ("verify" "reproduce"))
+                         ("both" flow ("ticket" "open") ("verify" "reproduce")) ("nothing" . end))))))
+      (should (equal (agent-workflow-test-flows--jobs (flow "verify"))
+                     '(("reproduce" nil "tester" (("done" . continue))))))
+      (should (equal (agent-workflow-test-flows--jobs (flow "ticket"))
+                     '(("open" nil "user" (("done" . continue)))
+                       ("build" ("open") "builder" (("done" . continue)))
+                       ("review" ("build") "reviewer" (("done" . continue)))
+                       ("approve" ("review") "user" (("approved" . continue) ("changes" rerun "build")))
+                       ("publish" ("approve") "reviewer"
+                        (("published" flow ("ticket" "check")) ("conflict" rerun "build") ("red" rerun "build")))
+                       ("check" nil "user" (("checked" flow ("ticket" "ready"))))
+                       ("ready" nil "reviewer" (("done" . continue))))))
+      (should (equal (agent-workflow-test-flows--jobs (flow "workspace-change"))
+                     '(("build" nil "builder" (("done" . continue)))
+                       ("review" ("build") "reviewer" (("ok" goto "merge") ("ask" . continue)))
+                       ("decide" ("review") "user" (("approved" . continue) ("changes" rerun "build")))
+                       ("merge" ("decide") "reviewer" (("done" . continue))))))
+      (dolist (name '("review" "renovate"))
+        (should (equal (agent-workflow-test-flows--jobs (flow name)) `((,name nil (,name) (("done" . continue))))))
+        (should (equal (plist-get (flow name) :workflows)
+                       (list (assoc name (agent-workflow-workflows project))))))
+      (should (equal (mapcar #'car (plist-get (cdar (plist-get (flow "review") :workflows)) :jobs))
+                     '("gather" "correctness" "security" "tests" "docs" "report" "talk" "publish"))))))
+
+(ert-deftest agent-workflow-flows/no-folder-no-roles ()
+  "No such folder: nothing.  No roles given: none checked; an empty list of
+them: every one unknown, but user."
+  (should-not (agent-workflow-flows "/nowhere/at/all/"))
+  (let ((dir (agent-workflow-test-flows--write (agent-workflow-test-flows--project "roles")
+                                               "a.yml" "description: a\njobs:\n  x:\n    role: whoever\n  y:\n    role: user\n")))
+    (should-not (cdr (agent-workflow-flows dir)))
+    (should (equal (mapcar (lambda (problem) (nth 4 problem)) (cdr (agent-workflow-flows dir :roles nil)))
+                   '("role whoever: no such role (user)")))))
+
+;; ====== CHECKED ======
+
+(ert-deftest agent-workflow-flows/errors-leave-it-out ()
+  "Each error names its line, and leaves the flow out."
+  (dolist (case
+           '(("    role: nobody\n" (4 "role nobody: no such role (builder, reviewer, user)"))
+             ("    role: [builder]\n" (4 "role (\"builder\"): a role's name, or user"))
+             ("    role: builder\n    needs: z\n" (5 "needs z: no such job (x)"))
+             ("    role: builder\n    needs: x\n" (5 "needs x: its own job"))
+             ("    role: builder\n    needs: y\n  y:\n    role: user\n    needs: x\n" (5 "needs go round: x → y → x"))
+             ("    role: builder\n    outcomes:\n      no: rerun z\n" (6 "no: rerun z: no such job (x)"))
+             ("    role: builder\n    outcomes:\n      no: rerun y\n  y:\n    role: user\n"
+              (6 "no: rerun y: not a job x needs (directly or not): it isn't before it"))
+             ("    role: builder\n    outcomes:\n      ok: goto z\n" (6 "ok: goto z: no such job (x)"))
+             ("    role: builder\n    outcomes:\n      ok: goto x\n"
+              (6 "ok: goto x: it doesn't need x (directly or not): it isn't after it"))
+             ("    role: builder\n  y:\n    role: user\n    needs: x\n    outcomes:\n      ok: goto x\n"
+              (9 "ok: goto x: it doesn't need y (directly or not): it isn't after it"))
+             ("    role: builder\n    outcomes:\n      ok: flow c\n" (6 "ok: flow c: no such flow (a, b)"))
+             ("    role: builder\n    outcomes:\n      ok: flow b two\n" (6 "ok: flow b two: b has no job two (one)"))
+             ("    role: builder\n    outcomes:\n      ok:\n        - flow b\n        - flow c\n"
+              (8 "ok: flow c: no such flow (a, b)"))
+             ("    role: builder\n    outcomes:\n      ok: [flow b, end]\n"
+              (6 "ok (\"flow b\" \"end\"): a list only of flow NAME, or flow NAME JOB"))
+             ("    role: builder\n    outcomes:\n      ok: later\n"
+              (6 "ok later: continue, rerun JOB, goto JOB, flow NAME, flow NAME JOB, or end"))
+             ("    role: builder\n    outcomes:\n      OK: end\n"
+              (6 "outcome OK: a lowercase letter, then lowercase letters, digits or -"))
+             ("    role: builder\n    outcomes: end\n"
+              (5 "outcomes: each an outcome, then what it does (continue, rerun JOB, goto JOB, flow NAME, flow NAME JOB, or end)"))
+             ("    role: builder\n    approve: true\n"
+              (5 "approve: not in a flow, which nothing runs: a job takes role: or workflow:, needs: and outcomes:"))
+             ("    role: builder\n    if: (always)\n"
+              (5 "if: not in a flow, which nothing runs: a job takes role: or workflow:, needs: and outcomes:"))
+             ("    role: builder\n    steps:\n      - run: x\n"
+              (5 "steps: not in a flow, which nothing runs: a job takes role: or workflow:, needs: and outcomes:"))
+             ("    needs: y\n  y:\n    role: user\n"
+              (3 "job x: whose step it is (role: NAME, role: user), or its workflow (workflow: NAME)"))
+             ("    role: builder\n    workflow: review\n" (3 "job x: role: or workflow:, not both"))
+             ("    workflow: broken\n" (4 "workflow broken: no such workflow (bugfix, feature, quick, renovate, review)"))))
+    (pcase-let ((`(,flow . ,said) (agent-workflow-test-flows--said (concat "description: a\njobs:\n  x:\n" (car case)))))
+      (ert-info ((car case) :prefix "job x: ")
+        (should-not flow)
+        (should (member (cons 'error (cadr case)) said)))))
+  (dolist (case '(("description: a\n" (1 "no jobs: a flow's steps are its jobs (jobs: ...)"))
+                  ("- a list\n" (1 "not a flow: its keys (name, description, jobs) and their values"))
+                  ("name: other\ndescription: a\njobs:\n  x:\n    role: user\n"
+                   (1 "its name is other, its file's a: they must agree"))))
+    (pcase-let ((`(,flow . ,said) (agent-workflow-test-flows--said (car case))))
+      (should-not flow)
+      (should (equal said (list (cons 'error (cadr case))))))))
+
+(ert-deftest agent-workflow-flows/warnings-keep-it ()
+  "No description, an unknown key, a step continue leads to several from:
+warned about, the flow kept."
+  (pcase-let ((`(,flow . ,said) (agent-workflow-test-flows--said "budget: 3
+jobs:
+  x:
+    role: builder
+    colour: red
+  y:
+    needs: x
+    role: user
+  z:
+    needs: [x, y]
+    role: reviewer
+")))
+    (should flow)
+    (should (equal said '((warning 1 "unknown key budget: ignored (name, description, jobs)")
+                          (warning 1 "no description: say which issues it's for (description: ...)")
+                          (warning 3 "done: continue: several jobs need x (y, z): say which (goto JOB)")
+                          (warning 5 "unknown key colour: ignored (role, workflow, needs, outcomes)"))))))
+
+(ert-deftest agent-workflow-flows/another-s-errors-its-own ()
+  "A flow that isn't YAML, and a workflow with errors, are said once where
+they are: a flow leading to that flow is kept, one naming that workflow
+left out."
+  (let* ((project (agent-workflow-test-flows--project "broken"))
+         (dir (agent-workflow-test-flows--write
+               project "a.yml" "description: a\njobs:\n  x:\n    role: user\n    outcomes:\n      ok: flow bad there\n"
+               "bad.yml" "jobs:\n  a:\n    role: x\n  bad\n"
+               "c.yml" "description: c\njobs:\n  x:\n    workflow: broken\n")))
+    (with-temp-file (expand-file-name ".agent-workflow/workflows/broken.yml" project)
+      (insert "description: x\njobs:\n  x:\n    agent: nobody\n"))
+    (pcase-let ((`(,flows . ,problems) (agent-workflow-flows dir)))
+      (should (equal (mapcar #'car flows) '("a")))
+      (should (equal (mapcar (lambda (problem) (file-name-nondirectory (nth 2 problem))) problems) '("bad.yml" "c.yml")))
+      (should (string-prefix-p "not YAML: " (nth 4 (car problems))))
+      (should (equal (nthcdr 3 (cadr problems))
+                     '(4 "workflow broken: its file has errors (agent-workflow check lists them)"))))))
+
+;; ====== NOT A WORKFLOW ======
+
+(ert-deftest agent-workflow-flows/only-in-a-flow ()
+  "role:, goto, flow and end in a workflow: errors saying they're a flow's,
+at their line, nothing else said of them."
+  (cl-flet ((said (text)
+              (pcase-let ((`(,workflow . ,problems)
+                           (agent-workflow-workflow-read (agent-workflow-test-file "flows/w.yml" text))))
+                (should-not workflow)
+                (mapcar (lambda (problem) (list (nth 0 problem) (nth 3 problem) (nth 4 problem))) problems))))
+    (let ((role "role builder: only in a flow, which nothing runs; a workflow's step is agent:, run:, elisp:, uses: or ask:"))
+      (should (equal (said "description: x\njobs:\n  a:\n    role: builder\n") `((error 4 ,role))))
+      (should (equal (said "description: x\njobs:\n  a:\n    steps:\n      - role: builder\n") `((error 5 ,role)))))
+    (should (equal (said "description: x
+jobs:
+  a:
+    run: echo
+    outcomes:
+      one: goto b
+      two: flow ticket check
+      three: [flow ticket, flow verify]
+      four: end
+  b:
+    needs: a
+    run: echo
+")
+                   (cl-loop for (line . what) in '((6 . "one goto b") (7 . "two flow ticket check")
+                                                   (8 . "three flow ticket, flow verify") (9 . "four end"))
+                            collect (list 'error line
+                                          (concat what ": only in a flow, which nothing runs; in a workflow: continue, or rerun JOB")))))))
+
+(ert-deftest agent-workflow-flows/none-runs ()
+  "A flow asked to run is refused, saying it's one: on an issue, by its
+label, on a task, on no ticket, a dry run; one read from a folder of its
+own, or put among the project's workflows.  It isn't among the workflows."
+  (agent-workflow-test-awr "flows"
+    (let ((said "\\`%s is a flow, not a workflow (.*%s\\.yml): .*nothing runs it\\'")
+          (one (agent-workflow-test-awr--issue project "One")))
+      (agent-workflow-flows (agent-workflow-test-flows--write project "ticket.yml" "description: x\njobs:\n  a:\n    role: user\n"))
+      (let ((file (expand-file-name ".agent-workflow/workflows/stray.yml" project)))
+        (make-directory (file-name-directory file) t)
+        (with-temp-file file (insert "description: x\njobs:\n  a:\n    role: user\n")))
+      (dolist (name '("ticket" "stray"))
+        (should-not (assoc name (agent-workflow-workflows project)))
+        (let ((said (format said name name))
+              (labelled (agent-workflow-test-awr--issue project name)))
+          (agent-workflow-test--issue-set project labelled :labels (list (concat "workflow:" name)))
+          (dolist (run (list (lambda () (agent-workflow-start-run project one :workflow name))
+                             (lambda () (agent-workflow-start-run project labelled))
+                             (lambda () (agent-workflow-start-task-run project "Do it" :workflow name))
+                             (lambda () (agent-workflow-start-workflow-run project name))
+                             (lambda () (let ((default-directory project)) (agent-workflow-dry-run name nil "" "")))
+                             (lambda () (agent-workflow--request-dry-run project (list :workflow name)))))
+            (should (string-match-p said (cadr (should-error (funcall run) :type 'user-error)))))))
+      (should-not (agent-workflow-runs-of project))
+      ;; Its file gone, there's no such flow.
+      (delete-file (expand-file-name "flows/ticket.yml" project))
+      (should (string-prefix-p "No workflow ticket" (cadr (should-error (agent-workflow-start-workflow-run project "ticket")
+                                                                        :type 'user-error)))))))
+
+(provide 'agent-workflow-flows-tests)
+
+;;; agent-workflow-flows-tests.el ends here

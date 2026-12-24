@@ -1,0 +1,5 @@
+name: renovate
+description: The dependencies' updates, combined into one.
+jobs:
+  renovate:
+    workflow: renovate

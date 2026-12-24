@@ -45,6 +45,7 @@
 (require 'agent-workflow-trust)
 (require 'agent-workflow-runs)
 (require 'agent-workflow-imports)
+(require 'agent-workflow-flows)
 
 (declare-function vertico--exhibit "ext:vertico")
 
@@ -67,6 +68,7 @@ whose for: has its type.  Their names."
     (if-let* ((label (seq-find (lambda (label) (string-prefix-p "workflow:" label)) (plist-get info :labels))))
         (let ((name (string-remove-prefix "workflow:" label)))
           (cond ((not (assoc name workflows))
+                 (agent-workflow--flow-refused project name)
                  (agent-workflow--refuse "%s's label %s: no such workflow (%s)" (plist-get info :id) label
                                          (agent-workflow--listed (mapcar #'car workflows))))
                 ((plist-get (cdr (assoc name workflows)) :ticketless)
@@ -86,6 +88,7 @@ A user error if there's no such workflow, none fits, or several do."
     (cond
      (workflow (if (assoc workflow workflows)
                    workflow
+                 (agent-workflow--flow-refused project workflow)
                  (user-error "No workflow %s (%s)" workflow (agent-workflow--listed (mapcar #'car workflows)))))
      (t (let ((fitting (agent-workflow--fitting project info)))
           (cond ((null fitting)
@@ -204,6 +207,7 @@ tool's agents working on the project's issues stop no run on no ticket
   (let* ((project (file-name-as-directory project))
          (workflows (agent-workflow-workflows project))
          (spec (or (cdr (assoc workflow workflows))
+                   (agent-workflow--flow-refused project workflow)
                    (user-error "No workflow %s (%s)" workflow (agent-workflow--listed (mapcar #'car workflows)))))
          (given (if (plist-get spec :ticketless)
                     ;; Its inputs checked before anything else is done.

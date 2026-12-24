@@ -1,0 +1,32 @@
+name: review
+description: A merge request read through four lenses, then reviewed with the user.
+jobs:
+  gather:
+    run: echo gather
+  correctness:
+    needs: gather
+    agent: review
+  security:
+    needs: gather
+    agent: security
+  tests:
+    needs: gather
+    agent: test
+  docs:
+    needs: gather
+    agent: docs
+  report:
+    needs: [correctness, security, tests, docs]
+    agent: review
+  talk:
+    needs: report
+    ask: The report is in the pane. Publish it?
+    options:
+      - Publish
+      - label: Deeper
+        outcome: deeper
+    outcomes:
+      deeper: rerun gather
+  publish:
+    needs: talk
+    run: echo publish

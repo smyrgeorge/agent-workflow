@@ -7,11 +7,11 @@ script run by `emacsclient`. A run is an `agent-workflow-run` structure, and an 
 ## Loading
 
 Only `agent-workflow.el` is loaded with Emacs. These functions are autoloaded from it, so calling one loads the rest:
-`agent-workflow-project`, `agent-workflow-workflows`, `agent-workflow-runs-of`, `agent-workflow-run-of`,
-`agent-workflow-start-run`, `agent-workflow-start-workflow-run`, `agent-workflow-start-task-run`,
-`agent-workflow-tracker-wait`, `agent-workflow-pane` and `agent-workflow-agent-context`, and every command.
-`agent-workflow-skill-context` and `agent-workflow-trackers` are in `agent-workflow.el` itself. For the others,
-`(require 'agent-workflow-parts)` first.
+`agent-workflow-project`, `agent-workflow-workflows`, `agent-workflow-flows`, `agent-workflow-runs-of`,
+`agent-workflow-run-of`, `agent-workflow-start-run`, `agent-workflow-start-workflow-run`,
+`agent-workflow-start-task-run`, `agent-workflow-tracker-wait`, `agent-workflow-pane` and
+`agent-workflow-agent-context`, and every command. `agent-workflow-skill-context` and `agent-workflow-trackers` are in
+`agent-workflow.el` itself. For the others, `(require 'agent-workflow-parts)` first.
 
 ## Projects, workflows, agents
 
@@ -21,6 +21,33 @@ Only `agent-workflow.el` is loaded with Emacs. These functions are autoloaded fr
 | `(agent-workflow-workflows &optional PROJECT)` | The project's workflows (default: the current project's): an alist of a name and its workflow, the starters, the project's and yours, a later one replacing an earlier one's. A workflow is a plist: `:name`, `:file`, `:origin` (`starter`, `project` or `local`), `:description`, `:for`, `:ticketless`, `:checkout`, `:concurrency`, `:budget`, `:max-rounds`, `:branch`, `:jobs`. |
 | `(agent-workflow-agent-definitions &optional PROJECT)` | The project's agents, the same way: an alist of a name and its definition, a plist (`:description`, `:kind`, `:tools`, `:deny`, `:model`, `:effort`, `:mode`, `:icon`, `:glyph`, `:verb`, `:colour`, `:instructions`, `:origin`). |
 | `(agent-workflow-check-problems &optional PROJECT FILE)` | The problems of the project's workflows and agents, all read anew, or of FILE alone: each `(LEVEL "FILE:LINE: what" FILE LINE "what")`, LEVEL `error` or `warning`. |
+
+## Flows
+
+A [flow](workflows.md#flows) says how issues move between the roles of a crew. Nothing here runs one: your code reads
+it.
+
+| Function | What it does |
+|---|---|
+| `(agent-workflow-flows DIRECTORY &key roles project)` | The flows of DIRECTORY (its `NAME.yml` files), read and checked anew: `(FLOWS . PROBLEMS)`. ROLES: the names of the roles there are, a list; another is an error, but `user`, always known. Not given, roles aren't checked. PROJECT: whose workflows a `workflow` names (default: DIRECTORY's project). nil if there's no such folder. |
+
+FLOWS is an alist of a name and its flow, those with errors left out. PROBLEMS are as `agent-workflow-check-problems`
+gives them. A flow is a plist:
+
+- `:name`, `:file`, `:description`.
+- `:jobs`, `((NAME . JOB)...)` in the file's order, JOB a plist: `:name`, `:needs` (a list of jobs), `:role` (a string,
+  `"user"` for yours) or `:workflow` (its name), and `:outcomes`, `((OUTCOME . THEN)...)`, never empty.
+- `:workflows`, `((NAME . WORKFLOW)...)`: those its jobs name, as `agent-workflow-workflows` gives them.
+
+THEN is `continue`, `end`, `(rerun JOB)`, `(goto JOB)`, or `(flow (FLOW JOB)...)`, a pair for each issue it leads to.
+JOB is FLOW's first when the file names none, and nil only if FLOW's own file can't be read or has no jobs.
+
+```elisp
+;; The steps of each flow that wait for you.
+(cl-loop for (name . flow) in (car (agent-workflow-flows "~/project/flows/"))
+         collect (cons name (cl-loop for (job . spec) in (plist-get flow :jobs)
+                                     when (equal (plist-get spec :role) "user") collect job)))
+```
 
 ## Runs
 

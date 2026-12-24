@@ -1,0 +1,377 @@
+;;; agent-workflow-flows.el --- Flows: how work moves between roles, read and checked  -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Yorgos S.
+
+;; Author: Yorgos S.  <https://github.com/smyrgeorge>
+;; Assisted-by: Claude:claude-opus-5-6
+;; URL: https://github.com/smyrgeorge/agent-workflow
+
+;; This file is not part of GNU Emacs.
+
+;; This program is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+
+;; This program is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+
+;; A flow says how an issue moves through the roles of a crew (agents that
+;; each take issues by themselves): whose step comes after whose, and what
+;; each step's outcome does.  It's written as a workflow is, and read and
+;; checked here for whoever shows or follows it.  Nothing runs one:
+;;
+;;   name: change                    its file's name, if given
+;;   description: ...                which issues it's for
+;;   jobs:
+;;     build:
+;;       role: builder               a role's step
+;;     review:
+;;       needs: build
+;;       role: reviewer
+;;       outcomes:
+;;         ok: goto merge            on to a later job, those between skipped
+;;         ask: continue             on to the job that needs this one; none:
+;;                                   the issue closes
+;;     decide:
+;;       needs: review
+;;       role: user                  a step that waits for the user
+;;       outcomes:
+;;         approved: continue
+;;         changes: rerun build      back to an earlier job
+;;         dropped: end              the issue closes
+;;         split: [flow change, flow audit check]
+;;                                   it closes, another issue at the first job
+;;                                   of the flow change, one at audit's check
+;;     merge:
+;;       needs: decide
+;;       workflow: merge             a workflow of the project's
+;;
+;; A job takes needs:, outcomes:, and one of role: and workflow:.  Without
+;; outcomes:, it has one: done, which is continue.
+;;
+;; FLOW, read: a plist (:name :file :description :jobs ((NAME . JOB)...)
+;; :workflows ((NAME . WORKFLOW)...)), WORKFLOW one its jobs name, as
+;; `agent-workflow-workflows' gives it, JOB (:name :needs (JOB...) :role
+;; ROLE :workflow NAME :outcomes ((OUTCOME . THEN)...)), THEN one of
+;; continue, end, (rerun JOB), (goto JOB) and (flow (FLOW JOB)...), a pair
+;; for each issue it leads to.
+;;
+;; Errors leave a flow out: what a workflow's YAML, names and needs: may
+;; have wrong, a job with no role: nor workflow:, or both, a role not one
+;; there is, a workflow the project doesn't have or with errors, a key of a
+;; workflow's jobs (approve:, if:, steps:, agent:...), an outcome that isn't
+;; one, a rerun, goto or flow naming no job, a rerun of a job not before it,
+;; a goto of one not after it, a flow there isn't.  Warnings: no
+;; description, an unknown key, continue where several jobs need the job.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'seq)
+(require 'subr-x)
+(require 'agent-workflow)
+(require 'agent-workflow-core)
+(require 'agent-workflow-workflows)
+
+;; ====== VARIABLES ======
+
+(defconst agent-workflow--flow-refused-keys
+  (seq-uniq (append '("approve" "if" "steps" "concurrency" "max-rounds") agent-workflow--step-keys))
+  "The keys of a workflow's jobs a flow's don't take: nothing runs it.")
+
+(defconst agent-workflow--flow-outcomes-said "continue, rerun JOB, goto JOB, flow NAME, flow NAME JOB, or end"
+  "What an outcome of a flow may do, as a problem lists it.")
+
+(defvar agent-workflow--flow-files (make-hash-table :test #'equal)
+  "The flow files `agent-workflow-flows' read: FILE to its project.
+Asked to run one of them, Agent workflow says it's a flow.")
+
+;; ====== A FLOW FILE ======
+
+(defun agent-workflow--flow-load (file)
+  "FILE, a flow's, parsed, not checked yet.
+A plist: :name (its file's), :file, :text, :data (its YAML as read,
+:unread if it isn't) and :problems."
+  (let ((name (file-name-sans-extension (file-name-nondirectory file)))
+        (text "")
+        (problems nil))
+    (condition-case err
+        (progn
+          (setq text (agent-workflow--file-text file))
+          (let ((data (agent-workflow--data-read
+                       name text (lambda (level line format &rest args)
+                                   (push (apply #'agent-workflow--problem level file line format args) problems)))))
+            (list :name name :file file :text text :data data :problems (nreverse problems))))
+      (error (list :name name :file file :text text :data :unread
+                   :problems (list (agent-workflow--problem 'error file 1 "it can't be read: %s"
+                                                            (error-message-string err))))))))
+
+(defun agent-workflow--flow-jobs (loaded)
+  "The jobs of LOADED (`agent-workflow--flow-load') as read, or nil."
+  (let ((data (plist-get loaded :data)))
+    (when-let* (((consp data))
+                ((agent-workflow--mapping-p data))
+                (jobs (cdr (assoc "jobs" data)))
+                ((agent-workflow--mapping-p jobs)))
+      jobs)))
+
+(defun agent-workflow--flow-first-job (loaded)
+  "The first job of LOADED (`agent-workflow--flow-load'), its name.
+The first in its file that needs none; nil if it has no jobs."
+  (let ((needs (agent-workflow--jobs-needs (agent-workflow--flow-jobs loaded))))
+    (car (or (seq-find (lambda (job) (null (cdr job))) needs) (car needs)))))
+
+(defun agent-workflow--flow-read (loaded flows roles workflows)
+  "LOADED (`agent-workflow--flow-load') checked: (FLOW . PROBLEMS).
+FLOW is a plist (see the top of this file), nil if it has errors.  FLOWS:
+those of its folder, loaded; ROLES: the roles' names (any: not checked);
+WORKFLOWS: the project's, an alist of a name and a workflow, or :broken."
+  (let* ((name (plist-get loaded :name))
+         (file (plist-get loaded :file))
+         (data (plist-get loaded :data))
+         (jobs (agent-workflow--flow-jobs loaded))
+         (flow (list :name name :file file))
+         (problems nil))
+    (cl-flet ((problem (level path format &rest args)
+                (push (apply #'agent-workflow--problem level file
+                             (if (integerp path) path (agent-workflow--yaml-line (plist-get loaded :text) path))
+                             format args)
+                      problems)))
+      (cond
+       ((eq data :unread))
+       ((not (and data (agent-workflow--mapping-p data)))
+        (problem 'error 1 "not a flow: its keys (name, description, jobs) and their values"))
+       (t
+        (pcase-dolist (`(,key . ,value) data)
+          (pcase key
+            ("name"
+             (unless (equal value name)
+               (problem 'error '("name") "its name is %s, its file's %s: they must agree"
+                        (agent-workflow--shown value) name)))
+            ("description"
+             (if (and (stringp value) (not (string-blank-p value)))
+                 (setq flow (plist-put flow :description (string-trim value)))
+               (problem 'warning '("description") "description: empty: say which issues it's for")))
+            ("jobs")
+            (_ (problem 'warning (list key) "unknown key %s: ignored (name, description, jobs)" key))))
+        (unless (assoc "description" data)
+          (problem 'warning 1 "no description: say which issues it's for (description: ...)"))
+        (cond
+         ((not (assoc "jobs" data)) (problem 'error 1 "no jobs: a flow's steps are its jobs (jobs: ...)"))
+         ((not jobs) (problem 'error '("jobs") "jobs: each a name, then its keys (role: ...)"))
+         (t
+          (let ((needs (agent-workflow--jobs-needs jobs)))
+            (setq flow (plist-put flow :jobs
+                                  (cl-loop for (job . spec) in jobs
+                                           collect (cons job (agent-workflow--flow-job-read
+                                                              job spec needs flows roles workflows #'problem)))))
+            (agent-workflow--cycle-said needs #'problem)
+            (setq flow (plist-put flow :workflows
+                                  (cl-loop for used in (seq-uniq (delq nil (mapcar (lambda (job) (plist-get (cdr job) :workflow))
+                                                                                   (plist-get flow :jobs))))
+                                           collect (assoc used workflows))))))))))
+    (setq problems (agent-workflow--by-line (append (plist-get loaded :problems) (nreverse problems))))
+    (cons (unless (agent-workflow--errors-p problems) flow) problems)))
+
+(defun agent-workflow--flow-job-read (job spec needs flows roles workflows problem)
+  "The job JOB of a flow, SPEC as read: a plist (see the top of this file).
+NEEDS: every job's needs (an alist); FLOWS, ROLES and WORKFLOWS as
+`agent-workflow--flow-read' takes them.  PROBLEM says what's wrong."
+  (let ((read (list :name job))
+        (path (list "jobs" job)))
+    (unless (let ((case-fold-search nil)) (string-match-p agent-workflow--name-regexp job))
+      (funcall problem 'error path "job %s: a lowercase letter, then lowercase letters, digits or -" job))
+    (if (not (and spec (agent-workflow--mapping-p spec)))
+        (funcall problem 'error path "job %s: its keys (role: or workflow:, needs:, outcomes:)" job)
+      (pcase-dolist (`(,key . ,value) spec)
+        (let ((at (append path (list key))))
+          (pcase key
+            ("needs"
+             (setq read (plist-put read :needs (agent-workflow--needs-read value at job (mapcar #'car needs) problem))))
+            ("role"
+             (cond ((not (and (stringp value) (not (string-blank-p value))))
+                    (funcall problem 'error at "role %s: a role's name, or user" (agent-workflow--shown value)))
+                   ((not (or (eq roles 'any) (equal value "user") (member value roles)))
+                    (funcall problem 'error at "role %s: no such role (%s)" value
+                             (string-join (seq-uniq (append roles '("user"))) ", ")))
+                   (t (setq read (plist-put read :role value)))))
+            ("workflow"
+             (let ((found (and (stringp value) (cdr (assoc value workflows)))))
+               (cond ((not (stringp value))
+                      (funcall problem 'error at "workflow %s: a workflow's name" (agent-workflow--shown value)))
+                     ((eq found :broken)
+                      (funcall problem 'error at "workflow %s: its file has errors (agent-workflow check lists them)" value))
+                     ((null found)
+                      (funcall problem 'error at "workflow %s: no such workflow (%s)" value
+                               (agent-workflow--listed (cl-loop for (name . workflow) in workflows
+                                                                unless (eq workflow :broken) collect name))))
+                     (t (setq read (plist-put read :workflow value))))))
+            ("outcomes"
+             (if (not (and value (agent-workflow--mapping-p value)))
+                 (funcall problem 'error at "outcomes: each an outcome, then what it does (%s)"
+                          agent-workflow--flow-outcomes-said)
+               (setq read (plist-put read :outcomes
+                                     (cl-loop for (outcome . then) in value
+                                              for does = (agent-workflow--flow-outcome-read
+                                                          outcome then (append at (list outcome)) job needs flows problem)
+                                              when does collect (cons outcome does))))))
+            ((pred (lambda (key) (member key agent-workflow--flow-refused-keys)))
+             (funcall problem 'error at "%s: not in a flow, which nothing runs: a job takes role: or workflow:, needs: and outcomes:"
+                      key))
+            (_ (funcall problem 'warning at "unknown key %s: ignored (role, workflow, needs, outcomes)" key)))))
+      (cond ((and (assoc "role" spec) (assoc "workflow" spec))
+             (funcall problem 'error path "job %s: role: or workflow:, not both" job))
+            ((not (or (assoc "role" spec) (assoc "workflow" spec)))
+             (funcall problem 'error path "job %s: whose step it is (role: NAME, role: user), or its workflow (workflow: NAME)"
+                      job)))
+      (unless (assoc "outcomes" spec)
+        (setq read (plist-put read :outcomes (list (cons "done" 'continue)))))
+      ;; An issue is at one step: continue leads to one job.
+      (when-let* ((continue (car (rassq 'continue (plist-get read :outcomes))))
+                  (next (cl-loop for (other . its) in needs when (member job its) collect other))
+                  ((cdr next)))
+        (funcall problem 'warning (if (assoc "outcomes" spec) (append path (list "outcomes" continue)) path)
+                 "%s: continue: several jobs need %s (%s): say which (goto JOB)" continue job (string-join next ", "))))
+    read))
+
+(defun agent-workflow--flow-outcome-read (outcome then at job needs flows problem)
+  "What OUTCOME of the job JOB does, THEN as read at AT; nil if it's wrong.
+\"rerun build\" is (rerun \"build\"), \"end\" is end, \"flow ticket check\"
+is (flow (\"ticket\" \"check\")).  NEEDS and FLOWS as
+`agent-workflow--flow-job-read' takes them; PROBLEM says what's wrong."
+  (let ((case-fold-search nil)
+        (jobs (mapcar #'car needs)))
+    (cond
+     ((not (string-match-p agent-workflow--name-regexp outcome))
+      (funcall problem 'error at "outcome %s: a lowercase letter, then lowercase letters, digits or -" outcome)
+      nil)
+     ((equal then "continue") 'continue)
+     ((equal then "end") 'end)
+     ((and (stringp then) (string-match "\\`\\(rerun\\|goto\\)[ \t]+\\([^ \t]+\\)\\'" then))
+      (let ((does (intern (match-string 1 then)))
+            (other (match-string 2 then)))
+        (cond
+         ((not (member other jobs))
+          (funcall problem 'error at "%s: %s: no such job (%s)" outcome then (string-join jobs ", "))
+          nil)
+         ((and (eq does 'rerun) (not (or (equal other job) (member other (agent-workflow--before needs job)))))
+          (funcall problem 'error at "%s: %s: not a job %s needs (directly or not): it isn't before it" outcome then job)
+          nil)
+         ((and (eq does 'goto) (not (member job (agent-workflow--before needs other))))
+          (funcall problem 'error at "%s: %s: it doesn't need %s (directly or not): it isn't after it" outcome then job)
+          nil)
+         (t (list does other)))))
+     (t
+      (let ((targets (cond ((stringp then) (list then))
+                           ((proper-list-p then) then))))
+        (if (not (and targets
+                      (seq-every-p (lambda (target)
+                                     (and (stringp target)
+                                          (string-match-p "\\`flow[ \t]+[^ \t]+\\(?:[ \t]+[^ \t]+\\)?\\'" target)))
+                                   targets)))
+            (progn (funcall problem 'error at (if (consp then) "%s %s: a list only of flow NAME, or flow NAME JOB"
+                                                (concat "%s %s: " agent-workflow--flow-outcomes-said))
+                            outcome (agent-workflow--shown then))
+                   nil)
+          (let ((read (cl-loop for target in targets for i from 0
+                               collect (agent-workflow--flow-target-read
+                                        outcome target (if (consp then) (append at (list i)) at) flows problem))))
+            (and (not (memq nil read)) (cons 'flow read)))))))))
+
+(defun agent-workflow--flow-target-read (outcome target at flows problem)
+  "Where TARGET (\"flow NAME\", \"flow NAME JOB\") leads: (NAME JOB).
+JOB is the flow's first if TARGET names none, nil if its file isn't YAML.
+TARGET is OUTCOME's, at AT; one of no flow of FLOWS (loaded), or no job of
+its, said with PROBLEM: nil."
+  (pcase-let* ((`(,_ ,name ,job) (split-string target "[ \t]+" t))
+               (flow (seq-find (lambda (flow) (equal (plist-get flow :name) name)) flows))
+               (jobs (mapcar #'car (agent-workflow--flow-jobs flow))))
+    (cond
+     ((not flow)
+      (funcall problem 'error at "%s: %s: no such flow (%s)" outcome target
+               (string-join (mapcar (lambda (flow) (plist-get flow :name)) flows) ", "))
+      nil)
+     ;; Its jobs not read: its own file's problem.
+     ((and job jobs (not (member job jobs)))
+      (funcall problem 'error at "%s: %s: %s has no job %s (%s)" outcome target name job (string-join jobs ", "))
+      nil)
+     (t (list name (or job (agent-workflow--flow-first-job flow)))))))
+
+;; ====== A FOLDER'S FLOWS ======
+
+(cl-defun agent-workflow-flows (directory &key (roles 'any) (project (agent-workflow-project directory)))
+  "The flows of DIRECTORY, its NAME.yml files, read and checked anew.
+\(FLOWS . PROBLEMS): FLOWS an alist of a name and its flow (a plist: see
+the top of agent-workflow-flows.el), those with errors left out; PROBLEMS,
+each (error|warning \"FILE:LINE: what\" FILE LINE \"what\").  ROLES: the
+names of the roles there are, a list; a role: naming another is an error,
+but user, always known (any, the default: not checked).  PROJECT: whose
+workflows a workflow: may name (default: DIRECTORY's).  No such folder:
+nil."
+  (when (file-directory-p directory)
+    (let* ((project (and project (file-name-as-directory (expand-file-name project))))
+           (loaded (mapcar #'agent-workflow--flow-load
+                           (directory-files (expand-file-name directory) t "\\`[^.].*\\.ya?ml\\'")))
+           (workflows (and (seq-some (lambda (flow)
+                                       (seq-some (lambda (job)
+                                                   (and (agent-workflow--mapping-p (cdr job)) (assoc "workflow" (cdr job))))
+                                                 (agent-workflow--flow-jobs flow)))
+                                     loaded)
+                           (agent-workflow--flow-workflows project)))
+           flows problems)
+      (dolist (flow loaded)
+        (puthash (plist-get flow :file) project agent-workflow--flow-files)
+        (pcase-let ((`(,read . ,found) (agent-workflow--flow-read flow loaded roles workflows)))
+          (setq problems (append problems found))
+          (when read
+            (push (cons (plist-get flow :name) read) flows))))
+      (cons (nreverse flows) problems))))
+
+(defun agent-workflow--flow-workflows (project)
+  "PROJECT's workflows a flow may name: ((NAME . WORKFLOW)...).
+One whose file has errors is :broken."
+  (let ((workflows (agent-workflow-workflows project)))
+    (append workflows
+            (cl-loop for (_ . file) in (agent-workflow--files project "workflows" "\\`[^.].*\\.ya?ml\\'")
+                     for name = (file-name-sans-extension (file-name-nondirectory file))
+                     unless (assoc name workflows) collect (cons name :broken)))))
+
+;; ====== NOTHING RUNS ONE ======
+
+(defun agent-workflow--flow-file-p (file)
+  "Non-nil if FILE is written as a flow.
+One of its jobs has a role:, or an outcome only a flow has."
+  (seq-some (lambda (job)
+              (let ((spec (cdr job)))
+                (and (agent-workflow--mapping-p spec)
+                     (or (assoc "role" spec)
+                         (let ((outcomes (cdr (assoc "outcomes" spec))))
+                           (and (agent-workflow--mapping-p outcomes)
+                                (seq-some (lambda (outcome) (agent-workflow--flow-outcome-p (cdr outcome))) outcomes)))))))
+            (agent-workflow--flow-jobs (agent-workflow--flow-load file))))
+
+(defun agent-workflow--flow-refused (project name)
+  "A user error if NAME, no workflow of PROJECT, is a flow; else nil.
+A flow `agent-workflow-flows' read for PROJECT, or one put among its
+workflows."
+  (when-let* ((name)
+              (project (file-name-as-directory (expand-file-name project)))
+              (named (lambda (file) (equal (file-name-sans-extension (file-name-nondirectory file)) name)))
+              (file (or (cl-loop for file being the hash-keys of agent-workflow--flow-files using (hash-value its)
+                                 when (and (equal its project) (funcall named file) (file-exists-p file)) return file)
+                        (seq-find (lambda (file) (and (funcall named file) (agent-workflow--flow-file-p file)))
+                                  (mapcar #'cdr (agent-workflow--files project "workflows" "\\`[^.].*\\.ya?ml\\'"))))))
+    (agent-workflow--refuse "%s is a flow, not a workflow (%s): it says how issues move between roles, whose agents do its steps; nothing runs it"
+                            name (abbreviate-file-name file))))
+
+(provide 'agent-workflow-flows)
+
+;;; agent-workflow-flows.el ends here

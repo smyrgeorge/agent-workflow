@@ -117,7 +117,8 @@
 ;; or with multiple: true, rewrites-history: on a step not a run: nor an
 ;; elisp:, inputs: in a workflow on a ticket, a job running a workflow
 ;; (workflow:) with a key but needs:, if: and with:, a rerun of one, a
-;; {jobs.X...} of one (not of a job of its: X.JOB), an input's
+;; {jobs.X...} of one (not of a job of its: X.JOB), a role: or an
+;; outcome only a flow has (goto, flow, end: flows.el), an input's
 ;; name not a name, a type: not one there is, options: (fewer than two, or
 ;; two the same) or pattern: (not a regexp) on an input not a string's, a
 ;; default: its input doesn't take, {inputs.X} of no input.  Warnings: an
@@ -258,6 +259,63 @@ of its jobs, or nil."
         (dolist (job jobs) (visit (car job) nil))
         nil))))
 
+(defun agent-workflow--file-text (file)
+  "FILE's text, read as UTF-8."
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
+    (buffer-string)))
+
+(defun agent-workflow--data-read (name text problem)
+  "TEXT, the YAML of the workflow or flow NAME (its file's), parsed.
+Said with PROBLEM (called with a level, a path or a line, and a format):
+NAME not a name, TEXT not YAML (then :unread)."
+  (unless (let ((case-fold-search nil)) (string-match-p agent-workflow--name-regexp name))
+    (funcall problem 'error 1 "its name %s (its file's): a lowercase letter, then lowercase letters, digits or -" name))
+  (condition-case err
+      (agent-workflow--yaml-parse text)
+    (error
+     (funcall problem 'error
+              (if (string-match "end of input \\([0-9]+\\)/" (error-message-string err))
+                  (agent-workflow--offset-line text (string-to-number (match-string 1 (error-message-string err))))
+                1)
+              "not YAML: %s" (error-message-string err))
+     :unread)))
+
+(defun agent-workflow--jobs-needs (jobs)
+  "What each of JOBS (as read: names and their keys) needs: ((JOB . NEEDS)...)."
+  (mapcar (lambda (job)
+            (cons (car job)
+                  (and (agent-workflow--mapping-p (cdr job))
+                       (agent-workflow--names (cdr (assoc "needs" (cdr job)))))))
+          jobs))
+
+(defun agent-workflow--needs-read (value at job jobs problem)
+  "The needs: of JOB, VALUE as read at AT: names, nil if it isn't any.
+One of no job of JOBS (their names), or its own, said with PROBLEM."
+  (if-let* ((names (agent-workflow--names value)))
+      (dolist (other names names)
+        (cond ((equal other job) (funcall problem 'error at "needs %s: its own job" other))
+              ((not (member other jobs))
+               (funcall problem 'error at "needs %s: no such job (%s)" other (string-join jobs ", ")))))
+    (funcall problem 'error at "needs %s: a job, or a list of them" (agent-workflow--shown value))
+    nil))
+
+(defun agent-workflow--cycle-said (needs problem)
+  "Say with PROBLEM that NEEDS (((JOB . NEEDS)...), every job's) go round."
+  (when-let* ((cycle (agent-workflow--cycle needs)))
+    (funcall problem 'error (list "jobs" (car cycle) "needs") "needs go round: %s"
+             (string-join (append cycle (list (car cycle))) " → "))))
+
+(defun agent-workflow--flow-outcome-p (then)
+  "Non-nil if THEN (an outcome's value, as read) is one only a flow has.
+\"goto merge\", \"flow ticket check\" (or a list of them), \"end\"; not
+\"continue\" nor \"rerun build\"."
+  (if (consp then)
+      (and (proper-list-p then) (seq-some #'agent-workflow--flow-outcome-p then))
+    (and (stringp then)
+         (let ((case-fold-search nil))
+           (string-match-p "\\`\\(?:end\\|\\(?:goto\\|flow\\)\\(?:[ \t].*\\)?\\)\\'" then)))))
+
 (cl-defun agent-workflow-workflow-read (file &optional (definitions 'any) as)
   "Read the workflow FILE: (WORKFLOW . PROBLEMS).
 WORKFLOW is a plist (see the top of this file), nil if FILE has errors;
@@ -275,9 +333,7 @@ project's workflows."
 (defun agent-workflow--workflow-read (file definitions as)
   "`agent-workflow-workflow-read''s work, for FILE, DEFINITIONS, AS."
   (let* ((name (or as (replace-regexp-in-string "\\.ya?ml\\'" "" (file-name-nondirectory file))))
-         (text (with-temp-buffer
-                 (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
-                 (buffer-string)))
+         (text (agent-workflow--file-text file))
          (case-fold-search nil)
          (problems nil)
          ;; No ticket, unless it says ticket: true.
@@ -305,17 +361,7 @@ project's workflows."
                    ('t t)
                    (:false nil)
                    (_ (problem 'error path "%s %s: true or false" what (agent-workflow--shown value)) nil))))
-      (unless (string-match-p agent-workflow--name-regexp name)
-        (problem 'error 1 "its name %s (its file's): a lowercase letter, then lowercase letters, digits or -" name))
-      (condition-case err
-          (setq data (agent-workflow--yaml-parse text))
-        (error
-         (problem 'error
-                  (if (string-match "end of input \\([0-9]+\\)/" (error-message-string err))
-                      (agent-workflow--offset-line text (string-to-number (match-string 1 (error-message-string err))))
-                    1)
-                  "not YAML: %s" (error-message-string err))
-         (setq data :unread)))
+      (setq data (agent-workflow--data-read name text #'problem))
       (cond
        ((eq data :unread))
        ((not (and data (agent-workflow--mapping-p data)))
@@ -406,11 +452,7 @@ project's workflows."
            ((not (and jobs (agent-workflow--mapping-p jobs)))
             (problem 'error '("jobs") "jobs: each a name, then its steps"))
            (t
-            (let ((needs (mapcar (lambda (job)
-                                   (cons (car job)
-                                         (and (agent-workflow--mapping-p (cdr job))
-                                              (agent-workflow--names (cdr (assoc "needs" (cdr job)))))))
-                                 jobs))
+            (let ((needs (agent-workflow--jobs-needs jobs))
                   (read-jobs nil)
                   (agent-workflow--reading-imports
                    (mapcar #'car (seq-filter (lambda (job) (and (agent-workflow--mapping-p (cdr job))
@@ -420,10 +462,7 @@ project's workflows."
                 (push (cons job (agent-workflow--job-read job spec needs definitions #'problem
                                                           #'count #'duration #'bool))
                       read-jobs))
-              (when-let* ((cycle (agent-workflow--cycle
-                                  (seq-filter (lambda (job) (assoc (car job) jobs)) needs))))
-                (problem 'error (list "jobs" (car cycle) "needs") "needs go round: %s"
-                         (string-join (append cycle (list (car cycle))) " → ")))
+              (agent-workflow--cycle-said needs #'problem)
               (setq workflow (plist-put workflow :jobs (nreverse read-jobs)))
               ;; In your checkout: no branch of its own, nothing to merge.
               (when (plist-get workflow :checkout)
@@ -483,14 +522,9 @@ not checked); PROBLEM, COUNT, DURATION and BOOL report as
         (let ((at (append path (list key))))
           (pcase key
             ("needs"
-             (if-let* ((names (agent-workflow--names value)))
-                 (progn
-                   (dolist (other names)
-                     (cond ((equal other job) (funcall problem 'error at "needs %s: its own job" other))
-                           ((not (member other jobs))
-                            (funcall problem 'error at "needs %s: no such job (%s)" other (string-join jobs ", ")))))
-                   (setq read (plist-put read :needs names)))
-               (funcall problem 'error at "needs %s: a job, or a list of them" (agent-workflow--shown value))))
+             (when-let* ((names (agent-workflow--needs-read value at job jobs problem)))
+               (setq read (plist-put read :needs names))))
+            ("role" (agent-workflow--role-said value at problem))
             ("if"
              (if (and (stringp value) (agent-workflow--one-form-p value))
                  (progn (agent-workflow--inputs-named value at "if" problem)
@@ -535,6 +569,9 @@ not checked); PROBLEM, COUNT, DURATION and BOOL report as
                            (funcall problem 'error here "%s: rerun %s: not a job %s needs (directly or not): it may not have run yet"
                                     outcome other job))
                           (t (push (cons outcome (list 'rerun other)) outcomes)))))
+                      ((agent-workflow--flow-outcome-p then)
+                       (funcall problem 'error here "%s %s: only in a flow, which nothing runs; in a workflow: continue, or rerun JOB"
+                                outcome (if (consp then) (mapconcat #'agent-workflow--shown then ", ") then)))
                       (t (funcall problem 'error here "%s %s: continue, or rerun JOB" outcome
                                   (agent-workflow--shown then))))))
                  (setq read (plist-put read :outcomes (nreverse outcomes))))))
@@ -554,6 +591,8 @@ not checked); PROBLEM, COUNT, DURATION and BOOL report as
            (own
             (setq read (plist-put read :steps (list (agent-workflow--step-read own path job needs definitions
                                                                                problem count duration bool)))))
+           ;; A role:, said already: the step it'd be.
+           ((and (assoc "role" spec) (not (assoc "steps" spec))))
            ((not (assoc "steps" spec))
             (funcall problem 'error path "job %s: no steps (steps: ...), nor one step's keys (agent:, run:...)" job))
            ((not (and (consp steps) (seq-every-p (lambda (step) (and step (agent-workflow--mapping-p step))) steps)))
@@ -581,6 +620,11 @@ not checked); PROBLEM, COUNT, DURATION and BOOL report as
                                          "outcome %s: done, or one of %s's outcomes: (%s)" outcome job
                                          (string-join (mapcar #'car (plist-get read :outcomes)) ", ")))))))))))
     read))
+
+(defun agent-workflow--role-said (value at problem)
+  "Say with PROBLEM that role: (VALUE, as read at AT) is for flows."
+  (funcall problem 'error at "role %s: only in a flow, which nothing runs; a workflow's step is agent:, run:, elisp:, uses: or ask:"
+           (agent-workflow--shown value)))
 
 (defun agent-workflow--import-with-read (value at problem)
   "The with: of a job running a workflow, VALUE as read at AT.
@@ -714,6 +758,8 @@ the rest."
          (kind (car kinds))
          (step (list :kind (and kind (intern kind)))))
     (cond
+     ;; A role:, said below: the kind it'd be.
+     ((and (null kinds) (assoc "role" spec)))
      ((null kinds)
       (funcall problem 'error path "a step with nothing to do: agent:, run:, elisp:, uses: or ask:"))
      ((cdr kinds)
@@ -728,6 +774,7 @@ the rest."
                   (funcall problem 'error at "agent %s: no such agent (%s)" value
                            (agent-workflow--listed definitions)))
                  (t (setq step (plist-put step :agent value)))))
+          ("role" (agent-workflow--role-said value at problem))
           ("prompt"
            (if (not (stringp value))
                (funcall problem 'error at "prompt: its text")

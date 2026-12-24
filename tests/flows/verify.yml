@@ -1,0 +1,5 @@
+name: verify
+description: A bug to see happen before it's fixed.
+jobs:
+  reproduce:
+    role: tester
