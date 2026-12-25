@@ -1250,6 +1250,55 @@ drawn again."
       (when (timerp agent-workflow--pane-boxes-timer) (cancel-timer agent-workflow--pane-boxes-timer))
       (kill-buffer pane))))
 
+(ert-deftest agent-workflow-pane/imported-workflows-grouped ()
+  "Each workflow a run imports a group of its graph and a line of its
+checklist, an arrow between them; one folded, and a job unfolded, stay so as
+the pane is drawn again, its mark following its jobs. The run's names whole."
+  (let* ((step '((:kind run :run "true")))
+         (run (agent-workflow-run--make
+               :project "/p/" :issue "publish" :n 1 :state 'running :spent '(:cost 0 :tokens 0)
+               :workflow `(:name "publish"
+                           :scopes (("leaks" :workflow "leaks") ("github" :workflow "github" :needs ("leaks")))
+                           :jobs (("leaks.audit" :name "leaks.audit" :arrows nil :steps ,step)
+                                  ("leaks.fix" :name "leaks.fix" :needs ("leaks.audit") :arrows ("leaks.audit")
+                                   :steps ,step)
+                                  ("github.check" :name "github.check" :needs ("leaks.fix") :arrows nil :steps ,step)))
+               :jobs (list (list "leaks.audit" :status 'done) (list "leaks.fix" :status 'running :step 0)
+                           (list "github.check" :status 'pending))))
+         (agent-ui-display-function #'ignore)
+         (agent-workflow--pane-boxes-timer nil)
+         (pane (agent-ui-canvas (make-temp-name "imported-"))))
+    (cl-flet ((shown (id) (agent-ui-get id :canvas pane :section "run"))
+              (has (text) (string-search text (buffer-string))))
+      (unwind-protect
+          (with-current-buffer pane
+            (setq-local agent-workflow--pane-run run
+                        agent-workflow--pane-times (make-hash-table :test #'equal)
+                        agent-workflow--pane-rounds
+                        (list (list :job "leaks.audit" :round 1 :start 100.0 :end 160.0 :outcome "done")))
+            (agent-ui-section pane "run" :title "Run" :divider nil)
+            (agent-workflow--pane-show-jobs-box run pane nil)
+            (should (equal (plist-get (shown "graph") :edges) '(("leaks.audit" "leaks.fix") ("leaks" "github"))))
+            (should (equal (mapcar (lambda (group) (plist-get group :label)) (plist-get (shown "graph") :groups))
+                           '("leaks ●" "github ○")))
+            (should (equal (mapcar (lambda (line) (list (plist-get line :name) (plist-get line :detail)
+                                                        (mapcar (lambda (job) (plist-get job :name)) (plist-get line :steps))))
+                                   (plist-get (shown "jobs") :steps))
+                           '(("leaks" "1 of 2 done" ("audit" "fix")) ("github" "0 of 1 done" ("check")))))
+            (should-not (plist-get (shown "graph") :folded))
+            (agent-ui-update "graph" (list :folded '("leaks")) :canvas pane :section "run")
+            (agent-ui-update "jobs" (list :open '("audit")) :canvas pane :section "run")
+            (setf (plist-get (cdr (assoc "leaks.fix" (agent-workflow-run-jobs run))) :status) 'waiting)
+            (agent-workflow--pane-show-jobs-box run pane nil)
+            (should (equal (plist-get (shown "graph") :folded) '("leaks")))
+            (should (equal (plist-get (shown "jobs") :open) '("audit")))
+            (agent-ui-canvas-redraw pane)
+            (should (has "▸ leaks ◆  2"))
+            ;; Its title, as every command: the whole name.
+            (should (equal (agent-workflow--pane-jobs-title run "leaks.fix") "Jobs · 1 of 3 done · ◆ leaks.fix needs you")))
+        (when (timerp agent-workflow--pane-boxes-timer) (cancel-timer agent-workflow--pane-boxes-timer))
+        (kill-buffer pane)))))
+
 (ert-deftest agent-workflow-pane/journal-to-the-millisecond ()
   "The journal's times to the millisecond, read back so: a pane opened later
 times its steps as one open all along (690 ms, not 1 s or 0 s). A journal

@@ -244,6 +244,17 @@ From the top:
   `· ◆ review needs you` after it while the run waits for you):
   - Its checklist and the graph of its jobs side by side, each half the box (one under the other where the pane is
     narrow). In the graph, each job and its `needs`, marked and coloured by its state, with its round past 1.
+  - The jobs of a workflow it [imports](workflows.md#a-job-running-a-workflow) are a group, named after the job that
+    runs it, one inside another when that workflow imports one too. In the graph, a titled border around them, with one
+    arrow from what the job `needs` and one to what needs it. In the checklist, a line with how many of them are done
+    (`2 of 5 done · 1 skipped`), its jobs under it.
+    - Inside, a job's name is without the group's: `leaks.audit` is `audit`. The checklist keeps the whole name of two
+      jobs that would read the same. Everywhere else, the names are whole, as the commands take them
+      (`agent-workflow answer publish leaks.history`).
+    - A group's mark and colour are what matters most in it: ◆ a job waits for you, ✗ failed, ● running or between two
+      jobs (○ in the checklist between two), ⊘ cancelled, ✓ done, – all skipped, ○ to come.
+    - `RET` or a click on a group of the graph folds it to one box, with its mark and how many jobs it holds, and again
+      unfolds it. It stays so as the pane is drawn again.
   - The checklist: each job with its steps under it: status, agent and its model (`agent review (Opus 5.5)`), round,
     try, time. The model is the one the agent's session runs on while it's there, and once it's gone, the one it ran
     on, as the run's journal kept it.

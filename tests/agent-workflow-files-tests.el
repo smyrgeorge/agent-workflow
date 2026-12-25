@@ -1619,6 +1619,11 @@ jobs:
         (should (equal (plist-get (funcall job publish "leaks.fix") :needs) '("leaks.audit")))
         ;; Needing leaks: its last job (fix needs audit).
         (should (equal (plist-get (funcall job publish "push") :needs) '("leaks.fix")))
+        ;; What its pane draws: the needs its files give, leaks one of them.
+        (should (equal (plist-get (cdr (assoc "leaks" (plist-get publish :scopes))) :needs) '("check")))
+        (should (equal (mapcar (lambda (name) (agent-workflow--arrows (funcall job publish name)))
+                               '("check" "leaks.audit" "leaks.fix" "push"))
+                       '(nil nil ("leaks.audit") ("leaks"))))
         (should (equal (agent-workflow--conditions "leaks.audit" (funcall job publish "leaks.audit"))
                        '((nil . "(> (or (input 'n) 0) 0)"))))
         (should (equal (agent-workflow--conditions "leaks.fix" (funcall job publish "leaks.fix"))
@@ -1643,6 +1648,11 @@ jobs:
                          '("pub.check" "pub.leaks.audit" "pub.leaks.fix" "pub.push" "after")))
           (should (equal (plist-get (funcall job outer "after") :needs) '("pub.push")))
           (should (equal (plist-get (funcall job outer "pub.leaks.audit") :needs) '("pub.check")))
+          (should (equal (mapcar (lambda (scope) (plist-get (cdr scope) :needs)) (plist-get outer :scopes))
+                         '(nil ("pub.check"))))
+          (should (equal (mapcar (lambda (name) (agent-workflow--arrows (funcall job outer name)))
+                                 '("pub.check" "pub.leaks.audit" "pub.leaks.fix" "pub.push" "after"))
+                         '(nil nil ("pub.leaks.audit") ("pub.leaks") ("pub"))))
           (should (equal (agent-workflow--conditions "pub.leaks.fix" (funcall job outer "pub.leaks.fix"))
                          '((nil . "(eq 1 1)") ("pub" . "(> (or (input 'n) 0) 0)")
                            ("pub.leaks" . "(equal (job-outcome 'audit) \"leaks\")"))))

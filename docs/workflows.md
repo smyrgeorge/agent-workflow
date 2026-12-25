@@ -543,7 +543,8 @@ jobs:
 The workflow it names is the project's, as `agent-workflow check` lists them: a starter, the project's or yours.
 
 - **One run.** Its jobs become the run's jobs, named after the job that runs them: `leaks.audit`, `leaks.fix`,
-  `github.check`. They're in one journal, one pane and one budget, and `back`, `status` and a dry run name them so
+  `github.check`. They're in one journal, one pane (a
+  [group](running.md#a-runs-pane) there) and one budget, and `back`, `status` and a dry run name them so
   (`agent-workflow back publish leaks.fix "..."`).
 - **The order.** Its jobs that need none of its own come after the job's `needs`. A job that needs it waits for all of
   its jobs, done or skipped. The job's `if` holds for every one of them: when it doesn't, they're all skipped.

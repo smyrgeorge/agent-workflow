@@ -138,6 +138,126 @@ known), never two the same: each a node of its own."
               (should (string-search text (buffer-string))))))
       (kill-buffer canvas))))
 
+;; ====== GROUPS ======
+
+(defconst agent-workflow-test-jobs-groups
+  '((:name "leaks" :needs ("check")) (:name "leaks.deep" :group "leaks" :needs ("leaks.audit"))
+    (:name "github" :needs ("leaks")))
+  "Two workflows a run imports, one of them importing another.")
+
+(defconst agent-workflow-test-jobs-grouped
+  '((:name "check" :status done)
+    (:name "leaks.audit" :group "leaks" :status done :started 10.0 :ended 20.0)
+    (:name "leaks.deep.fix" :group "leaks.deep" :status skipped)
+    (:name "leaks.deep.ask" :group "leaks.deep" :status waiting :needs ("leaks.deep.fix") :started 30.0)
+    (:name "github.push" :group "github" :steps ((:name "a") (:name "b")))
+    (:name "after" :needs ("github" "leaks.deep.ask")))
+  "Their jobs, one waiting for you.")
+
+(ert-deftest agent-workflow-jobs/groups ()
+  "A group a line and a group of the graph, its jobs inside without its name,
+one in a group inside it; its state, count and time its jobs'; a need on a
+group one arrow from it, a group's needs an arrow to it."
+  (pcase-let ((`(,checklist ,graph)
+               (agent-workflow-jobs-components agent-workflow-test-jobs-grouped agent-workflow-test-jobs-groups)))
+    (should (equal (plist-get checklist :steps)
+                   '((:name "check" :status "done")
+                     (:name "leaks" :status "waiting" :detail "1 of 3 done · 1 skipped" :started 10.0
+                      :steps ((:name "audit" :status "done" :seconds 10.0)
+                              (:name "deep" :status "waiting" :detail "0 of 2 done · 1 skipped" :started 30.0
+                               :steps ((:name "fix" :status "skipped") (:name "ask" :status "waiting" :started 30.0)))))
+                     (:name "github" :status "pending" :detail "0 of 1 done"
+                      :steps ((:name "push" :status "pending"
+                               :steps ((:name "a" :status "pending") (:name "b" :status "pending")))))
+                     (:name "after" :status "pending"))))
+    (should (equal (plist-get graph :nodes) '((:id "check" :label "check ✓" :status "ok") (:id "after" :label "after ○"))))
+    (should (equal (plist-get graph :groups)
+                   '((:id "leaks" :label "leaks ◆" :status "warning" :count 3
+                      :nodes ((:id "leaks.audit" :label "audit ✓" :status "ok"))
+                      :groups ((:id "leaks.deep" :label "deep ◆" :status "warning" :count 2
+                                :nodes ((:id "leaks.deep.fix" :label "fix –")
+                                        (:id "leaks.deep.ask" :label "ask ◆" :status "warning")))))
+                     (:id "github" :label "github ○" :count 1 :nodes ((:id "github.push" :label "push ○"))))))
+    (should (equal (plist-get graph :edges)
+                   '(("leaks.deep.fix" "leaks.deep.ask") ("github" "after") ("leaks.deep.ask" "after")
+                     ("check" "leaks") ("leaks.audit" "leaks.deep") ("leaks" "github"))))))
+
+(ert-deftest agent-workflow-jobs/a-group-s-state ()
+  "What matters most of its jobs': one waiting for you, failed, running,
+cancelled; between two, at its turn; done with some skipped, done."
+  (cl-loop for (statuses state) in '(((pending pending) pending) ((nil) pending) ((skipped pending) pending)
+                                     ((done pending) queued) ((back pending) queued) ((queued pending) queued)
+                                     ((done running pending) running) ((queued running) running)
+                                     ((running waiting failed) waiting) ((running failed cancelled) failed)
+                                     ((done cancelled skipped) cancelled) ((done skipped) done) ((back done) done)
+                                     ((skipped skipped) skipped))
+           do (should (equal (list statuses (agent-workflow--jobs-group-status
+                                             (mapcar (lambda (status) (list :status status)) statuses)))
+                             (list statuses state)))))
+
+(ert-deftest agent-workflow-jobs/groups-the-same-name-inside ()
+  "Two jobs whose names inside their groups are the same: whole on their
+lines, as a line unfolded is known by its name; short in the graph."
+  (pcase-let ((`(,checklist ,graph)
+               (agent-workflow-jobs-components
+                '((:name "a.check" :group "a") (:name "a.fix" :group "a") (:name "b.check" :group "b"))
+                '((:name "a") (:name "b")))))
+    (should (equal (mapcar (lambda (group) (mapcar (lambda (step) (plist-get step :name)) (plist-get group :steps)))
+                           (plist-get checklist :steps))
+                   '(("a.check" "fix") ("b.check"))))
+    (should (equal (mapcar (lambda (group) (mapcar (lambda (node) (plist-get node :label)) (plist-get group :nodes)))
+                           (plist-get graph :groups))
+                   '(("check ○" "fix ○") ("check ○"))))))
+
+(ert-deftest agent-workflow-jobs/groups-rounds-and-unknown ()
+  "A round in a group: its name inside too.  A group not in GROUPS: none; one
+with no job: not drawn, nor an arrow from it."
+  (let ((graph (cadr (agent-workflow-jobs-components
+                      '((:name "g.a" :group "g" :status done) (:name "g.a" :group "g" :needs ("empty"))
+                        (:name "x.b" :group "x" :needs ("g")))
+                      '((:name "g" :needs ("empty")) (:name "empty"))))))
+    (should (equal (plist-get graph :nodes) '((:id "x.b" :label "x.b ○"))))
+    (should (equal (plist-get graph :groups)
+                   '((:id "g" :label "g ●" :status "active" :count 2
+                      :nodes ((:id "g.a" :label "a ✓" :status "ok") (:id "g.a r2" :label "a r2 ○"))))))
+    (should (equal (plist-get graph :edges) '(("g" "x.b"))))))
+
+(ert-deftest agent-workflow-jobs/groups-too-deep ()
+  "Deeper than Agent UI nests them: the jobs in the last group there, their
+names saying the rest; both drawn."
+  (let* ((names '("a" "a.b" "a.b.c" "a.b.c.d" "a.b.c.d.e"))
+         (groups (cl-loop for name in names for in = nil then group for group = name
+                          collect (list :name name :group in)))
+         (components (agent-workflow-jobs-components
+                      '((:name "a.b.c.d.e.job" :group "a.b.c.d.e" :steps ((:name "x") (:name "y")))) groups))
+         (canvas (agent-ui-canvas "jobs-deep"))
+         (agent-ui-display-function #'ignore))
+    (unwind-protect
+        (progn
+          (dolist (component components)
+            (agent-ui-show component :canvas canvas))
+          (with-current-buffer canvas
+            (should (string-search "c.d.e.job" (buffer-string)))
+            (should (string-search " e.job ○" (buffer-string)))))
+      (kill-buffer canvas))))
+
+(ert-deftest agent-workflow-jobs/groups-drawn ()
+  "Agent UI takes groups and draws them; one folded still says its state, and
+how many jobs it holds."
+  (let ((canvas (agent-ui-canvas "jobs-groups"))
+        (agent-ui-display-function #'ignore))
+    (unwind-protect
+        (progn
+          (dolist (component (agent-workflow-jobs-components agent-workflow-test-jobs-grouped
+                                                             agent-workflow-test-jobs-groups))
+            (agent-ui-show component :canvas canvas))
+          (agent-ui-update "graph" (list :folded '("leaks")) :canvas canvas)
+          (agent-ui-canvas-redraw canvas)
+          (with-current-buffer canvas
+            (dolist (text '("▾ github ○" "▸ leaks ◆  3" "1 of 3 done · 1 skipped"))
+              (should (string-search text (buffer-string))))))
+      (kill-buffer canvas))))
+
 ;; ====== A RUN'S ======
 
 (ert-deftest agent-workflow-jobs/a-run-s ()

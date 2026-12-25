@@ -139,7 +139,7 @@ run: an issue's steps in a [flow](#flows), say.
 
 | Function | What it does |
 |---|---|
-| `(agent-workflow-jobs-components JOBS)` | JOBS as `(CHECKLIST GRAPH)`, two Agent UI components (a `steps`, its id `jobs`, and a `graph`, its id `graph`), to show with `agent-ui-show`, side by side in a `panel` or as you like. |
+| `(agent-workflow-jobs-components JOBS &optional GROUPS)` | JOBS, in [GROUPS](#groups-of-jobs) if given, as `(CHECKLIST GRAPH)`, two Agent UI components (a `steps`, its id `jobs`, and a `graph`, its id `graph`), to show with `agent-ui-show`, side by side in a `panel` or as you like. |
 
 Each job is a plist. Only its `:name` is needed:
 
@@ -155,6 +155,7 @@ Each job is a plist. Only its `:name` is needed:
 | `:body` | What its line unfolds to (`RET` on it), Markdown. |
 | `:steps` | Its own steps, under it in the checklist: plists like it. |
 | `:to`, `:reason` | Of a job that sent the work back (`back`): the job it went back to, and why. |
+| `:group` | The name of the group it's in, one of GROUPS. |
 
 | `:status` | In the graph | Is |
 |---|---|---|
@@ -181,6 +182,30 @@ to come last: a job's arrow comes from the last round of what it needs before it
                     (:name "build" :status running :who "ken" :started ,(float-time))
                     (:name "review" :needs ("build")))))
  :canvas (agent-ui-canvas "demo-a1b"))
+```
+
+### Groups of jobs
+
+GROUPS puts jobs in groups, as a run's pane does with the workflows a run
+[imports](workflows.md#a-job-running-a-workflow): a line of the checklist with its jobs under it, and a group of the
+graph, which folds. Each is a plist:
+
+| Key | What it is |
+|---|---|
+| `:name` | The group's name, no job's. A job or a group in it is drawn without it: `leaks.audit` in `leaks` is `audit`. |
+| `:needs` | The names of the jobs and groups it comes after: an arrow from each. |
+| `:group` | The group it's in, if any. |
+
+A job's `:needs` may name a group too. A group's status, time and count are worked out from its jobs. One with no job
+isn't drawn. The graph nests groups 4 deep, and the checklist 4 levels, jobs and their steps counted: the jobs of a
+deeper one are in the group around it, without its arrows.
+
+```elisp
+(agent-workflow-jobs-components
+ '((:name "leaks.audit" :group "leaks" :status done)
+   (:name "leaks.fix" :group "leaks" :status running :needs ("leaks.audit"))
+   (:name "github.check" :group "github"))
+ '((:name "leaks") (:name "github" :needs ("leaks"))))
 ```
 
 ## Trackers

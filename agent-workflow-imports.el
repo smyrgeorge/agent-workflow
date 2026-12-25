@@ -64,13 +64,17 @@
 ;; trust the project, as its own would be (trust.el).
 ;;
 ;; The workflow, put together: :jobs flattened; :scopes ((SCOPE . (:workflow
-;; NAME :inputs INPUTS :with WITH))...), SCOPE the name of a job running a
-;; workflow (leaks; leaks.inner for one leaks's job inner runs), INPUTS the
-;; workflow's (as workflows.el reads them), WITH its with: as read;
+;; NAME :inputs INPUTS :with WITH :needs NEEDS))...), SCOPE the name of a
+;; job running a workflow (leaks; leaks.inner for one leaks's job inner
+;; runs), INPUTS the workflow's (as workflows.el reads them), WITH its
+;; with: as read, NEEDS its needs: as written, named as the run names them;
 ;; :imports ((NAME . (:file FILE :origin ORIGIN))...), every workflow it
 ;; imports, directly or not.  A job put in has :ifs ((SCOPE . FORM)...):
 ;; the if: of the jobs running its workflow, outermost first, each read in
-;; its own SCOPE (nil: the run's workflow's).
+;; its own SCOPE (nil: the run's workflow's).  One whose needs aren't those
+;; its file gives it has :arrows, those, named as the run names them, each a
+;; job or a SCOPE: what its pane draws, a workflow's jobs a group (none for
+;; one started by its workflow's needs: they're the SCOPE's).
 
 ;;; Code:
 
@@ -167,16 +171,23 @@ It's the project's (:origin project), or a workflow it imports is."
 JOB \"leaks\": nil is \"leaks\", \"inner\" \"leaks.inner\"."
   (if scope (concat job "." scope) job))
 
+(defun agent-workflow--arrows (spec)
+  "What the job of SPEC (its plist) comes after, as its workflow's file says.
+Its :arrows (jobs, and jobs running a workflow), else its needs."
+  (plist-get spec (if (plist-member spec :arrows) :arrows :needs)))
+
 (defun agent-workflow--import-jobs (job spec inner)
   "The jobs of INNER (a workflow, put together) as the job JOB runs it.
 SPEC is JOB's plist: its needs go to those needing none of INNER's own,
-its if: to every one.  Each named JOB.NAME, its needs, rerun and the
-scopes of its conditions renamed so; its workflow's max-rounds its own
-if it has none."
+its if: to every one.  Each named JOB.NAME, its needs, arrows, rerun and
+the scopes of its conditions renamed so; its workflow's max-rounds its
+own if it has none."
   (mapcar
    (pcase-lambda (`(,name . ,own))
      (let ((own (copy-sequence own)))
        (setq own (plist-put own :name (agent-workflow--scoped job name)))
+       (setq own (plist-put own :arrows (mapcar (lambda (need) (agent-workflow--scoped job need))
+                                                (agent-workflow--arrows own))))
        (setq own (plist-put own :needs (if (plist-get own :needs)
                                            (mapcar (lambda (need) (agent-workflow--scoped job need))
                                                    (plist-get own :needs))
@@ -224,10 +235,15 @@ no job running a workflow: as it is."
               (when-let* ((inner (agent-workflow--import-one job spec name workflow workflows chain #'problem)))
                 (push job put-in)
                 (setq jobs (append (reverse (agent-workflow--import-jobs job spec inner)) jobs))
-                (push (cons job (list :workflow name :inputs (plist-get inner :inputs) :with (plist-get spec :with)))
+                (push (cons job (list :workflow name :inputs (plist-get inner :inputs) :with (plist-get spec :with)
+                                      :needs (plist-get spec :needs)))
                       scopes)
-                (dolist (scope (plist-get inner :scopes))
-                  (push (cons (agent-workflow--within job (car scope)) (cdr scope)) scopes))
+                (pcase-dolist (`(,scope . ,info) (plist-get inner :scopes))
+                  (push (cons (agent-workflow--within job scope)
+                              (plist-put (copy-sequence info) :needs
+                                         (mapcar (lambda (need) (agent-workflow--scoped job need))
+                                                 (plist-get info :needs))))
+                        scopes))
                 (dolist (import (cons (cons name (list :file (plist-get inner :file)
                                                        :origin (plist-get inner :origin)))
                                       (plist-get inner :imports)))
@@ -272,10 +288,10 @@ SCOPE \"leaks\", NAMES (\"check\" \"leaks.audit\" \"leaks.fix\"):
 A need in PUT-IN, a job running a workflow, is its jobs among JOBS (the
 run's, an alist) that none of its others needs: once they're done or
 skipped, all of it is.  needs: (check leaks), leaks.fix needing
-leaks.audit: (check leaks.fix)."
+leaks.audit: (check leaks.fix); :arrows (check leaks), what it was."
   (if (not (seq-some (lambda (need) (member need put-in)) (plist-get spec :needs)))
       spec
-    (plist-put (copy-sequence spec) :needs
+    (plist-put (plist-put (copy-sequence spec) :arrows (agent-workflow--arrows spec)) :needs
                (seq-mapcat (lambda (need)
                              (if (not (member need put-in))
                                  (list need)

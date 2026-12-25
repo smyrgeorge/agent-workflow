@@ -44,7 +44,8 @@
 ;;   it, its session shown at the question), what you chose or typed in it
 ;;   kept as the box changes.  Then its checklist (each job's steps under
 ;;   it: status, agent, round, try, time; each unfolding to its rounds:
-;;   when, how long, how they ended) and its graph side by side; last, a
+;;   when, how long, how they ended) and its graph side by side, the jobs
+;;   of each workflow it imports a group in both; last, a
 ;;   box for each job running, live: its agent at work
 ;;   (what on, its turn's time, its actions as they come, Show session: at
 ;;   its question if it asks), or its script (its command, its output's
@@ -1107,7 +1108,7 @@ its name, else what it does (`agent-workflow--pane-step-does')."
     (append
      (list :name job
            :status (if pooled 'queued status)
-           :needs (plist-get spec :needs)
+           :needs (agent-workflow--arrows spec)
            :round (plist-get state :round)
            :who who
            :detail (and (not (string-empty-p detail)) detail)
@@ -1115,6 +1116,9 @@ its name, else what it does (`agent-workflow--pane-step-does')."
            :body (agent-workflow--pane-job-rounds job)
            :started (plist-get times :started)
            :ended (plist-get times :ended))
+     ;; In the workflow it's of, if the run's imports it.
+     (when-let* ((scope (agent-workflow--job-scope job)))
+       (list :group scope))
      (and (cdr steps)
           (list :steps
                 (cl-loop for step in steps for i from 0
@@ -1169,17 +1173,24 @@ try 1 of 6: its try that failed, of all it may have)."
 
 (defun agent-workflow--pane-jobs (run)
   "RUN's jobs, in its jobs' box (its count its title's): (CHECKLIST GRAPH).
-Each job a line, which unfolds to its rounds (RET on it), those you
-unfolded kept so as it's drawn again, and a node, whatever its round.
-Finished, they stay (their pane with them)."
-  (let ((open (and (derived-mode-p 'agent-ui-canvas-mode)
-                   (agent-workflow--pane-has-p (current-buffer) "jobs-box" "run")
-                   (plist-get (agent-ui-get "jobs" :canvas (current-buffer) :section "run") :open))))
+Each job a line, which unfolds to its rounds (RET on it), and a node,
+whatever its round; those of a workflow it imports in a group named after
+the job running it, a line and a group of the graph, which folds.  What
+you unfolded or folded kept so as it's drawn again.  Finished, they stay
+\(their pane with them)."
+  (let* ((shown (and (derived-mode-p 'agent-ui-canvas-mode)
+                     (agent-workflow--pane-has-p (current-buffer) "jobs-box" "run")))
+         (open (and shown (plist-get (agent-ui-get "jobs" :canvas (current-buffer) :section "run") :open)))
+         (folded (and shown (plist-get (agent-ui-get "graph" :canvas (current-buffer) :section "run") :folded))))
     (pcase-let ((`(,checklist ,graph)
                  (agent-workflow-jobs-components
                   (mapcar (lambda (job) (agent-workflow--pane-job run (car job) (cdr job)))
-                          (agent-workflow-run-jobs run)))))
-      (list (append checklist (and open (list :open open))) graph))))
+                          (agent-workflow-run-jobs run))
+                  (mapcar (pcase-lambda (`(,scope . ,info))
+                            (list :name scope :needs (plist-get info :needs) :group (agent-workflow--job-scope scope)))
+                          (plist-get (agent-workflow-run-workflow run) :scopes)))))
+      (list (append checklist (and open (list :open open)))
+            (append graph (and folded (list :folded folded)))))))
 
 (defun agent-workflow--pane-jobs-title (run &optional asking)
   "RUN's jobs' box's title: Jobs, how many, how many done; who needs you.
