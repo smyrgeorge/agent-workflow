@@ -102,7 +102,7 @@ back, ↩, to which job and why.  nil if there's nothing to say."
 (defun agent-workflow--jobs-item (job)
   "JOB as a step of the checklist, its own steps under it.
 Its time: since it started while it runs or waits, how long it took once
-done."
+done or failed."
   (let* ((status (agent-workflow--jobs-status (plist-get job :status)))
          (detail (agent-workflow--jobs-detail job))
          (started (plist-get job :started))
@@ -111,7 +111,7 @@ done."
             (and detail (list :detail detail))
             (and (plist-get job :body) (list :body (plist-get job :body)))
             (cond ((and started (member status '("running" "waiting"))) (list :started started))
-                  ((and started ended (equal status "done")) (list :seconds (max 0 (- ended started)))))
+                  ((and started ended (member status '("done" "failed"))) (list :seconds (max 0 (- ended started)))))
             (and (plist-get job :steps)
                  (list :steps (mapcar #'agent-workflow--jobs-item (plist-get job :steps)))))))
 

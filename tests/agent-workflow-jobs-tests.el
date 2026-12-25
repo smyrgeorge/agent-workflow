@@ -46,16 +46,18 @@ none, or one not known: to come."
 
 (ert-deftest agent-workflow-jobs/words-and-times ()
   "Who, the round past 1, then the rest; one skipped, why first. Its time as
-it runs, once done, never to come; its own steps under it, theirs too."
+it runs, once done or failed, never to come; its own steps under it, theirs too."
   (should (equal (agent-workflow-test-jobs--steps
                   '((:name "a" :status done :who "ken" :round 2 :detail "$1.20" :body "- one" :started 10.0 :ended 15.0)
                     (:name "b" :status running :round 1 :started 20.0
-                           :steps ((:name "x" :status done :started 20.0 :ended 21.0) (:name "y" :detail "run: y")))
+                           :steps ((:name "x" :status done :started 20.0 :ended 21.0)
+                                   (:name "z" :status failed :started 21.0 :ended 24.0) (:name "y" :detail "run: y")))
                     (:name "c" :status skipped :round 2 :detail "its if: no")
                     (:name "d" :status queued :started 20.0 :detail "waits: a free agent")))
                  '((:name "a" :status "done" :detail "ken · round 2 · $1.20" :body "- one" :seconds 5.0)
                    (:name "b" :status "running" :started 20.0
-                          :steps ((:name "x" :status "done" :seconds 1.0) (:name "y" :status "pending" :detail "run: y")))
+                          :steps ((:name "x" :status "done" :seconds 1.0) (:name "z" :status "failed" :seconds 3.0)
+                                  (:name "y" :status "pending" :detail "run: y")))
                    (:name "c" :status "skipped" :detail "its if: no · round 2")
                    (:name "d" :status "pending" :detail "waits: a free agent")))))
 
