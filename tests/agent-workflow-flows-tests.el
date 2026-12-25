@@ -110,6 +110,24 @@ them: every one unknown, but user."
     (should (equal (mapcar (lambda (problem) (nth 4 problem)) (cdr (agent-workflow-flows dir :roles nil)))
                    '("role whoever: no such role (user)")))))
 
+(ert-deftest agent-workflow-flows/its-parts ()
+  "The parts of an agent's step, in their file's order, their regexps as the
+file says them; none for a job without."
+  (pcase-let ((`(,flow . ,said) (agent-workflow-test-flows--said "description: a
+jobs:
+  x:
+    role: builder
+    parts:
+      suite: \"tests/run\\\\.sh all\"
+      merge: '^git merge '
+  y:
+    needs: x
+    role: user
+")))
+    (should-not said)
+    (should (equal (mapcar (lambda (job) (plist-get (cdr job) :parts)) (plist-get flow :jobs))
+                   '((("suite" . "tests/run\\.sh all") ("merge" . "^git merge ")) nil)))))
+
 ;; ====== CHECKED ======
 
 (ert-deftest agent-workflow-flows/errors-leave-it-out ()
@@ -141,11 +159,25 @@ them: every one unknown, but user."
              ("    role: builder\n    outcomes: end\n"
               (5 "outcomes: each an outcome, then what it does (continue, rerun JOB, goto JOB, flow NAME, flow NAME JOB, or end)"))
              ("    role: builder\n    approve: true\n"
-              (5 "approve: not in a flow, which nothing runs: a job takes role: or workflow:, needs: and outcomes:"))
+              (5 "approve: not in a flow, which nothing runs: a job takes role: or workflow:, needs:, outcomes: and parts:"))
              ("    role: builder\n    if: (always)\n"
-              (5 "if: not in a flow, which nothing runs: a job takes role: or workflow:, needs: and outcomes:"))
+              (5 "if: not in a flow, which nothing runs: a job takes role: or workflow:, needs:, outcomes: and parts:"))
              ("    role: builder\n    steps:\n      - run: x\n"
-              (5 "steps: not in a flow, which nothing runs: a job takes role: or workflow:, needs: and outcomes:"))
+              (5 "steps: not in a flow, which nothing runs: a job takes role: or workflow:, needs:, outcomes: and parts:"))
+             ("    role: builder\n    parts:\n      suite: \"make test\"\n      merge: \"git \\\\(merge\"\n"
+              (7 "part merge: git \\(merge: not a regexp: Unmatched ( or \\("))
+             ("    role: builder\n    parts:\n      suite: \"x*\"\n" (6 "part suite: x*: it matches any command"))
+             ("    role: builder\n    parts:\n      suite: 3\n" (6 "part suite: 3: a regexp, in quotes"))
+             ("    role: builder\n    parts:\n      The suite: x\n"
+              (6 "part The suite: a lowercase letter, then lowercase letters, digits or -"))
+             ("    role: builder\n    parts:\n      x: make\n"
+              (6 "part x: its step's own name: that's what it's called before its first part"))
+             ("    role: builder\n    parts: [make]\n"
+              (5 "parts: each a name, then the regexp of the commands that are it"))
+             ("    role: user\n    parts:\n      suite: make\n"
+              (5 "parts: only of an agent's step (role: NAME): its commands say them"))
+             ("    workflow: review\n    parts:\n      suite: make\n"
+              (5 "parts: only of an agent's step (role: NAME): its commands say them"))
              ("    needs: y\n  y:\n    role: user\n"
               (3 "job x: whose step it is (role: NAME, role: user), or its workflow (workflow: NAME)"))
              ("    role: builder\n    workflow: review\n" (3 "job x: role: or workflow:, not both"))
@@ -181,7 +213,7 @@ jobs:
     (should (equal said '((warning 1 "unknown key budget: ignored (name, description, jobs)")
                           (warning 1 "no description: say which issues it's for (description: ...)")
                           (warning 3 "done: continue: several jobs need x (y, z): say which (goto JOB)")
-                          (warning 5 "unknown key colour: ignored (role, workflow, needs, outcomes)"))))))
+                          (warning 5 "unknown key colour: ignored (role, workflow, needs, outcomes, parts)"))))))
 
 (ert-deftest agent-workflow-flows/another-s-errors-its-own ()
   "A flow that isn't YAML, and a workflow with errors, are said once where

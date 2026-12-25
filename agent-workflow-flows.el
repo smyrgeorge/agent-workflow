@@ -33,6 +33,8 @@
 ;;   jobs:
 ;;     build:
 ;;       role: builder               a role's step
+;;       parts:                      what's inside it, in order: a name and
+;;         suite: "make test"        the regexp of the commands that are it
 ;;     review:
 ;;       needs: build
 ;;       role: reviewer
@@ -55,12 +57,15 @@
 ;;       workflow: merge             a workflow of the project's
 ;;
 ;; A job takes needs:, outcomes:, and one of role: and workflow:.  Without
-;; outcomes:, it has one: done, which is continue.
+;; outcomes:, it has one: done, which is continue.  An agent's (role:, not
+;; user) takes parts: too: whoever shows the flow says, from the commands its
+;; agent runs, which part it's in.
 ;;
 ;; FLOW, read: a plist (:name :file :description :jobs ((NAME . JOB)...)
 ;; :workflows ((NAME . WORKFLOW)...)), WORKFLOW one its jobs name, as
 ;; `agent-workflow-workflows' gives it, JOB (:name :needs (JOB...) :role
-;; ROLE :workflow NAME :outcomes ((OUTCOME . THEN)...)), THEN one of
+;; ROLE :workflow NAME :parts ((PART . REGEXP)...) :outcomes ((OUTCOME .
+;; THEN)...)), REGEXP an Emacs one, THEN one of
 ;; continue, end, (rerun JOB), (goto JOB) and (flow (FLOW JOB)...), a pair
 ;; for each issue it leads to.
 ;;
@@ -69,7 +74,8 @@
 ;; there is, a workflow the project doesn't have or with errors, a key of a
 ;; workflow's jobs (approve:, if:, steps:, agent:...), an outcome that isn't
 ;; one, a rerun, goto or flow naming no job, a rerun of a job not before it,
-;; a goto of one not after it, a flow there isn't.  Warnings: no
+;; a goto of one not after it, a flow there isn't, a part whose regexp isn't
+;; one or matches any command, parts of a step no agent does.  Warnings: no
 ;; description, an unknown key, continue where several jobs need the job.
 
 ;;; Code:
@@ -223,15 +229,19 @@ NEEDS: every job's needs (an alist); FLOWS, ROLES and WORKFLOWS as
                                               for does = (agent-workflow--flow-outcome-read
                                                           outcome then (append at (list outcome)) job needs flows problem)
                                               when does collect (cons outcome does))))))
+            ("parts"
+             (setq read (plist-put read :parts (agent-workflow--flow-parts-read value at job problem))))
             ((pred (lambda (key) (member key agent-workflow--flow-refused-keys)))
-             (funcall problem 'error at "%s: not in a flow, which nothing runs: a job takes role: or workflow:, needs: and outcomes:"
+             (funcall problem 'error at "%s: not in a flow, which nothing runs: a job takes role: or workflow:, needs:, outcomes: and parts:"
                       key))
-            (_ (funcall problem 'warning at "unknown key %s: ignored (role, workflow, needs, outcomes)" key)))))
+            (_ (funcall problem 'warning at "unknown key %s: ignored (role, workflow, needs, outcomes, parts)" key)))))
       (cond ((and (assoc "role" spec) (assoc "workflow" spec))
              (funcall problem 'error path "job %s: role: or workflow:, not both" job))
             ((not (or (assoc "role" spec) (assoc "workflow" spec)))
              (funcall problem 'error path "job %s: whose step it is (role: NAME, role: user), or its workflow (workflow: NAME)"
                       job)))
+      (when (and (assoc "parts" spec) (or (assoc "workflow" spec) (equal (plist-get read :role) "user")))
+        (funcall problem 'error (append path '("parts")) "parts: only of an agent's step (role: NAME): its commands say them"))
       (unless (assoc "outcomes" spec)
         (setq read (plist-put read :outcomes (list (cons "done" 'continue)))))
       ;; An issue is at one step: continue leads to one job.
@@ -241,6 +251,27 @@ NEEDS: every job's needs (an alist); FLOWS, ROLES and WORKFLOWS as
         (funcall problem 'warning (if (assoc "outcomes" spec) (append path (list "outcomes" continue)) path)
                  "%s: continue: several jobs need %s (%s): say which (goto JOB)" continue job (string-join next ", "))))
     read))
+
+(defun agent-workflow--flow-parts-read (parts at job problem)
+  "PARTS of the job JOB as read at AT: ((PART . REGEXP)...), in their order.
+{suite: \"make test\"} is ((\"suite\" . \"make test\")).  One that's wrong is
+left out, PROBLEM saying why: its name, or a regexp that isn't one, or that
+matches any command."
+  (if (not (and parts (agent-workflow--mapping-p parts)))
+      (funcall problem 'error at "parts: each a name, then the regexp of the commands that are it")
+    (cl-loop for (part . regexp) in parts
+             for here = (append at (list part))
+             for wrong = (cond
+                          ((not (let ((case-fold-search nil)) (string-match-p agent-workflow--name-regexp part)))
+                           "a lowercase letter, then lowercase letters, digits or -")
+                          ((equal part job) "its step's own name: that's what it's called before its first part")
+                          ((not (stringp regexp))
+                           (format "%s: a regexp, in quotes" (agent-workflow--shown regexp)))
+                          (t (condition-case err
+                                 (and (string-match-p regexp "") (format "%s: it matches any command" regexp))
+                               (invalid-regexp (format "%s: not a regexp: %s" regexp (cadr err))))))
+             if wrong do (funcall problem 'error here "part %s: %s" part wrong)
+             else collect (cons part regexp))))
 
 (defun agent-workflow--flow-outcome-read (outcome then at job needs flows problem)
   "What OUTCOME of the job JOB does, THEN as read at AT; nil if it's wrong.

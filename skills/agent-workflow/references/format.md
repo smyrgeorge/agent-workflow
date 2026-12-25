@@ -103,7 +103,8 @@ stop the run).
 A **flow** is written like a workflow, in a folder of its own, but nothing runs it: it says how issues move between the
 roles of a crew's agents. Only its jobs take `role: NAME` (`role: user`: the user's step), and only its outcomes may be
 `goto JOB`, `flow NAME [JOB]` (or a list of them) or `end`. In a workflow, each is an error. A flow's jobs take `needs`,
-`outcomes`, and `role` or `workflow`, nothing else. Its format: `docs/workflows.md` of the package, "Flows".
+`outcomes`, `role` or `workflow`, and, an agent's, `parts` (a name and the regexp of the commands that are it, each),
+nothing else. Its format: `docs/workflows.md` of the package, "Flows".
 
 ## What the check refuses
 

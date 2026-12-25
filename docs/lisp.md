@@ -36,7 +36,8 @@ gives them. A flow is a plist:
 
 - `:name`, `:file`, `:description`.
 - `:jobs`, `((NAME . JOB)...)` in the file's order, JOB a plist: `:name`, `:needs` (a list of jobs), `:role` (a string,
-  `"user"` for yours) or `:workflow` (its name), and `:outcomes`, `((OUTCOME . THEN)...)`, never empty.
+  `"user"` for yours) or `:workflow` (its name), `:parts`, `((PART . REGEXP)...)` in order, or nil, and
+  `:outcomes`, `((OUTCOME . THEN)...)`, never empty.
 - `:workflows`, `((NAME . WORKFLOW)...)`: those its jobs name, as `agent-workflow-workflows` gives them.
 
 THEN is `continue`, `end`, `(rerun JOB)`, `(goto JOB)`, or `(flow (FLOW JOB)...)`, a pair for each issue it leads to.

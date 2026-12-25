@@ -584,6 +584,8 @@ description: A change, built, reviewed, merged; you decide what the reviewer won
 jobs:
   build:
     role: builder
+    parts:
+      suite: "make test"
   review:
     needs: build
     role: reviewer
@@ -605,8 +607,8 @@ jobs:
       follow-up: [flow change, flow audit check]
 ```
 
-A flow has a `name`, a `description` (which issues it's for) and its `jobs`. A job takes `needs`, `outcomes`, and one
-of these:
+A flow has a `name`, a `description` (which issues it's for) and its `jobs`. A job takes `needs`, `outcomes`, `parts`,
+and one of these:
 
 | Key | Whose step it is |
 |---|---|
@@ -626,6 +628,15 @@ An issue is at one step at a time, and an outcome says where it goes:
 
 A job without `outcomes` has one, `done`, which is `continue`. A job with `outcomes` has only those.
 
+**What's inside a step:** an agent's step may list its `parts`, in order: each a name, and a regexp of the commands that
+are it. Whoever shows the flow says which part a step is in from the commands its agent runs: the agent reports nothing.
+Before its first part, the step has only its own name.
+
+- The regexp is an Emacs one (`\(a\|b\)` for a or b), matched anywhere in the command, its case minded. `^` is the
+  start of a line of it.
+- In double quotes, YAML wants each backslash twice: `"run\\.sh"`, or `'run\.sh'` in single ones.
+- Name the command itself rather than a word of it: `git merge` alone also matches a `grep` for it, `^git merge ` doesn't.
+
 Errors leave a flow out:
 
 - YAML that doesn't parse, no jobs, a name that isn't one, `needs` naming no job or going round, as in a workflow.
@@ -634,6 +645,8 @@ Errors leave a flow out:
 - `approve`, `if`, `steps`, or another key of a workflow's jobs and steps: nothing runs a flow to act on them.
 - An outcome that isn't one above; one naming no job or no flow; a `rerun` of a job that isn't before it, a `goto` of
   one that isn't after it.
+- A part whose regexp isn't one, or matches any command, or named as its step; `parts` of a step of yours, or of a
+  workflow.
 
 Warnings: no description, an unknown key, `continue` from a job that several need (`goto` says which).
 
