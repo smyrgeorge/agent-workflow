@@ -5,8 +5,9 @@
 ;; agent-workflow-flows.el: a folder's flows read (tests/flows/, those of a
 ;; crew: its jobs roles' steps, its outcomes going on, back, forward or to
 ;; another flow), the workflows they name the project's; their problems, at
-;; their file and line; what only a flow has refused in a workflow; a flow
-;; asked to run refused, saying what it is.
+;; their file and line; the steps that code does (a merge, a command); what
+;; only a flow has refused in a workflow; a flow asked to run refused, saying
+;; what it is.
 
 ;;; Code:
 
@@ -47,7 +48,7 @@ PROBLEMS (LEVEL LINE \"what\") each, those of a only."
          (read (agent-workflow-flows
                 (agent-workflow-test-flows--write project "a.yml" text
                                                   "b.yml" "description: b\njobs:\n  one:\n    role: user\n")
-                :roles '("builder" "reviewer"))))
+                :roles '("builder" "reviewer") :code-steps t)))
     (cons (cdr (assoc "a" (car read)))
           (cl-loop for (level _ file line what) in (cdr read)
                    when (equal (file-name-nondirectory file) "a.yml") collect (list level line what)))))
@@ -159,11 +160,11 @@ jobs:
              ("    role: builder\n    outcomes: end\n"
               (5 "outcomes: each an outcome, then what it does (continue, rerun JOB, goto JOB, flow NAME, flow NAME JOB, or end)"))
              ("    role: builder\n    approve: true\n"
-              (5 "approve: not in a flow, which nothing runs: a job takes role: or workflow:, needs:, outcomes: and parts:"))
+              (5 "approve: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts: and with:"))
              ("    role: builder\n    if: (always)\n"
-              (5 "if: not in a flow, which nothing runs: a job takes role: or workflow:, needs:, outcomes: and parts:"))
+              (5 "if: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts: and with:"))
              ("    role: builder\n    steps:\n      - run: x\n"
-              (5 "steps: not in a flow, which nothing runs: a job takes role: or workflow:, needs:, outcomes: and parts:"))
+              (5 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts: and with:"))
              ("    role: builder\n    parts:\n      suite: \"make test\"\n      merge: \"git \\\\(merge\"\n"
               (7 "part merge: git \\(merge: not a regexp: Unmatched ( or \\("))
              ("    role: builder\n    parts:\n      suite: \"x*\"\n" (6 "part suite: x*: it matches any command"))
@@ -179,8 +180,8 @@ jobs:
              ("    workflow: review\n    parts:\n      suite: make\n"
               (5 "parts: only of an agent's step (role: NAME): its commands say them"))
              ("    needs: y\n  y:\n    role: user\n"
-              (3 "job x: whose step it is (role: NAME, role: user), or its workflow (workflow: NAME)"))
-             ("    role: builder\n    workflow: review\n" (3 "job x: role: or workflow:, not both"))
+              (3 "job x: whose step it is (role: NAME, role: user), its workflow (workflow: NAME), or what code does (uses: merge, run: COMMAND)"))
+             ("    role: builder\n    workflow: review\n" (3 "job x: role: and workflow:: only one of role:, workflow:, uses: and run:"))
              ("    workflow: broken\n" (4 "workflow broken: no such workflow (bugfix, feature, quick, renovate, review)"))))
     (pcase-let ((`(,flow . ,said) (agent-workflow-test-flows--said (concat "description: a\njobs:\n  x:\n" (car case)))))
       (ert-info ((car case) :prefix "job x: ")
@@ -213,7 +214,7 @@ jobs:
     (should (equal said '((warning 1 "unknown key budget: ignored (name, description, jobs)")
                           (warning 1 "no description: say which issues it's for (description: ...)")
                           (warning 3 "done: continue: several jobs need x (y, z): say which (goto JOB)")
-                          (warning 5 "unknown key colour: ignored (role, workflow, needs, outcomes, parts)"))))))
+                          (warning 5 "unknown key colour: ignored (role, workflow, uses, run, with, needs, outcomes, parts)"))))))
 
 (ert-deftest agent-workflow-flows/another-s-errors-its-own ()
   "A flow that isn't YAML, and a workflow with errors, are said once where
@@ -232,6 +233,128 @@ left out."
       (should (string-prefix-p "not YAML: " (nth 4 (car problems))))
       (should (equal (nthcdr 3 (cadr problems))
                      '(4 "workflow broken: its file has errors (agent-workflow check lists them)"))))))
+
+;; ====== STEPS THAT CODE DOES ======
+
+(defconst agent-workflow-test-flows--code "description: a
+jobs:
+  build:
+    role: builder
+  review:
+    needs: build
+    role: reviewer
+    outcomes:
+      approved: continue
+      changes: rerun build
+  publish:
+    needs: review
+    run: scripts/publish.sh
+    outcomes:
+      done: continue
+      failed: rerun build
+  merge:
+    needs: publish
+    uses: merge
+    with:
+      suite: tests/run.sh all
+    outcomes:
+      done: end
+      failed: rerun build
+"
+  "A flow whose last two steps, a command and a merge, code does.")
+
+(ert-deftest agent-workflow-flows/what-code-does ()
+  "A command's job and a merge's: their kind, command, suite and outcomes;
+an agent's has none of them."
+  (pcase-let ((`(,flow . ,said) (agent-workflow-test-flows--said agent-workflow-test-flows--code)))
+    (should-not said)
+    (should (equal (mapcar (pcase-lambda (`(,name . ,job))
+                             (cons name (mapcar (lambda (key) (plist-get job key)) '(:role :kind :command :suite :outcomes))))
+                           (plist-get flow :jobs))
+                   '(("build" "builder" nil nil nil (("done" . continue)))
+                     ("review" "reviewer" nil nil nil (("approved" . continue) ("changes" rerun "build")))
+                     ("publish" nil run "scripts/publish.sh" nil (("done" . continue) ("failed" rerun "build")))
+                     ("merge" nil merge nil "tests/run.sh all" (("done" . end) ("failed" rerun "build"))))))))
+
+(ert-deftest agent-workflow-flows/what-code-does-unsaid ()
+  "No suite: none; no outcomes: done goes on, failed isn't there (yours);
+done unsaid goes on all the same.  A command keeps no line's end."
+  (pcase-let ((`(,flow . ,said) (agent-workflow-test-flows--said "description: a
+jobs:
+  build:
+    role: builder
+  publish:
+    needs: build
+    run: |
+      scripts/publish.sh --all
+    outcomes:
+      failed: rerun build
+  merge:
+    needs: publish
+    uses: merge
+")))
+    (should-not said)
+    (should (equal (mapcar (lambda (job) (mapcar (lambda (key) (plist-get (cdr job) key)) '(:kind :command :suite :outcomes)))
+                           (cdr (plist-get flow :jobs)))
+                   '((run "scripts/publish.sh --all" nil (("done" . continue) ("failed" rerun "build")))
+                     (merge nil nil (("done" . continue))))))))
+
+(ert-deftest agent-workflow-flows/what-code-does-wrong ()
+  "Each mistake in such a job names it and its line, says what's allowed,
+and leaves the flow out."
+  (dolist (case
+           '(("    role: builder\n    uses: merge\n"
+              (6 "job x: role: and uses:: only one of role:, workflow:, uses: and run:"))
+             ("    workflow: review\n    run: make\n"
+              (6 "job x: workflow: and run:: only one of role:, workflow:, uses: and run:"))
+             ("    uses: merge\n    run: make\n"
+              (6 "job x: uses: and run:: only one of role:, workflow:, uses: and run:"))
+             ("    outcomes:\n      done: end\n"
+              (6 "job x: whose step it is (role: NAME, role: user), its workflow (workflow: NAME), or what code does (uses: merge, run: COMMAND)"))
+             ("    uses: push\n" (8 "job x: uses push: only merge"))
+             ("    uses: [merge]\n" (8 "job x: uses (\"merge\"): only merge"))
+             ("    uses: merge\n    with:\n      suit: make test\n" (10 "job x: with: unknown key suit: only suite"))
+             ("    uses: merge\n    with: make test\n" (9 "job x: with: its suite alone (suite: make test)"))
+             ("    uses: merge\n    with:\n      suite: ''\n"
+              (10 "job x: suite: one command, on one line (make test); several go in a script"))
+             ("    run: make\n    with:\n      suite: make test\n" (9 "job x: with: only for uses: merge"))
+             ("    role: builder\n    with:\n      suite: make test\n" (9 "job x: with: only for uses: merge"))
+             ("    run: ''\n" (8 "job x: run: one command, on one line (make test); several go in a script"))
+             ("    run:\n" (8 "job x: run: one command, on one line (make test); several go in a script"))
+             ("    run: |\n      make\n      make test\n"
+              (8 "job x: run: one command, on one line (make test); several go in a script"))
+             ("    run: make\n    outcomes:\n      done: end\n      red: rerun build\n"
+              (11 "job x: outcome red: only done and failed (uses: and run: have no other)"))
+             ("    uses: merge\n    outcomes:\n      merged: end\n"
+              (10 "job x: outcome merged: only done and failed (uses: and run: have no other)"))
+             ("    run: make\n    parts:\n      suite: make\n"
+              (9 "parts: only of an agent's step (role: NAME): its commands say them"))
+             ("    run: make\n    steps:\n      - run: x\n"
+              (9 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts: and with:"))
+             ("    run: make\n    outcomes:\n      done: flow a x\n"
+              (10 "done: flow a x: a's x is a step that code does: no issue starts there"))))
+    (pcase-let ((`(,flow . ,said) (agent-workflow-test-flows--said
+                                   (concat "description: a\njobs:\n  build:\n    role: builder\n    outcomes: {done: goto x}\n  x:\n"
+                                           "    needs: build\n" (car case)))))
+      (ert-info ((car case) :prefix "job x: ")
+        (should-not flow)
+        (should (equal said (list (cons 'error (cadr case))))))))
+  (pcase-let ((`(,flow . ,said) (agent-workflow-test-flows--said "description: a\njobs:\n  x:\n    uses: merge\n")))
+    (should-not flow)
+    (should (equal said '((error 3 "job x: uses: it needs a job before it (needs: JOB): no issue starts at a step that code does"))))))
+
+(ert-deftest agent-workflow-flows/what-code-does-not-known ()
+  "To a reader that doesn't say it knows such steps, one from before them,
+each is an error, and the flow is left out; its other flows read as ever."
+  (let ((dir (agent-workflow-test-flows--write
+              (agent-workflow-test-flows--project "older") "a.yml" agent-workflow-test-flows--code
+              "b.yml" "description: b\njobs:\n  one:\n    role: user\n")))
+    (pcase-let ((`(,flows . ,problems) (agent-workflow-flows dir :roles '("builder" "reviewer"))))
+      (should (equal (mapcar #'car flows) '("b")))
+      (should (equal (mapcar (lambda (problem) (list (nth 0 problem) (nth 3 problem) (nth 4 problem))) problems)
+                     (cl-loop for (line job key) in '((13 "publish" "run") (19 "merge" "uses"))
+                              collect (list 'error line (format "job %s: %s: a step that code does: the package that reads this flow (agent-workspace, say) is too old to follow it; update it"
+                                                                job key))))))))
 
 ;; ====== NOT A WORKFLOW ======
 

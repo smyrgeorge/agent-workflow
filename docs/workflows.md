@@ -609,13 +609,15 @@ jobs:
 ```
 
 A flow has a `name`, a `description` (which issues it's for) and its `jobs`. A job takes `needs`, `outcomes`, `parts`,
-and one of these:
+and exactly one of these:
 
 | Key | Whose step it is |
 |---|---|
 | `role: NAME` | An agent's of that role: any free one. A role may have several steps |
 | `role: user` | Yours: the issue waits for you |
 | `workflow: NAME` | A workflow of the project's, whole |
+| `uses: merge` | No agent's: the issue's branch is merged ([below](#a-step-that-code-does)) |
+| `run: COMMAND` | No agent's: a command is run |
 
 An issue is at one step at a time, and an outcome says where it goes:
 
@@ -629,7 +631,57 @@ An issue is at one step at a time, and an outcome says where it goes:
 
 A job without `outcomes` has one, `done`, which is `continue`. A job with `outcomes` has only those.
 
-**What's inside a step:** an agent's step may list its `parts`, in order: each a name, and a regexp of the commands that
+### A step that code does
+
+A merge or a script needs no agent. Here, a script publishes what the reviewer approved, then the branch is merged:
+
+```yaml
+name: publish
+description: A change, published and merged with no agent once it's approved.
+jobs:
+  build:
+    role: builder
+  review:
+    needs: build
+    role: reviewer
+    outcomes:
+      approved: continue
+      changes: rerun build
+  publish:
+    needs: review
+    run: scripts/publish.sh
+    outcomes:
+      done: continue
+      failed: rerun build
+  merge:
+    needs: publish
+    uses: merge
+    with:
+      suite: tests/run.sh all
+    outcomes:
+      done: end
+      failed: rerun build
+```
+
+`uses`, `with` and `run` mean what they mean [in a workflow](#scripts-lisp-and-the-merge):
+
+- **`uses: merge`** merges the issue's branch. Its `with` takes `suite` alone, the command that tests the merge first.
+  Without it, the merge runs no tests.
+- **`run`** is one command, on one line, run in the project's main checkout. Several go in a script.
+- **Its outcomes** are `done` and `failed`, no others. A command that exits 0 is `done`, and 1 is `failed`: the work is
+  wrong. Any other exit status means that it broke, which is no outcome.
+- **An outcome left out:** `done` continues, and `failed` goes to the user.
+- **It needs a job before it:** no issue starts at such a step, so no other flow's outcome may lead to one.
+
+Agent workflow only reads and checks these steps. Whoever follows the flow does them, and has to know them: it says so
+as it reads the flows ([`:code-steps`](lisp.md#flows)). An agent-workspace from before these steps doesn't, so each one
+is an error there that says to update it, and the flow is left out. An agent-workflow from before them refuses `uses`
+and `run` as keys that a flow doesn't take. Update the two packages together: both are still at version 0.1.0, so the
+number doesn't tell.
+
+### What's inside a step
+
+An agent's step may list its `parts`, in order: each a name, and a regexp of the commands that
 are it. Whoever shows the flow says which part a step is in from the commands its agent runs: the agent reports nothing.
 Before its first part, the step has only its own name.
 
@@ -638,12 +690,14 @@ Before its first part, the step has only its own name.
 - In double quotes, YAML wants each backslash twice: `"run\\.sh"`, or `'run\.sh'` in single ones.
 - Name the command itself rather than a word of it: `git merge` alone also matches a `grep` for it, `^git merge ` doesn't.
 
-Errors leave a flow out:
+### What leaves a flow out
 
 - YAML that doesn't parse, no jobs, a name that isn't one, `needs` naming no job or going round, as in a workflow.
-- A job with neither `role` nor `workflow`, or both; a role there isn't; a workflow the project doesn't have, or with
-  errors.
-- `approve`, `if`, `steps`, or another key of a workflow's jobs and steps: nothing runs a flow to act on them.
+- A job with none of `role`, `workflow`, `uses` and `run`, or several; a role there isn't; a workflow the project
+  doesn't have, or with errors.
+- `uses` other than `merge`; a key of `with` other than `suite`; `with` without `uses`; a command that's empty, or has
+  several lines; an outcome of such a step other than `done` and `failed`; such a step that needs no job.
+- `approve`, `if`, `steps`, or another key of a workflow's jobs and steps.
 - An outcome that isn't one above; one naming no job or no flow; a `rerun` of a job that isn't before it, a `goto` of
   one that isn't after it.
 - A part whose regexp isn't one, or matches any command, or named as its step; `parts` of a step of yours, or of a

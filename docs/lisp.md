@@ -29,7 +29,7 @@ it.
 
 | Function | What it does |
 |---|---|
-| `(agent-workflow-flows DIRECTORY &key roles project)` | The flows of DIRECTORY (its `NAME.yml` files), read and checked anew: `(FLOWS . PROBLEMS)`. ROLES: the names of the roles there are, a list; another is an error, but `user`, always known. Not given, roles aren't checked. PROJECT: whose workflows a `workflow` names (default: DIRECTORY's project). nil if there's no such folder. |
+| `(agent-workflow-flows DIRECTORY &key roles project code-steps)` | The flows of DIRECTORY (its `NAME.yml` files), read and checked anew: `(FLOWS . PROBLEMS)`. ROLES: the names of the roles there are, a list; another is an error, but `user`, always known. Not given, roles aren't checked. PROJECT: whose workflows a `workflow` names (default: DIRECTORY's project). CODE-STEPS: non-nil if your code knows [the steps that code does](workflows.md#a-step-that-code-does); else each is an error, and its flow is left out. nil if there's no such folder. |
 
 FLOWS is an alist of a name and its flow, those with errors left out. PROBLEMS are as `agent-workflow-check-problems`
 gives them. A flow is a plist:
@@ -38,6 +38,8 @@ gives them. A flow is a plist:
 - `:jobs`, `((NAME . JOB)...)` in the file's order, JOB a plist: `:name`, `:needs` (a list of jobs), `:role` (a string,
   `"user"` for yours) or `:workflow` (its name), `:parts`, `((PART . REGEXP)...)` in order, or nil, and
   `:outcomes`, `((OUTCOME . THEN)...)`, never empty.
+- A job that code does has a `:kind` in place of the role and the workflow: `merge`, with its `:suite` (a command, or
+  nil), or `run`, with its `:command`. Its outcomes always have `"done"`. Without `"failed"`, a failure is the user's.
 - `:workflows`, `((NAME . WORKFLOW)...)`: those its jobs name, as `agent-workflow-workflows` gives them.
 
 THEN is `continue`, `end`, `(rerun JOB)`, `(goto JOB)`, or `(flow (FLOW JOB)...)`, a pair for each issue it leads to.
