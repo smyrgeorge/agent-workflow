@@ -906,6 +906,32 @@ merged): not overwritten, the merge tried again on it; both on main."
         (should (equal (agent-workflow--git "show" (concat main ":lexer.el")) "theirs"))
         (should (agent-workflow-test-aws--log-line run "moved while its merge was tried: tried again on it"))))))
 
+(ert-deftest agent-workflow-steps/a-merge-interrupted ()
+  "Interrupted while its merge's suite runs: the suite killed, its worktree
+gone, nothing more of it said to the run; gone on with, merged once."
+  (agent-workflow-test-awr "merge-interrupted"
+    (let ((go (agent-workflow-test-tmp-file "awr/merge-interrupted-go")))
+      (agent-workflow-test-aws--workflow
+       project (string-replace "suite: test -f lexer.el" (format "suite: test -f %s || exec sleep 60" go)
+                               agent-workflow-test-aws--merge))
+      (let* ((issue (agent-workflow-test-awr--issue project "Interrupted"))
+             (run (agent-workflow-start-run project issue))
+             (process nil))
+        (agent-workflow-test-aws--build run project issue "lexer.el" "theirs\n")
+        (should (agent-workflow-test-awr--wait
+                 (lambda () (setq process (plist-get (agent-workflow--job run "merge") :process)))))
+        (agent-workflow--interrupt run "merge")
+        (should (agent-workflow-test-awr--wait (lambda () (not agent-workflow--merges))))
+        (should-not (process-live-p process))
+        (should-not (file-exists-p (agent-workflow-snapshot-directory project issue "merge-try")))
+        (should (eq (plist-get (cdr (agent-workflow-asking run)) :kind) 'interrupted))
+        (should-not (member "script-ended" (agent-workflow-test-awr--journal run)))
+        (write-region "" nil go nil 'silent)
+        (agent-workflow--confirm run "go")
+        (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done))))
+        (should (length= (seq-filter (lambda (event) (equal event "merged")) (agent-workflow-test-awr--journal run))
+                         1))))))
+
 (ert-deftest agent-workflow-steps/its-branch-deleted-once-merged ()
   "A run done, merged (your checkout on another branch): its branch
 deleted, its log saying so; its pane's where and status's too."

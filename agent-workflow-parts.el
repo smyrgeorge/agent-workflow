@@ -52,6 +52,7 @@
   (require 'agent-workflow-where)
   (require 'agent-workflow-back)
   (require 'agent-workflow-answers)
+  (require 'agent-workflow-merge)
   (require 'agent-workflow-steps)
   (require 'agent-workflow-resume)
   (require 'agent-workflow-budget)

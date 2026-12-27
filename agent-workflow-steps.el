@@ -66,25 +66,21 @@
 ;; failed); any other error, it broke.  Quick: it blocks
 ;; Emacs.
 ;;
-;; uses: merge, safe.  It merges the issue's branch into the main branch
-;; (`agent-workflow-main-branch': origin's HEAD, else main, else master),
-;; never pushing:
-;; 1. Merged already: done (it's safe to run twice).  Changing
-;;    .agent-workflow/ (what runs the workflows): it waits for your go.
-;; 2. Tried first in a worktree of its own, detached at the main branch: a
-;;    conflict, the branch is rebased onto it, if that goes cleanly, and
-;;    tried again; else the on-fail agent rebases it, resolving the
-;;    conflicts (its retries not counted), and the run goes back to its
+;; uses: merge, safe.  It merges the issue's branch into the main branch,
+;; never pushing: merge.el, which says how.  What comes of it here:
+;; 1. Merged, or merged already (it's safe to run twice): the issue closed
+;;    (a workflow's own run: there's none).
+;; 2. The branch changes .agent-workflow/ (what runs the workflows): it
+;;    waits for your go.
+;; 3. A conflict: the branch is rebased onto the main one, if that goes
+;;    cleanly, and tried again; else the on-fail agent rebases it, resolving
+;;    the conflicts (its retries not counted), and the run goes back to its
 ;;    first job that edits (its checks, its review, run again on what was
 ;;    resolved).
-;; 3. Its suite (with: {suite: make test}) run there, on the merge: exit 1
-;;    as a script's (to the on-fail agent), else it broke.
-;; 4. Into the main branch: where it's checked out in your checkout, there,
-;;    only if none of the files it changes has a change of yours, else it
-;;    waits for you, naming them (go: try again); checked out in another
-;;    worktree, it waits for you; where it isn't, the branch is moved to the
-;;    merge, no tree touched.
-;; 5. The issue closed (a workflow's own run: there's none).
+;; 4. Its suite (with: {suite: make test}) failed on the merge: exit 1 as a
+;;    script's (to the on-fail agent), else it broke.
+;; 5. A change of yours in the way, or the main branch checked out in
+;;    another worktree: it waits for you, saying which (go: try again).
 
 ;;; Code:
 
@@ -93,10 +89,12 @@
 (require 'subr-x)
 (require 'agent-ui-core)
 (require 'agent-workflow)
+(require 'agent-workflow-core)
 (require 'agent-workflow-worktree)
 (require 'agent-workflow-pool)
 (require 'agent-workflow-runs)
 (require 'agent-workflow-queue)
+(require 'agent-workflow-merge)
 
 (declare-function agent-workflow-fail "agent-workflow-resume")
 (declare-function agent-workflow--ask-step "agent-workflow-answers" (run job step index))
@@ -290,20 +288,9 @@ its tracker's issue, the tracker's too
 
 (defun agent-workflow--script-command (run text shell)
   "How RUN runs the script TEXT with SHELL (nil: bash):
-a command line, its script written to a file of the run's. One line
-naming a file of .agent-workflow/: your checkout's."
-  (let* ((project (agent-workflow-run-project run))
-         (text (string-trim text))
-         (text (if (and (not shell) (not (string-match-p "\n" text))
-                        (string-match "\\`\\(?:\\./\\)?\\(\\.agent-workflow/[^ \t]+\\)" text)
-                        (file-regular-p (expand-file-name (match-string 1 text) project)))
-                   (concat (shell-quote-argument (expand-file-name (match-string 1 text) project))
-                           (substring text (match-end 0)))
-                 text))
-         (file (make-temp-file (expand-file-name "script-" (agent-workflow-run-dir run)) nil
-                               (if shell (concat "." (file-name-nondirectory (car (split-string shell)))) ".sh")
-                               (concat text "\n"))))
-    (append (split-string-and-unquote (or shell "bash")) (list file))))
+a command line, its script written to a file of the run's
+\(`agent-workflow--script-file')."
+  (agent-workflow--script-file (agent-workflow-run-project run) (agent-workflow-run-dir run) text shell))
 
 (defun agent-workflow--log-file (run job index)
   "Where the output of step INDEX of JOB of RUN goes, this round and try."
@@ -312,76 +299,57 @@ naming a file of .agent-workflow/: your checkout's."
                               (agent-workflow--tries run job index) (1+ index))
                       (agent-workflow-run-dir run))))
 
-(cl-defun agent-workflow--spawn (run job index command &key on-exit timeout directory log (event "script-ended"))
-  "Run COMMAND (a list) for step INDEX of JOB of RUN in DIRECTORY (default:
-the job's place), its output logged (in LOG, default the step's:
+(cl-defun agent-workflow--spawn (run job index command &key on-exit timeout log (event "script-ended"))
+  "Run COMMAND (a list) for step INDEX of JOB of RUN in the job's place:
+its output logged (in LOG, default the step's:
 `agent-workflow--log-file'), its end journaled as EVENT; ON-EXIT called
 with its exit status \(timeout when it ran out of TIMEOUT seconds) and its
 output."
-  (let* ((log (or log (agent-workflow--log-file run job index)))
-         (buffer (generate-new-buffer " *agent-workflow script*"))
-         (default-directory (file-name-as-directory (or directory (plist-get (agent-workflow--job run job) :dir))))
-         (process-environment (append (agent-workflow--script-environment run job) process-environment))
-         (timed-out nil)
-         (process nil)
-         (timer nil))
-    (make-directory (file-name-directory log) t)
+  (let ((log (or log (agent-workflow--log-file run job index))))
     (condition-case err
-        (setq process (agent-workflow--spawn-process
-                       buffer command log run job index on-exit (lambda () timed-out) (lambda () timer) event))
+        (agent-workflow--job-set
+         run job :process
+         (agent-workflow--process
+          "agent-workflow-script" command
+          :directory (plist-get (agent-workflow--job run job) :dir)
+          :environment (agent-workflow--script-environment run job)
+          :timeout timeout
+          :on-end (lambda (status output)
+                    ;; Its end goes on even if its journal can't be written.
+                    (unwind-protect
+                        (agent-workflow--script-ended run job index status output log event)
+                      (unless (eq status 'stopped)
+                        ;; Out of the sentinel: what follows may send an
+                        ;; agent a message, which agent-shell can't from
+                        ;; inside one.
+                        (run-at-time 0 nil on-exit status output))))))
       ;; It can't start (its interpreter missing, its folder gone): its step
       ;; broke, as one that returned other than 0, 1, 3 (never left running).
       (error
-       (when (buffer-live-p buffer)
-         (let ((stderr (get-buffer-process buffer)))
-           (when stderr (delete-process stderr)))
-         (kill-buffer buffer))
        (agent-workflow--journal run "script-ended" :job job :step index :exit "can't start"
                                 :tail (error-message-string err))
        (run-at-time 0 nil #'agent-workflow--broke run job index
-                    (format "its step %d can't start: %s" (1+ index) (error-message-string err)))))
-    (when process
-      (agent-workflow--job-set run job :process process)
-      (when timeout
-        (setq timer (run-at-time timeout nil (lambda ()
-                                               (when (process-live-p process)
-                                                 (setq timed-out t)
-                                                 (interrupt-process process)
-                                                 (run-at-time 2 nil (lambda () (when (process-live-p process)
-                                                                                 (kill-process process))))))))))
-    process))
+                    (format "its step %d can't start: %s" (1+ index) (error-message-string err)))))))
 
-(defun agent-workflow--spawn-process (buffer command log run job index on-exit timed-out timer event)
-  "`agent-workflow--spawn''s process: COMMAND, its output in BUFFER, then LOG;
-ON-EXIT called once it ends, journaled as EVENT; TIMED-OUT and TIMER
-functions of no argument saying whether it ran out of time, and its
-timer."
-  (make-process
-           :name "agent-workflow-script" :buffer buffer :command command :connection-type 'pipe :noquery t
-           ;; Its errors in its output, without a word of the pipe's own.
-           :stderr (make-pipe-process :name "agent-workflow-script errors" :buffer buffer :noquery t
-                                      :sentinel #'ignore)
-           :sentinel (lambda (process _event)
-                       (unless (process-live-p process)
-                         (when (funcall timer) (cancel-timer (funcall timer)))
-                         (let ((output (with-current-buffer buffer (buffer-string)))
-                               (status (if (funcall timed-out) 'timeout (process-exit-status process))))
-                           (kill-buffer buffer)
-                           (let ((coding-system-for-write 'utf-8-unix))
-                             (write-region output nil log nil 'silent))
-                           (agent-workflow--job-set run job :process nil)
-                           (unless (process-get process 'agent-workflow-stopped)
-                             ;; Its end goes on even if its journal can't be
-                             ;; written.
-                             (unwind-protect
-                                 (agent-workflow--journal run event :job job :step index
-                                                          :exit (if (eq status 'timeout) "timeout" status)
-                                                          :log (file-relative-name log (agent-workflow-run-dir run))
-                                                          :tail (agent-workflow--tail output 20))
-                               ;; Out of the sentinel: what follows may send an
-                               ;; agent a message, which agent-shell can't from
-                               ;; inside one.
-                               (run-at-time 0 nil on-exit status output))))))))
+(defun agent-workflow--script-ended (run job index status output log event)
+  "The script of step INDEX of JOB of RUN ended with STATUS: OUTPUT in LOG.
+Journaled as EVENT, unless the run stopped it."
+  (agent-workflow--log-write log output)
+  (agent-workflow--job-set run job :process nil)
+  (unless (eq status 'stopped)
+    (agent-workflow--journal run event :job job :step index
+                             :exit (if (eq status 'timeout) "timeout" status)
+                             :log (file-relative-name log (agent-workflow-run-dir run))
+                             :tail (agent-workflow--tail output 20))))
+
+(defun agent-workflow--stop-process (run job)
+  "JOB of RUN's script or merge stopped, if one is going:
+nothing more of it reaches the run."
+  (when-let* ((merging (plist-get (agent-workflow--job run job) :merging)))
+    (agent-workflow--job-set run job :merging nil)
+    (agent-workflow-merge-stop merging))
+  (when-let* ((process (plist-get (agent-workflow--job run job) :process)))
+    (agent-workflow--process-stop process)))
 
 (defun agent-workflow--step-done-or-failed (run job index status output what)
   "Step INDEX of JOB of RUN ended with STATUS (its exit, or timeout), OUTPUT:
@@ -447,124 +415,89 @@ place."
 
 ;; ====== MERGE ======
 
-(defun agent-workflow--merge-worktree (run)
-  "Where RUN's merge is tried: a worktree of its own."
-  (agent-workflow-snapshot-directory (agent-workflow-run-project run) (agent-workflow-run-issue run) "merge-try"))
-
 (defun agent-workflow--merge-step (run job step index)
-  "The uses: merge step STEP (INDEX of JOB of RUN): see the top of this file."
-  (agent-workflow--count-try run job index)
-  (agent-workflow--journal run "step-started" :job job :step index :kind "merge"
-                           :try (agent-workflow--tries run job index))
+  "The uses: merge step STEP (INDEX of JOB of RUN):
+the issue's branch merged (`agent-workflow--merge-start'), what comes of
+it `agent-workflow--merge-ended'."
+  (agent-workflow--merge-try run job index)
   (condition-case err
-      (let* ((project (agent-workflow-run-project run))
-             (issue (agent-workflow-run-issue run))
-             (worktree (agent-workflow-worktree-directory project issue))
-             (branch (let ((default-directory worktree)) (agent-workflow--git "branch" "--show-current")))
-             (main (agent-workflow-main-branch project))
-             (try (agent-workflow--merge-worktree run)))
-        (cond
-         ((let ((default-directory project))
-            (eql 0 (process-file "git" nil nil nil "merge-base" "--is-ancestor" branch main)))
-          (agent-workflow--merged run job index branch main t))
-         ;; What runs the workflows changed by the branch: merged only once
-         ;; you say so (trust.el).
-         ((and (not (plist-get (agent-workflow--job run job) :protected-ok))
-               (let ((default-directory project))
-                 (seq-filter (lambda (file) (string-prefix-p ".agent-workflow/" file))
-                             (agent-workflow--git-lines "diff" "--name-only" (concat main "..." branch)))))
-          (let ((files (let ((default-directory project))
-                         (seq-filter (lambda (file) (string-prefix-p ".agent-workflow/" file))
-                                     (agent-workflow--git-lines "diff" "--name-only" (concat main "..." branch))))))
-            (agent-workflow--job-set run job :ask (list :kind 'protected :step index))
-            (agent-workflow--journal run "asked" :job job :step index :kind "protected" :files (vconcat files))
-            (agent-workflow--wait run job (format "%s: its branch changes what runs the workflows (%s): merge it \
-anyway (go), or stop?" job (string-join files ", ")))))
-         (t
-          (agent-workflow--snapshot-add project issue "merge-try" main)
-          (if (let ((default-directory try))
-                (eql 0 (process-file "git" nil nil nil "-c" "user.name=agent workflow"
-                                     "-c" "user.email=agent-workflow@localhost"
-                                     "merge" "--no-ff" "--no-edit" "-m" (format "Merge %s (%s)" branch issue) branch)))
-              (agent-workflow--merge-suite run job step index branch main try)
-            (let ((default-directory try)) (process-file "git" nil nil nil "merge" "--abort"))
-            (agent-workflow-snapshot-remove project issue "merge-try")
-            (agent-workflow--merge-conflict run job index branch main)))))
+      (let ((branch (let ((default-directory (agent-workflow-worktree-directory
+                                              (agent-workflow-run-project run) (agent-workflow-run-issue run))))
+                      (agent-workflow--git "branch" "--show-current")))
+            (merging nil))
+        (setq merging
+              (agent-workflow--merge-start
+               :project (agent-workflow-run-project run) :branch branch :name (agent-workflow-run-issue run)
+               :suite (plist-get (plist-get step :with) :suite)
+               :timeout (or (plist-get step :timeout) agent-workflow-script-timeout)
+               :go (plist-get (agent-workflow--job run job) :protected-ok)
+               ;; Asked as its suite starts: its log is its try's.
+               :place (lambda (_merging)
+                        (list :directory (agent-workflow-run-dir run)
+                              :log (agent-workflow--log-file run job index)
+                              :environment (agent-workflow--script-environment run job)))
+               :on-event (lambda (event data) (agent-workflow--merge-event run job index event data))
+               :callback (lambda (result)
+                           (if (eq (plist-get (agent-workflow--job run job) :merging) merging)
+                               (progn
+                                 (agent-workflow--job-set run job :merging nil)
+                                 (agent-workflow--merge-ended run job step index result))
+                             ;; Stopped by the run too late, the main branch
+                             ;; moving already: said, no more.
+                             (when (eq (plist-get result :result) 'merged)
+                               (agent-workflow--journal run "merged" :job job :step index :branch branch
+                                                        :into (plist-get result :into)
+                                                        :already :false :empty :false))))))
+        (agent-workflow--job-set run job :merging merging))
     (error (agent-workflow--broke run job index (format "its merge: %s" (error-message-string err))))))
 
-(defun agent-workflow--merge-suite (run job step index branch main try)
-  "The merge of BRANCH into MAIN tried in TRY, for step INDEX of JOB of RUN:
-STEP's suite run there, then it's merged for real."
-  (let ((merged (let ((default-directory try)) (agent-workflow--git "rev-parse" "HEAD")))
-        (done (lambda () (agent-workflow-snapshot-remove (agent-workflow-run-project run)
-                                                         (agent-workflow-run-issue run) "merge-try"))))
-    (if-let* ((suite (plist-get (plist-get step :with) :suite)))
-        (agent-workflow--spawn
-         run job index (agent-workflow--script-command run suite nil) :directory try
-         :timeout (or (plist-get step :timeout) agent-workflow-script-timeout)
-         :on-exit (lambda (status output)
-                    (funcall done)
-                    (if (eql status 0)
-                        (agent-workflow--merge-into run job index branch main merged)
-                      (agent-workflow--step-done-or-failed run job index status output
-                                                           (format "its suite (%s), on the merge"
-                                                                   (agent-workflow--short suite))))))
-      (funcall done)
-      (agent-workflow--merge-into run job index branch main merged))))
+(defun agent-workflow--merge-try (run job index)
+  "The merge, step INDEX of JOB of RUN, is tried once more: counted, journaled."
+  (agent-workflow--count-try run job index)
+  (agent-workflow--journal run "step-started" :job job :step index :kind "merge"
+                           :try (agent-workflow--tries run job index)))
 
-(defun agent-workflow--merge-into (run job index branch main merged)
-  "BRANCH merged into MAIN for real (MERGED: the merge as tried).
+(defun agent-workflow--merge-event (run job index event data)
+  "EVENT, with DATA, of the merge of step INDEX of JOB of RUN:
+its suite's process shown in the pane, its end journaled as a script's;
+the main branch moved: journaled, a try more."
+  (pcase event
+    ('suite-started (agent-workflow--job-set run job :process (plist-get data :process)))
+    ('suite-ended (agent-workflow--script-ended run job index (plist-get data :status) (plist-get data :output)
+                                                (plist-get data :log) "script-ended"))
+    ('moved (agent-workflow--journal run "main-moved" :job job :step index :into (plist-get data :into)
+                                     :from (plist-get data :from) :to (plist-get data :to))
+            (agent-workflow--merge-try run job index))))
 
-For step INDEX of JOB of RUN, BRANCH merged into MAIN for real (MERGED:
-the merge as tried), if MAIN
-is still where it was tried (else tried again on it): where MAIN is
-checked out in your checkout, fast-forwarded there to MERGED, if no file
-it changes has a change of yours; where it's checked out elsewhere, it
-waits for you; where it isn't, its ref moved to MERGED."
+(defun agent-workflow--merge-ended (run job step index result)
+  "The merge of STEP, INDEX of JOB of RUN, ended with RESULT, a plist.
+See `agent-workflow-merge-branch' for what it holds."
   (condition-case err
-      (let* ((project (agent-workflow-run-project run))
-             (default-directory project)
-             (where (seq-find (lambda (worktree) (equal (plist-get worktree :branch) main))
-                              (agent-workflow--worktrees project)))
-             ;; Where the merge was tried: its first parent.
-             (base (agent-workflow--git "rev-parse" (concat merged "^1"))))
-        (cond
-         ;; Main moved since the merge was tried (another run merged, your
-         ;; commits while its suite ran): tried again on it, never merged
-         ;; blind nor overwritten.
-         ((let ((now (agent-workflow--git "rev-parse" (concat "refs/heads/" main))))
-            (unless (equal base now)
-              (agent-workflow--journal run "main-moved" :job job :step index :into main :from base :to now)
-              t))
-          (agent-workflow--merge-step run job (nth index (plist-get (agent-workflow--job-spec run job) :steps)) index))
-         ((null where)
-          ;; Its ref moved to the merge, only from where it was tried.
-          (agent-workflow--git "update-ref" "-m" (format "agent workflow: merge %s" branch)
-                               (concat "refs/heads/" main) merged base)
-          (agent-workflow--merged run job index branch main nil))
-         ((not (equal (file-truename (plist-get where :dir)) (file-truename project)))
-          (agent-workflow--job-set run job :ask (list :kind 'merge :step index))
-          (agent-workflow--wait run job (format "%s: its merge waits: %s is checked out in %s, not your checkout: \
-merge it there, or check it out here, then go" job main (abbreviate-file-name (plist-get where :dir)))))
-         (t
-          (let* ((changed (agent-workflow--git-lines "diff" "--name-only" (concat main "..." branch)))
-                 (yours (mapcar (lambda (line) (car (last (split-string (substring line 3) " -> "))))
-                                (agent-workflow--git-lines "status" "--porcelain")))
-                 (both (seq-filter (lambda (file) (member file changed)) yours)))
-            (if both
-                (progn
-                  (agent-workflow--job-set run job :ask (list :kind 'merge :step index))
-                  (agent-workflow--journal run "asked" :job job :step index :kind "merge" :files (vconcat both))
-                  (agent-workflow--wait run job (format "%s: its merge waits: your checkout has changes in %s: \
-commit or stash them, then go" job (string-join both ", "))))
-              ;; The merge as tried (and its suite passed on), fast-forwarded
-              ;; to: main is its first parent.  Failing, never left mid-merge.
-              (condition-case err
-                  (agent-workflow--git "merge" "--ff-only" merged)
-                (error (when (file-exists-p (expand-file-name (agent-workflow--git "rev-parse" "--git-path" "MERGE_HEAD")))
-                         (process-file "git" nil nil nil "merge" "--abort"))
-                       (signal (car err) (cdr err))))
-              (agent-workflow--merged run job index branch main nil))))))
+      (let ((branch (plist-get result :branch))
+            (main (plist-get result :into))
+            (files (plist-get result :files))
+            (why (plist-get result :why)))
+        (pcase (plist-get result :result)
+          ('merged (agent-workflow--merged run job index branch main nil))
+          ('nothing (agent-workflow--merged run job index branch main t))
+          ;; What runs the workflows changed by the branch: merged only once
+          ;; you say so (trust.el).
+          ('needs-go
+           (agent-workflow--job-set run job :ask (list :kind 'protected :step index))
+           (agent-workflow--journal run "asked" :job job :step index :kind "protected" :files (vconcat files))
+           (agent-workflow--wait run job (format "%s: its branch changes what runs the workflows (%s): merge it \
+anyway (go), or stop?" job (string-join files ", "))))
+          ('waiting
+           (agent-workflow--job-set run job :ask (list :kind 'merge :step index))
+           (when files
+             (agent-workflow--journal run "asked" :job job :step index :kind "merge" :files (vconcat files)))
+           (agent-workflow--wait run job (format "%s: its merge waits: %s, then go" job why)))
+          ('conflict (agent-workflow--merge-conflict run job index branch main))
+          ('suite-failed
+           (agent-workflow--step-done-or-failed run job index (plist-get result :status) (plist-get result :output)
+                                                (format "its suite (%s), on the merge"
+                                                        (agent-workflow--short (plist-get (plist-get step :with) :suite)))))
+          (_ (agent-workflow--broke run job index (format "its merge: %s" why)))))
     (error (agent-workflow--broke run job index (format "its merge: %s" (error-message-string err))))))
 
 (defun agent-workflow--rebasing-p (dir)

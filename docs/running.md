@@ -577,6 +577,10 @@ pushes:
    out, the branch is simply moved to the merge, and no files are touched.
 5. The issue is closed, by your tracker. A task's run, or one without a ticket, closes nothing.
 
+If the main branch moves while the suite runs, the merge is tried again on it, its suite too. One merge runs at a time
+in a project: another run's waits for it. Your own code can merge a branch the same way, with no run:
+[Merging a branch](lisp.md#merging-a-branch).
+
 ## Changed by hand
 
 Each run not over is looked at again every `agent-workflow-queue-check` seconds (30). It notices what you change by

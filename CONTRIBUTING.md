@@ -292,8 +292,8 @@ vouch for its quality.
 
 Every change comes with tests: a new feature, tests for it; a fix, a test that fails without it.
 
-Tests live under the `tests` directory, a file for each area (`tests/agent-workflow-AREA-tests.el`: files, flows, jobs, pane,
-pick, pool, runs, sidebar, skill, steps, tracker), named `agent-workflow-AREA/what-it-checks`:
+Tests live under the `tests` directory, a file for each area (`tests/agent-workflow-AREA-tests.el`: files, flows, jobs,
+merge, pane, pick, pool, runs, sidebar, skill, steps, tracker), named `agent-workflow-AREA/what-it-checks`:
 
 ```sh
 ls tests/*-tests.el
@@ -351,9 +351,9 @@ A new key or kind of step is checked, run, journaled, kept and walked by the dry
 
 1. `agent-workflow-workflows.el`: read and checked, with a problem for each way to get it wrong, so
    `agent-workflow check` lists them.
-2. The engine: a job in `agent-workflow-runs.el`, a script, Lisp or the merge in `agent-workflow-steps.el`, a question
-   in `agent-workflow-answers.el`. What happens is written to the run's journal, and what the run needs to come back is
-   saved with it and read back (`agent-workflow-resume.el`).
+2. The engine: a job in `agent-workflow-runs.el`, a script or Lisp in `agent-workflow-steps.el`, the merge in
+   `agent-workflow-merge.el`, a question in `agent-workflow-answers.el`. What happens is written to the run's
+   journal, and what the run needs to come back is saved with it and read back (`agent-workflow-resume.el`).
 3. `agent-workflow-dry.el`: the dry run walks it, without running anything.
 4. The pane (`agent-workflow-pane*.el`) if the user sees or answers it there, and `bin/agent-workflow` with
    `agent-workflow-request.el` if it has an operation or appears in a reply.

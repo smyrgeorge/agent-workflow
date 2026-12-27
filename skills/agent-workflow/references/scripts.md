@@ -65,3 +65,5 @@ The issue's branch into the main branch (origin's HEAD, else `main`, else `maste
 4. Into the main branch: in the user's checkout if it's there and none of the files it changes has a change of the
    user's (else it waits, naming them); not checked out anywhere: the branch moved, no tree touched.
 5. The issue closed, by the project's tracker (a task's run, a workflow's own: none).
+
+The main branch moved meanwhile: tried again on it. One merge at a time in a project: the others wait.

@@ -25,7 +25,7 @@
 
 ;; What the rest of agent-workflow uses: a project (its main checkout),
 ;; the places its workflows and agents come from, their problems, the
-;; variables a prompt may name.
+;; variables a prompt may name, a process Emacs doesn't wait on.
 ;;
 ;; A project's workflows and agents come from three places, in order, a
 ;; later one's replacing an earlier one's of the same name: the starters
@@ -70,6 +70,73 @@ fails."
       (goto-char (point-min))
       (let ((line (buffer-substring-no-properties (point) (line-end-position))))
         (unless (string-empty-p line) line)))))
+
+;; ====== A PROCESS ======
+
+(cl-defun agent-workflow--process (name command &key directory environment timeout on-end)
+  "COMMAND (a list) run in the background, a process called NAME:
+in DIRECTORY, ENVIRONMENT (\"NAME=VALUE\"...) added to Emacs's.  Its
+output, its errors in it, is in its buffer while it runs.  ON-END is
+called once, from its sentinel, with its status and its output: its exit
+status, `timeout' when it ran out of TIMEOUT seconds, or `stopped'
+\(`agent-workflow--process-stop').  Return the process; an error if it
+can't start."
+  (let* ((buffer (generate-new-buffer (format " *%s*" name)))
+         (default-directory (file-name-as-directory (or directory default-directory)))
+         (process-environment (append environment process-environment))
+         (timed-out nil)
+         (timer nil)
+         (process
+          (condition-case err
+              (make-process
+               :name name :buffer buffer :command command :connection-type 'pipe :noquery t
+               :sentinel (lambda (process _event)
+                           (unless (process-live-p process)
+                             (when timer (cancel-timer timer))
+                             (let ((output (with-current-buffer buffer (buffer-string)))
+                                   (status (cond ((process-get process 'agent-workflow-stopped) 'stopped)
+                                                 (timed-out 'timeout)
+                                                 (t (process-exit-status process)))))
+                               (kill-buffer buffer)
+                               (funcall on-end status output)))))
+            (error (kill-buffer buffer)
+                   (signal (car err) (cdr err))))))
+    (when timeout
+      (setq timer (run-at-time timeout nil (lambda ()
+                                             (when (process-live-p process)
+                                               (setq timed-out t)
+                                               (interrupt-process process)
+                                               (run-at-time 2 nil (lambda () (when (process-live-p process)
+                                                                               (kill-process process)))))))))
+    process))
+
+(defun agent-workflow--process-stop (process)
+  "PROCESS (`agent-workflow--process''s), if it still runs, killed: stopped."
+  (when (process-live-p process)
+    (process-put process 'agent-workflow-stopped t)
+    (delete-process process)))
+
+(defun agent-workflow--log-write (log output)
+  "OUTPUT, a script's, written to the file LOG."
+  (make-directory (file-name-directory log) t)
+  (let ((coding-system-for-write 'utf-8-unix))
+    (write-region output nil log nil 'silent)))
+
+(defun agent-workflow--script-file (project directory text shell)
+  "How the script TEXT of PROJECT runs with SHELL (nil: bash):
+a command line, its script written to a new file of DIRECTORY.  One line
+naming a file of .agent-workflow/: your checkout's."
+  (let* ((text (string-trim text))
+         (text (if (and (not shell) (not (string-match-p "\n" text))
+                        (string-match "\\`\\(?:\\./\\)?\\(\\.agent-workflow/[^ \t]+\\)" text)
+                        (file-regular-p (expand-file-name (match-string 1 text) project)))
+                   (concat (shell-quote-argument (expand-file-name (match-string 1 text) project))
+                           (substring text (match-end 0)))
+                 text))
+         (file (make-temp-file (expand-file-name "script-" directory) nil
+                               (if shell (concat "." (file-name-nondirectory (car (split-string shell)))) ".sh")
+                               (concat text "\n"))))
+    (append (split-string-and-unquote (or shell "bash")) (list file))))
 
 ;; ====== WHERE THEY COME FROM ======
 

@@ -348,6 +348,7 @@ What you run from the shell, and what an agent runs to end its step.")
               agent-workflow-runs-of agent-workflow-run-of
               agent-workflow-project agent-workflow-workflows agent-workflow-flows
               agent-workflow-jobs-components
+              agent-workflow-merge-branch agent-workflow-merge-stop
               agent-workflow-start-run agent-workflow-start-workflow-run
               agent-workflow-start-task-run agent-workflow-tracker-wait
               agent-workflow--quit-h))

@@ -9,8 +9,9 @@ script run by `emacsclient`. A run is an `agent-workflow-run` structure, and an 
 Only `agent-workflow.el` is loaded with Emacs. These functions are autoloaded from it, so calling one loads the rest:
 `agent-workflow-project`, `agent-workflow-workflows`, `agent-workflow-flows`, `agent-workflow-jobs-components`,
 `agent-workflow-runs-of`, `agent-workflow-run-of`, `agent-workflow-start-run`, `agent-workflow-start-workflow-run`,
-`agent-workflow-start-task-run`, `agent-workflow-tracker-wait`, `agent-workflow-pane` and
-`agent-workflow-agent-context`, and every command. `agent-workflow-skill-context` and `agent-workflow-trackers` are in
+`agent-workflow-start-task-run`, `agent-workflow-merge-branch`, `agent-workflow-merge-stop`,
+`agent-workflow-tracker-wait`, `agent-workflow-pane` and `agent-workflow-agent-context`, and every command.
+`agent-workflow-skill-context` and `agent-workflow-trackers` are in
 `agent-workflow.el` itself. For the others, `(require 'agent-workflow-parts)` first.
 
 ## Projects, workflows, agents
@@ -208,6 +209,58 @@ deeper one are in the group around it, without its arrows.
    (:name "leaks.fix" :group "leaks" :status running :needs ("leaks.audit"))
    (:name "github.check" :group "github"))
  '((:name "leaks") (:name "github" :needs ("leaks"))))
+```
+
+## Merging a branch
+
+`uses: merge` merges a run's branch ([step by step](running.md#steps-that-arent-an-agents)). Your code can merge any
+branch the same way, with no run, in a project without a `.agent-workflow/` too.
+
+| Function | What it does |
+|---|---|
+| `(agent-workflow-merge-branch PROJECT BRANCH CALLBACK &key suite name message go environment log timeout)` | Merges BRANCH into PROJECT's main branch, never pushing: tried in a worktree of its own, its suite run there, then the main branch moved forward to it. Returns the merge at once, and calls CALLBACK later, once, with its result. |
+| `(agent-workflow-merge-stop MERGE)` | Stops MERGE, one `agent-workflow-merge-branch` returned: its result is `stopped`. Returns nil if it's too late: it's over, or the main branch is moving to it. |
+
+| Key | What it is |
+|---|---|
+| `:suite` | A script's text, run on the merge with bash. A line that names a file of `.agent-workflow/` runs your checkout's copy. Default: none. |
+| `:name` | Its worktree's name, and its log's (default: BRANCH). |
+| `:message` | Its commit's message (default: `Merge BRANCH (NAME)`, or `Merge BRANCH` without a name). |
+| `:go` | Non-nil: the user agreed to BRANCH changing `.agent-workflow/`. |
+| `:environment` | Variables for the suite, `("NAME=VALUE"...)`, beside `BRANCH`, `MAIN` (your checkout), `MAIN_BRANCH` and `WORKTREE` (where it runs). |
+| `:log` | The file its suite's output goes to (default: `.agent-shell/agent-workflow/merges/NAME.log`). |
+| `:timeout` | The seconds its suite may take (default: `agent-workflow-script-timeout`). |
+
+The result is a plist: `:branch`, `:into` (the main branch, nil if it wasn't known yet) and `:result`, with what goes
+with it:
+
+| `:result` | With | Is |
+|---|---|---|
+| `merged` | `:commit` | Merged: the main branch is at `:commit`. |
+| `nothing` | | The main branch has it already. |
+| `conflict` | `:files` | It conflicts in these. |
+| `suite-failed` | `:status`, `:log`, `:output` | Its suite's exit status, or `timeout`. |
+| `waiting` | `:why`, `:files` | Your changes to these files are in the way. With no `:files`, the main branch is checked out in another worktree. |
+| `needs-go` | `:files` | It changes these files of `.agent-workflow/`, which run the workflows. |
+| `stopped` | `:why` | You stopped it. |
+| `broken` | `:why` | Something else went wrong: no such branch, a hook of git's refused it. |
+
+- **Each result ends the merge.** Its worktree is gone, and your checkout is as it was, unless it's `merged`. After
+  `waiting` or `needs-go`, call it again once the files are out of the way, or with `:go t`.
+- **It's safe to call again**, also after Emacs stopped in the middle: what was left is removed, and it starts over, or
+  answers `nothing` if it had merged.
+- **One at a time in a project.** The next begins once the one before is over, a run's merges too.
+- **It closes no issue and deletes no branch**: that's yours to do.
+
+```elisp
+(agent-workflow-merge-branch
+ (agent-workflow-project) "fix/lexer"
+ (lambda (result)
+   (pcase (plist-get result :result)
+     ('merged (message "Merged as %s" (plist-get result :commit)))
+     ('conflict (message "Conflicts in %s" (string-join (plist-get result :files) ", ")))
+     (other (message "Not merged: %s %s" other (or (plist-get result :why) "")))))
+ :suite "make test")
 ```
 
 ## Trackers

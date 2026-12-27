@@ -66,6 +66,8 @@
 (require 'agent-workflow-queue)
 (require 'agent-workflow-where)
 
+(declare-function agent-workflow--stop-process "agent-workflow-steps" (run job))
+
 (defvar agent-workflow-needs-you-functions)
 
 
@@ -311,10 +313,7 @@ instead (budget, closed...), said so, once."
     (when-let* ((agent (plist-get state :agent)))
       (agent-workflow--job-set run job :session (or (agent-workflow-agent-session agent) (plist-get state :session)))
       (agent-workflow-stop-agent agent))
-    (when-let* ((process (plist-get state :process)))
-      (when (process-live-p process)
-        (process-put process 'agent-workflow-stopped t)
-        (delete-process process)))
+    (agent-workflow--stop-process run job)
     ;; Its step waiting for an agent: it waits for you now, not for one;
     ;; a fix under way (a failed step's, a merge's conflicts) dropped:
     ;; continued, its step runs afresh, once (skipped, it's skipped).
@@ -333,10 +332,7 @@ instead (budget, closed...), said so, once."
   (dolist (job (agent-workflow-run-jobs run))
     (let ((state (cdr job)))
       (when-let* ((agent (plist-get state :agent))) (agent-workflow-stop-agent agent))
-      (when-let* ((process (plist-get state :process)))
-        (when (process-live-p process)
-          (process-put process 'agent-workflow-stopped t)
-          (delete-process process)))
+      (agent-workflow--stop-process run (car job))
       (when (plist-get state :snapshot)
         (agent-workflow-snapshot-remove (agent-workflow-run-project run) (agent-workflow-run-issue run) (car job)))
       (agent-workflow--job-set run (car job) :agent nil :process nil :snapshot nil :pool nil))))

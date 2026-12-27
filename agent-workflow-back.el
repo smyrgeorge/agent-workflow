@@ -45,6 +45,7 @@
 (declare-function agent-workflow--cancel "agent-workflow-resume")
 (declare-function agent-workflow--budget-more "agent-workflow-budget")
 (declare-function agent-workflow--fix "agent-workflow-steps")
+(declare-function agent-workflow--stop-process "agent-workflow-steps" (run job))
 
 (declare-function agent-workflow-agent-asking "agent-workflow-answers")
 
@@ -118,10 +119,7 @@ user error if JOB hasn't run, or STEP isn't one."
           (unless (memq (plist-get other-state :status) '(pending skipped))
             (when-let* ((agent (plist-get other-state :agent)))
               (agent-workflow-stop-agent agent))
-            (when-let* ((process (plist-get other-state :process)))
-              (when (process-live-p process)
-                (process-put process 'agent-workflow-stopped t)
-                (delete-process process)))
+            (agent-workflow--stop-process run other)
             (when (plist-get other-state :snapshot)
               (agent-workflow-snapshot-remove project issue other))
             (agent-workflow--job-set run other :status 'pending :agent nil :finished nil :why nil :pool nil
