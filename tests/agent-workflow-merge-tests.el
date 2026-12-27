@@ -156,6 +156,19 @@ environment, its log kept; again: nothing to merge."
                   'timeout))
       (agent-workflow-test-merge--as-it-was main))))
 
+(ert-deftest agent-workflow-merge/its-log-where-it-was-asked ()
+  "A log's relative name is one of the folder the merge was asked from,
+whatever folder Emacs is in as its suite runs."
+  (agent-workflow-test-merge "log"
+    (let ((from (file-name-directory (agent-workflow-test-tmp-file "merge-log/x")))
+          (result nil))
+      (let ((default-directory from))
+        (agent-workflow-merge-branch project "feat/x" (lambda (ended) (setq result ended))
+                                     :suite "exit 1" :log "suite.log"))
+      (should (agent-workflow-test-merge--wait (lambda () result)))
+      (should (equal (plist-get result :log) (expand-file-name "suite.log" from)))
+      (should (file-exists-p (expand-file-name "suite.log" from))))))
+
 (ert-deftest agent-workflow-merge/waiting-on-your-changes ()
   "A file it changes changed by you, or one it adds there untracked: it
 waits, naming them, yours as they were; called again without them, merged."

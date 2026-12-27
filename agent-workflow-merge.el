@@ -119,19 +119,24 @@ output goes to LOG, a file, and it's stopped after TIMEOUT seconds
    :project project :branch branch :name name :suite suite :message message :go go
    :timeout (or timeout agent-workflow-script-timeout)
    :callback callback
-   :place (lambda (merging)
-            (let ((directory (expand-file-name (concat agent-workflow-local-directory "/merges/")
-                                               (agent-workflow--merging-project merging))))
-              (list :directory directory
-                    :log (or (and log (expand-file-name log))
-                             (expand-file-name (concat (agent-workflow--merging-name merging) ".log") directory))
-                    :environment
-                    (append environment
-                            (list (concat "BRANCH=" branch)
-                                  (concat "MAIN=" (directory-file-name (agent-workflow--merging-project merging)))
-                                  (concat "MAIN_BRANCH=" (agent-workflow--merging-main merging))
-                                  (concat "WORKTREE="
-                                          (directory-file-name (agent-workflow--merge-directory merging))))))))))
+   :place (agent-workflow--merge-place branch environment (and log (expand-file-name log)))))
+
+(defun agent-workflow--merge-place (branch environment log)
+  "Where BRANCH's suite writes, and its environment: a merging's place.
+ENVIRONMENT and LOG are what the caller gave, or nil."
+  (lambda (merging)
+    (let ((directory (expand-file-name (concat agent-workflow-local-directory "/merges/")
+                                       (agent-workflow--merging-project merging))))
+      (list :directory directory
+            :log (or log
+                     (expand-file-name (concat (agent-workflow--merging-name merging) ".log") directory))
+            :environment
+            (append environment
+                    (list (concat "BRANCH=" branch)
+                          (concat "MAIN=" (directory-file-name (agent-workflow--merging-project merging)))
+                          (concat "MAIN_BRANCH=" (agent-workflow--merging-main merging))
+                          (concat "WORKTREE="
+                                  (directory-file-name (agent-workflow--merge-directory merging)))))))))
 
 (defun agent-workflow-merge-stop (merging)
   "Stop MERGING, a merge `agent-workflow-merge-branch' returned.
