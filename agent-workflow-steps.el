@@ -323,7 +323,7 @@ output."
                         ;; agent a message, which agent-shell can't from
                         ;; inside one.
                         (run-at-time 0 nil on-exit status output))))))
-      ;; It can't start (its interpreter missing, its folder gone): its step
+      ;; Never started (its interpreter missing, its folder gone): its step
       ;; broke, as one that returned other than 0, 1, 3 (never left running).
       (error
        (agent-workflow--journal run "script-ended" :job job :step index :exit "can't start"
