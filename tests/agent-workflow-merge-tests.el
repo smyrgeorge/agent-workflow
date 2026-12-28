@@ -33,6 +33,13 @@ Your checkout back on main after."
   (agent-workflow-test-merge--commit file text)
   (agent-workflow-test-merge--git "checkout" "-q" "main"))
 
+(defun agent-workflow-test-merge--hook (name script)
+  "Git's hook NAME of `default-directory', a repository: SCRIPT, sh's.
+Its worktrees run it too, each in its own folder."
+  (make-directory ".git/hooks" t)
+  (write-region (concat "#!/bin/sh\n" script "\n") nil (concat ".git/hooks/" name) nil 'silent)
+  (set-file-modes (concat ".git/hooks/" name) #o755))
+
 (defmacro agent-workflow-test-merge (name &rest body)
   "BODY in a new repository NAME (`project', `default-directory').
 Its branch main has lexer.el; feat/x changes it.  No merge before or after."
@@ -246,7 +253,9 @@ it waits its turn: stopped, nothing changed; too late once it's over."
       (let ((third (agent-workflow-test-merge--start "feat/x")))
         (should (agent-workflow-merge-stop (car third)))
         (should (eq (plist-get (agent-workflow-test-merge--result third) :result) 'stopped)))
-      ;; While git makes its worktree.
+      ;; While git makes its worktree, held there by a hook: git alone can be
+      ;; done between two looks.
+      (agent-workflow-test-merge--hook "post-checkout" "test -d .git || sleep 10")
       (let ((fourth (agent-workflow-test-merge--start "feat/x")))
         (should (agent-workflow-test-merge--wait (lambda () (agent-workflow--merging-process (car fourth)))))
         (should (agent-workflow-merge-stop (car fourth)))
@@ -261,9 +270,7 @@ why; the callback's own error keeps no merge after it from starting."
           (result (agent-workflow-test-merge--result (agent-workflow-test-merge--start "feat/none"))))
       (should (eq (plist-get result :result) 'broken))
       (should (string-prefix-p "no branch feat/none in " (plist-get result :why)))
-      (make-directory ".git/hooks" t)
-      (write-region "#!/bin/sh\necho not today >&2\nexit 1\n" nil ".git/hooks/commit-msg" nil 'silent)
-      (set-file-modes ".git/hooks/commit-msg" #o755)
+      (agent-workflow-test-merge--hook "commit-msg" "echo not today >&2\nexit 1")
       (agent-workflow-merge-branch project "feat/x" (lambda (_) (error "Mine")))
       (setq result (agent-workflow-test-merge--result (agent-workflow-test-merge--start "feat/x")))
       (should (eq (plist-get result :result) 'broken))
@@ -352,19 +359,19 @@ on the main branch it left; one in another project waits for neither."
   "Your checkout being moved to the merge: not stopped any more, and Emacs
 quitting waits for it."
   (agent-workflow-test-merge "quits"
-    ;; As it lands, git slow: held by a hook once it has moved.
-    (make-directory ".git/hooks" t)
-    (write-region "#!/bin/sh\nsleep 1\necho > .git/landed\n" nil ".git/hooks/post-merge" nil 'silent)
+    ;; Held by a hook once your checkout has moved, until .git/go is there (10 s
+    ;; at most): git alone can be done between two looks.  Not in the merge it
+    ;; tries, whose .git is a file.
+    (agent-workflow-test-merge--hook
+     "post-merge"
+     "test -d .git || exit 0\nn=0\nwhile [ ! -e .git/go ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done")
     (let* ((started (agent-workflow-test-merge--start "feat/x"))
            (merging (car started)))
-      (should (agent-workflow-test-merge--wait
-               (lambda ()
-                 ;; Not in the merge it tries: only your checkout's.
-                 (set-file-modes ".git/hooks/post-merge"
-                                 (if (eq (agent-workflow--merging-state merging) 'landing) #o755 #o644))
-                 (eq (agent-workflow--merging-state merging) 'landing))))
+      (should (agent-workflow-test-merge--wait (lambda () (eq (agent-workflow--merging-state merging) 'landing))))
       (should-not (agent-workflow-merge-stop merging))
       (should (memq #'agent-workflow--merge-kill-emacs-h kill-emacs-hook))
+      (should (agent-workflow--merging-process merging))
+      (run-at-time 0.3 nil #'write-region "" nil (expand-file-name ".git/go") nil 'silent)
       (agent-workflow--merge-kill-emacs-h)
       (should-not (agent-workflow--merging-process merging))
       (should (eq (plist-get (agent-workflow-test-merge--result started) :result) 'merged)))))
