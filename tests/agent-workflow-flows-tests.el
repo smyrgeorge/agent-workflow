@@ -5,9 +5,9 @@
 ;; agent-workflow-flows.el: a folder's flows read (tests/flows/, those of a
 ;; crew: its jobs roles' steps, its outcomes going on, back, forward or to
 ;; another flow), the workflows they name the project's; their problems, at
-;; their file and line; the steps that code does (a merge, a command); what
-;; only a flow has refused in a workflow; a flow asked to run refused, saying
-;; what it is.
+;; their file and line; the steps that code does (a merge, a command), and the
+;; repositories they hold; what only a flow has refused in a workflow; a flow
+;; asked to run refused, saying what it is.
 
 ;;; Code:
 
@@ -160,11 +160,11 @@ jobs:
              ("    role: builder\n    outcomes: end\n"
               (5 "outcomes: each an outcome, then what it does (continue, rerun JOB, goto JOB, flow NAME, flow NAME JOB, or end)"))
              ("    role: builder\n    approve: true\n"
-              (5 "approve: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts: and with:"))
+              (5 "approve: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with: and holds:"))
              ("    role: builder\n    if: (always)\n"
-              (5 "if: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts: and with:"))
+              (5 "if: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with: and holds:"))
              ("    role: builder\n    steps:\n      - run: x\n"
-              (5 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts: and with:"))
+              (5 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with: and holds:"))
              ("    role: builder\n    parts:\n      suite: \"make test\"\n      merge: \"git \\\\(merge\"\n"
               (7 "part merge: git \\(merge: not a regexp: Unmatched ( or \\("))
              ("    role: builder\n    parts:\n      suite: \"x*\"\n" (6 "part suite: x*: it matches any command"))
@@ -214,7 +214,7 @@ jobs:
     (should (equal said '((warning 1 "unknown key budget: ignored (name, description, jobs)")
                           (warning 1 "no description: say which issues it's for (description: ...)")
                           (warning 3 "done: continue: several jobs need x (y, z): say which (goto JOB)")
-                          (warning 5 "unknown key colour: ignored (role, workflow, uses, run, with, needs, outcomes, parts)"))))))
+                          (warning 5 "unknown key colour: ignored (role, workflow, uses, run, with, holds, needs, outcomes, parts)"))))))
 
 (ert-deftest agent-workflow-flows/another-s-errors-its-own ()
   "A flow that isn't YAML, and a workflow with errors, are said once where
@@ -330,7 +330,7 @@ and leaves the flow out."
              ("    run: make\n    parts:\n      suite: make\n"
               (9 "parts: only of an agent's step (role: NAME): its commands say them"))
              ("    run: make\n    steps:\n      - run: x\n"
-              (9 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts: and with:"))
+              (9 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with: and holds:"))
              ("    run: make\n    outcomes:\n      done: flow a x\n"
               (10 "done: flow a x: a's x is a step that code does: no issue starts there"))))
     (pcase-let ((`(,flow . ,said) (agent-workflow-test-flows--said
@@ -355,6 +355,82 @@ each is an error, and the flow is left out; its other flows read as ever."
                      (cl-loop for (line job key) in '((13 "publish" "run") (19 "merge" "uses"))
                               collect (list 'error line (format "job %s: %s: a step that code does: the package that reads this flow (agent-workspace, say) is too old to follow it; update it"
                                                                 job key))))))))
+
+;; ====== WHAT A STEP HOLDS ======
+
+(defun agent-workflow-test-flows--holding (keys &rest options)
+  "The flow a, its job x after build, KEYS its other lines: (JOB . PROBLEMS).
+JOB is x as read, nil if its flow is left out; PROBLEMS (LEVEL LINE
+\"what\") each.  OPTIONS: `agent-workflow-flows'' own."
+  (pcase-let ((`(,flows . ,problems)
+               (apply #'agent-workflow-flows
+                      (agent-workflow-test-flows--write
+                       (agent-workflow-test-flows--project "holds") "a.yml"
+                       (concat "description: a\njobs:\n  build:\n    role: builder\n  x:\n    needs: build\n" keys))
+                      :code-steps t options)))
+    (cons (cdr (assoc "x" (plist-get (cdr (assoc "a" flows)) :jobs)))
+          (mapcar (lambda (problem) (list (nth 0 problem) (nth 3 problem) (nth 4 problem))) problems))))
+
+(ert-deftest agent-workflow-flows/holds ()
+  "The repositories a merge or a command holds, however they're written, each
+once; a job without holds: has no :holds."
+  (dolist (does '("    uses: merge\n" "    run: make\n"))
+    (pcase-dolist (`(,holds . ,names)
+                   '(("    holds: [project, lib]\n" "project" "lib")
+                     ("    holds:\n      - lib\n      - project\n" "lib" "project")
+                     ("    holds: lib\n" "lib")
+                     ("    holds: project\n" "project")
+                     ("    holds: [lib, My_lib.el, lib]\n" "lib" "My_lib.el")))
+      (ert-info ((concat does holds) :prefix "job x: ")
+        (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding
+                                      (concat does holds) :repositories '("lib" "My_lib.el"))))
+          (should-not said)
+          (should (equal (plist-get job :holds) names)))))
+    (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding does :repositories '("lib"))))
+      (should-not said)
+      (should job)
+      (should-not (plist-member job :holds)))))
+
+(ert-deftest agent-workflow-flows/holds-one-there-is ()
+  "Told the repositories there are, another is an error at its line, that
+lists them, project always one; not told, none is checked."
+  (let ((listed "    run: make\n    holds:\n      - project\n      - lib\n      - other\n"))
+    (should (equal (agent-workflow-test-flows--holding listed :repositories '("lib" "ui"))
+                   '(nil (error 11 "job x: holds other: no such repository (project, lib, ui)"))))
+    (should (equal (agent-workflow-test-flows--holding "    uses: merge\n    holds: [project, other]\n" :repositories nil)
+                   '(nil (error 8 "job x: holds other: no such repository (project)"))))
+    (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding listed)))
+      (should-not said)
+      (should (equal (plist-get job :holds) '("project" "lib" "other"))))))
+
+(ert-deftest agent-workflow-flows/holds-wrong ()
+  "Each mistake in holds: is an error at its line, and leaves the flow out,
+whether the repositories are known or not."
+  (dolist (case
+           '(("    role: builder\n    holds: project\n"
+              (8 "holds: only of a step that code does (uses: merge, run: COMMAND)"))
+             ("    role: user\n    holds: [project]\n"
+              (8 "holds: only of a step that code does (uses: merge, run: COMMAND)"))
+             ("    workflow: review\n    holds: project\n"
+              (8 "holds: only of a step that code does (uses: merge, run: COMMAND)"))
+             ("    run: make\n    holds: []\n"
+              (8 "job x: holds: empty: project, or a repository's name, or a list of them"))
+             ("    run: make\n    holds:\n"
+              (8 "job x: holds: empty: project, or a repository's name, or a list of them"))
+             ("    uses: merge\n    holds: 3\n"
+              (8 "job x: holds 3: project, or a repository's name (its folder's, no path)"))
+             ("    uses: merge\n    holds: ''\n"
+              (8 "job x: holds : project, or a repository's name (its folder's, no path)"))
+             ("    run: make\n    holds:\n      - project\n      - ~/dev/lib\n"
+              (10 "job x: holds ~/dev/lib: project, or a repository's name (its folder's, no path)"))
+             ("    run: make\n    holds:\n      - project\n      - true\n"
+              (10 "job x: holds true: project, or a repository's name (its folder's, no path)"))
+             ("    run: make\n    holds:\n      lib: project\n"
+              (8 "job x: holds (\"lib\" . \"project\"): project, or a repository's name (its folder's, no path)"))))
+    (dolist (options '(nil (:repositories ("lib"))))
+      (ert-info ((car case) :prefix "job x: ")
+        (should (equal (apply #'agent-workflow-test-flows--holding (car case) options)
+                       (list nil (cons 'error (cadr case)))))))))
 
 ;; ====== NOT A WORKFLOW ======
 

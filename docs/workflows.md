@@ -609,7 +609,7 @@ jobs:
 ```
 
 A flow has a `name`, a `description` (which issues it's for) and its `jobs`. A job takes `needs`, `outcomes`, `parts`,
-and exactly one of these:
+`holds`, and exactly one of these:
 
 | Key | Whose step it is |
 |---|---|
@@ -650,6 +650,7 @@ jobs:
   publish:
     needs: review
     run: scripts/publish.sh
+    holds: [project, lib]
     outcomes:
       done: continue
       failed: rerun build
@@ -671,6 +672,7 @@ jobs:
 - **Its outcomes** are `done` and `failed`, no others. A command that exits 0 is `done`, and 1 is `failed`: the work is
   wrong. Any other exit status means that it broke, which is no outcome.
 - **An outcome left out:** `done` continues, and `failed` goes to the user.
+- **`holds`** names the repositories the step works on ([below](#the-repositories-a-step-holds)).
 - **It needs a job before it:** no issue starts at such a step, so no other flow's outcome may lead to one.
 
 Agent workflow only reads and checks these steps. Whoever follows the flow does them, and has to know them: it says so
@@ -678,6 +680,24 @@ as it reads the flows ([`:code-steps`](lisp.md#flows)). An agent-workspace from 
 is an error there that says to update it, and the flow is left out. An agent-workflow from before them refuses `uses`
 and `run` as keys that a flow doesn't take. Update the two packages together: both are still at version 0.1.0, so the
 number doesn't tell.
+
+### The repositories a step holds
+
+`holds` says which repositories a merge or a script works on, so that whoever follows the flow can run steps on
+different repositories at the same time:
+
+```yaml
+publish:
+  needs: review
+  run: scripts/publish.sh
+  holds: [project, lib]
+```
+
+- It's a list of names, inline or one on each line, or a single name.
+- `project` is the project's own repository. Any other name is the name of a repository's folder: `lib` for `~/dev/lib`.
+- Whoever reads the flows says which repositories there are ([`:repositories`](lisp.md#flows)). Another name is then an
+  error. If it doesn't say, names aren't checked.
+- Without `holds`, the flow doesn't say what the step works on. What that means is up to whoever follows the flow.
 
 ### What's inside a step
 
@@ -697,6 +717,7 @@ Before its first part, the step has only its own name.
   doesn't have, or with errors.
 - `uses` other than `merge`; a key of `with` other than `suite`; `with` without `uses`; a command that's empty, or has
   several lines; an outcome of such a step other than `done` and `failed`; such a step that needs no job.
+- `holds` of a step that code doesn't do; an empty one; an item that isn't a name; a repository there isn't.
 - `approve`, `if`, `steps`, or another key of a workflow's jobs and steps.
 - An outcome that isn't one above; one naming no job or no flow; a `rerun` of a job that isn't before it, a `goto` of
   one that isn't after it.
