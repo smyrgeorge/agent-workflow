@@ -46,7 +46,6 @@
 
 (defvar agent-ui-display-function)
 
-(defvar agent-shell--state)
 
 
 ;; ====== WHAT EACH JOB RUNS, LIVE ======

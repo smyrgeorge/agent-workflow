@@ -95,7 +95,6 @@
 (declare-function agent-workflow--pane-boxes-tick "agent-workflow-pane-boxes" ())
 (declare-function agent-workflow--pane-boxes-of "agent-workflow-pane-boxes" (run))
 (declare-function agent-workflow--pane-box-id "agent-workflow-pane-boxes" (job))
-(declare-function agent-workflow--pane-asks-now "agent-workflow-pane-answer" (pane))
 (declare-function agent-ui-canvas-asks-p "agent-ui-ask" (canvas))
 
 (declare-function agent-workflow--pane-after-jobs "agent-workflow-pane-boxes")
@@ -106,12 +105,6 @@
 
 (defvar agent-ui-answer-function)
 (defvar agent-ui-display-function)
-(declare-function agent-shell-jump-to-latest-permission-button-row "agent-shell")
-(declare-function agent-shell-elicitation-jump-to-latest-form "agent-shell-elicitation")
-(declare-function agent-shell-elicitation--get "agent-shell-elicitation")
-(declare-function agent-shell-elicitation--set-values "agent-shell-elicitation")
-(declare-function agent-shell-elicitation--submit "agent-shell-elicitation")
-(defvar agent-shell--state)
 
 (defvar-local agent-workflow--pane-run nil "In a run's pane: the run.")
 
@@ -508,10 +501,6 @@ end.  One of `agent-workflow--journal-handlers'."
 (defconst agent-workflow--pane-log-errors
   '("cancelled" "failed" "budget-used-up" "interrupted" "branch-moved")
   "The events a run's pane's Log says as errors.")
-
-(defconst agent-workflow--pane-log-warnings
-  '("waiting" "budget-near" "branch-kept")
-  "The events a run's pane's Log says as warnings.")
 
 (defconst agent-workflow--pane-log-gap (* 5 60)
   "A pause this long or more (seconds) between two lines of a run's Log:

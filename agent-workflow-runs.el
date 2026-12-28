@@ -88,11 +88,6 @@
 (declare-function agent-workflow--agent-asks-over "agent-workflow-answers")
 (declare-function agent-workflow--ask-approval "agent-workflow-answers")
 (declare-function agent-workflow--back "agent-workflow-back")
-(declare-function agent-workflow--budget-more "agent-workflow-budget")
-(declare-function agent-workflow--cancel "agent-workflow-resume")
-(declare-function agent-workflow--continue-job "agent-workflow-resume")
-(declare-function agent-workflow--ensure-restored "agent-workflow-resume")
-(declare-function agent-workflow--fix "agent-workflow-steps")
 (declare-function agent-workflow--job-edits-p "agent-workflow-queue")
 (declare-function agent-workflow--needs-approval-p "agent-workflow-answers")
 (declare-function agent-workflow--no-agent "agent-workflow-queue")
@@ -104,10 +99,7 @@
 (declare-function agent-workflow--tries "agent-workflow-steps")
 (declare-function agent-workflow-run-spent-now "agent-workflow-budget")
 (declare-function agent-workflow-run-ticket "agent-workflow-queue")
-(defvar agent-workflow--paused)
 
-(declare-function agent-shell-insert "agent-shell")
-(declare-function agent-shell--prompt-queue-enqueue "agent-shell-prompt-queue")
 (declare-function shell-maker-busy "shell-maker")
 
 ;; ====== A RUN ======

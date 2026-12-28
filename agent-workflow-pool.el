@@ -69,7 +69,6 @@
 (declare-function agent-shell-subscribe-to "agent-shell")
 (declare-function agent-shell-insert "agent-shell")
 (declare-function agent-shell--prompt-queue-confirm-kill-buffer "agent-shell-prompt-queue")
-(declare-function shell-maker--process "shell-maker")
 (declare-function shell-maker-busy "shell-maker")
 (declare-function agent-shell--prompt-queue-enqueue "agent-shell-prompt-queue")
 (declare-function agent-shell--prompt-input-start "agent-shell-prompt")

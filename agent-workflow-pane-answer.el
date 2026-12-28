@@ -44,7 +44,6 @@
 (require 'agent-workflow-pane)
 
 (declare-function agent-ui-key-id "agent-ui-canvas" (key))
-(declare-function agent-ui-key-section "agent-ui-canvas" (key))
 (declare-function agent-ui-quit "agent-ui-pane" ())
 
 (declare-function agent-shell-jump-to-latest-permission-button-row "agent-shell")
