@@ -9,8 +9,8 @@ script run by `emacsclient`. A run is an `agent-workflow-run` structure, and an 
 Only `agent-workflow.el` is loaded with Emacs. These functions are autoloaded from it, so calling one loads the rest:
 `agent-workflow-project`, `agent-workflow-workflows`, `agent-workflow-flows`, `agent-workflow-jobs-components`,
 `agent-workflow-runs-of`, `agent-workflow-run-of`, `agent-workflow-start-run`, `agent-workflow-start-workflow-run`,
-`agent-workflow-start-task-run`, `agent-workflow-merge-branch`, `agent-workflow-merge-stop`,
-`agent-workflow-tracker-wait`, `agent-workflow-pane` and `agent-workflow-agent-context`, and every command.
+`agent-workflow-start-task-run`, `agent-workflow-merge-branch`, `agent-workflow-merge-branches`,
+`agent-workflow-merge-stop`, `agent-workflow-tracker-wait`, `agent-workflow-pane` and `agent-workflow-agent-context`, and every command.
 `agent-workflow-skill-context` and `agent-workflow-trackers` are in
 `agent-workflow.el` itself. For the others, `(require 'agent-workflow-parts)` first.
 
@@ -221,7 +221,8 @@ branch the same way, with no run, in a project without a `.agent-workflow/` too.
 | Function | What it does |
 |---|---|
 | `(agent-workflow-merge-branch PROJECT BRANCH CALLBACK &key suite name message go environment log timeout)` | Merges BRANCH into PROJECT's main branch, never pushing: tried in a worktree of its own, its suite run there, then the main branch moved forward to it. Returns the merge at once, and calls CALLBACK later, once, with its result. |
-| `(agent-workflow-merge-stop MERGE)` | Stops MERGE, one `agent-workflow-merge-branch` returned: its result is `stopped`. Returns nil if it's too late: it's over, or the main branch is moving to it. |
+| `(agent-workflow-merge-branches MERGES CALLBACK)` | Merges several repositories' branches as one, all or none ([below](#several-repositories-as-one)). |
+| `(agent-workflow-merge-stop MERGE)` | Stops MERGE, one that `agent-workflow-merge-branch` or `agent-workflow-merge-branches` returned: its result is `stopped`. Returns nil if it's too late: it's over, or the main branch (the first of several) is moving to it. |
 
 | Key | What it is |
 |---|---|
@@ -266,6 +267,50 @@ with it:
 ```
 
 ## Trackers
+### Several repositories as one
+
+`agent-workflow-merge-branches` merges a branch in each of several repositories: all of them, or none. MERGES is a list
+of plists: a repository's folder (`:project`), its `:branch`, and any key above, its own `:suite` for one.
+
+```elisp
+(agent-workflow-merge-branches
+ '((:project "~/dev/lib/" :branch "fix/lexer" :suite "make test")
+   (:project "~/dev/app/" :branch "fix/lexer"))
+ (lambda (result)
+   (dolist (merge (plist-get result :merges))
+     (message "%s: %s" (plist-get merge :project) (plist-get merge :result)))))
+```
+
+1. It begins once it's the next merge in every one of its repositories.
+2. Each is tried in a worktree of its own, its suite run there, side by side.
+3. One that can't be merged stops the others, and none lands.
+4. Once all pass, each is looked at before any lands. A file of yours in the way of one: none lands. A main branch that
+   moved: that merge is tried and tested again first.
+5. They land one after another, in the order given.
+
+It calls CALLBACK later, once. `:merges` has each repository's own result, in the order given: its `:project`, and what
+`agent-workflow-merge-branch` would give. `:result` is the whole's:
+
+| `:result` | With | Is |
+|---|---|---|
+| `merged` | | Every branch is in its main branch now. |
+| `nothing` | | Every one was already. |
+| `partly` | `:project` | Some landed, then this repository's couldn't. |
+| `stopped` | `:why` | You stopped it: none landed. |
+| `conflict`, `suite-failed`, `waiting`, `needs-go`, `broken` | `:project`, and what goes with it above | This repository's merge kept them all from landing. |
+
+A repository's own result may be two more, each with its `:why`:
+
+| `:result` | Is |
+|---|---|
+| `held` | It didn't land, because another couldn't. |
+| `moved` | Its main branch moved after another landed. |
+
+- **`partly` is rare, but can happen.** Git can't move the branches of several repositories at once, so something may
+  change between two of them. What landed stays, and those after the one that couldn't don't land. Call it again: those
+  that landed answer `nothing`, and the rest merge.
+- **A repository twice in MERGES is an error**, as is a key there isn't, signalled at once.
+
 
 A project's issues come from its tracker, the first of `agent-workflow-trackers` whose `:detect` says it tracks them
 ([Issue trackers](trackers.md)). These ask it:

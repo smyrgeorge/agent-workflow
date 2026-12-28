@@ -5,7 +5,9 @@
 ;; agent-workflow-merge.el: `agent-workflow-merge-branch' in a repository of
 ;; its own, no .agent-workflow/ in it, no run: each of its results, the main
 ;; branch moving meanwhile, one after another, called again after it was cut
-;; off.  The uses: merge step's are the steps' tests.
+;; off.  `agent-workflow-merge-branches' in two repositories, one in the
+;; other: both merged or neither, or what landed said.  The uses: merge
+;; step's are the steps' tests.
 
 ;;; Code:
 
@@ -366,6 +368,305 @@ quitting waits for it."
       (agent-workflow--merge-kill-emacs-h)
       (should-not (agent-workflow--merging-process merging))
       (should (eq (plist-get (agent-workflow-test-merge--result started) :result) 'merged)))))
+
+;; ====== SEVERAL REPOSITORIES' AS ONE ======
+
+(defmacro agent-workflow-test-merges (name &rest body)
+  "BODY with two repositories, `lib' in `project', each as NAME's
+\(`agent-workflow-test-merge').  Both have a main branch and feat/x."
+  (declare (indent 1))
+  `(agent-workflow-test-merge ,name
+     (let ((outer project))
+       (agent-workflow-test-merge (concat ,name "/lib")
+         (let* ((lib project)
+                (project outer)
+                (default-directory project))
+           ,@body)))))
+
+(defun agent-workflow-test-merges--start (&rest merges)
+  "MERGES (a folder, then its keys) of feat/x started as one: (MERGE . RESULTS).
+As `agent-workflow-test-merge--start' gives them."
+  (let* ((results nil)
+         (merge (agent-workflow-merge-branches
+                 (mapcar (lambda (merge) (append (list :project (car merge)) (cdr merge) (list :branch "feat/x"))) merges)
+                 (lambda (result) (push result results)))))
+    (should-not results)
+    (cons merge (lambda () results))))
+
+(defun agent-workflow-test-merges--result (started &rest folders)
+  "The one result of STARTED, waited for; nothing of it left in FOLDERS."
+  (should (agent-workflow-test-merge--wait (cdr started)))
+  (agent-workflow-test-timers-run)
+  (should (length= (funcall (cdr started)) 1))
+  (dolist (default-directory folders)
+    (agent-workflow-test-merge--nothing-left))
+  (car (funcall (cdr started))))
+
+(defun agent-workflow-test-merges--each (result)
+  "What became of each repository in RESULT, in order."
+  (mapcar (lambda (merge) (plist-get merge :result)) (plist-get result :merges)))
+
+(defun agent-workflow-test-merges--main (folder)
+  "The commit FOLDER's main branch is at."
+  (let ((default-directory folder)) (agent-workflow-test-merge--git "rev-parse" "main")))
+
+(defun agent-workflow-test-merges--suite-runs (started)
+  "Wait for a suite of each of STARTED's merges to run."
+  (dolist (member (agent-workflow--merging-group-members (car started)))
+    (agent-workflow-test-merge--suite-runs (list member))))
+
+(defun agent-workflow-test-merges--hook (folder script)
+  "SCRIPT run in FOLDER once a merge lands in its checkout, not as it's tried."
+  (let ((hook (expand-file-name ".git/hooks/post-merge" folder)))
+    (make-directory (file-name-directory hook) t)
+    ;; Git's own variables would have a git of SCRIPT's in FOLDER.
+    (write-region (format "#!/bin/sh\n[ \"$(pwd -P)\" = %s ] || exit 0\nunset $(git rev-parse --local-env-vars)\n%s\n"
+                          (shell-quote-argument (directory-file-name folder)) script)
+                  nil hook nil 'silent)
+    (set-file-modes hook #o755)))
+
+(ert-deftest agent-workflow-merge/several-merged ()
+  "Two repositories' branches merged as one, one repository in the other:
+each its own suite, in its own merge; again: nothing to merge."
+  (agent-workflow-test-merges "several"
+    (let* ((there "test \"$PWD\" = \"$WORKTREE\" && test \"$(cat lexer.el)\" = two && test \"$MAIN\" = ")
+           (result (agent-workflow-test-merges--result
+                    (agent-workflow-test-merges--start
+                     (list lib :suite (concat there (shell-quote-argument (directory-file-name lib))))
+                     (list project :suite (concat there (shell-quote-argument (directory-file-name project))) :name "demo-1"))
+                    project lib)))
+      (should (eq (plist-get result :result) 'merged))
+      (should (equal (plist-get result :merges)
+                     (cl-loop for folder in (list lib project)
+                              collect (list :project folder :result 'merged
+                                            :commit (agent-workflow-test-merges--main folder)
+                                            :branch "feat/x" :into "main"))))
+      (dolist (default-directory (list lib project))
+        (should (equal (agent-workflow-test-merge--git "show" "main:lexer.el") "two"))
+        (should (equal (with-temp-buffer (insert-file-contents "lexer.el") (buffer-string)) "two\n")))
+      (should (equal (agent-workflow-test-merge--git "log" "-1" "--format=%s") "Merge feat/x (demo-1)"))
+      (setq result (agent-workflow-test-merges--result
+                    (agent-workflow-test-merges--start (list lib) (list project)) project lib))
+      (should (eq (plist-get result :result) 'nothing))
+      (should (equal (agent-workflow-test-merges--each result) '(nothing nothing))))))
+
+(ert-deftest agent-workflow-merge/several-one-cannot ()
+  "The second conflicts, fails its suite, needs a go or has no such branch:
+neither main branch moves, the first's suite stopped, the result the
+second's."
+  (agent-workflow-test-merges "cannot"
+    (let ((default-directory lib))
+      (agent-workflow-test-merge--branch "feat/conflict" "new.el" "theirs\n")
+      (agent-workflow-test-merge--branch "feat/go" ".agent-workflow/a.sh" "a\n")
+      (agent-workflow-test-merge--commit "new.el" "yours\n"))
+    (let ((mains (mapcar #'agent-workflow-test-merges--main (list project lib))))
+      (pcase-dolist (`(,keys . ,said) '(((:branch "feat/conflict") :result conflict :files ("new.el"))
+                                        ((:suite "echo broken; exit 7") :result suite-failed :status 7 :output "broken\n")
+                                        ((:branch "feat/go") :result needs-go :files (".agent-workflow/a.sh"))
+                                        ((:branch "feat/none") :result broken)))
+        (ert-info ((format "%S" keys))
+          (let ((result (agent-workflow-test-merges--result
+                         (agent-workflow-test-merges--start (list project :suite "exec sleep 60") (cons lib keys))
+                         project lib)))
+            (should (equal (plist-get result :project) lib))
+            (cl-loop for (key value) on said by #'cddr
+                     do (should (equal (plist-get result key) value)))
+            (should (equal (agent-workflow-test-merges--each result) (list 'held (plist-get said :result))))
+            (should (equal (plist-get (car (plist-get result :merges)) :why)
+                           (format "%s couldn't be merged" (abbreviate-file-name (directory-file-name lib)))))
+            (should (equal (mapcar #'agent-workflow-test-merges--main (list project lib)) mains))))))))
+
+(ert-deftest agent-workflow-merge/several-one-passed-first ()
+  "The first passed, and waits, as the second's suite fails: it doesn't land."
+  (agent-workflow-test-merges "passed"
+    (let* ((mains (mapcar #'agent-workflow-test-merges--main (list project lib)))
+           (go (agent-workflow-test-tmp-file "merge/passed-go"))
+           (started (agent-workflow-test-merges--start
+                     (list project)
+                     (list lib :suite (format "while [ ! -f %s ]; do sleep 0.05; done; exit 1" (shell-quote-argument go)))))
+           (first (car (agent-workflow--merging-group-members (car started)))))
+      (should (agent-workflow-test-merge--wait (lambda () (eq (agent-workflow--merging-state first) 'ready))))
+      (write-region "" nil go nil 'silent)
+      (let ((result (agent-workflow-test-merges--result started project lib)))
+        (should (eq (plist-get result :result) 'suite-failed))
+        (should (equal (agent-workflow-test-merges--each result) '(held suite-failed))))
+      (should (equal (mapcar #'agent-workflow-test-merges--main (list project lib)) mains)))))
+
+(ert-deftest agent-workflow-merge/several-your-changes ()
+  "Your changed file in the way in the second: neither lands, yours is as
+it was.  In both: both say so.  Out of the way, they merge."
+  (agent-workflow-test-merges "changes"
+    (let ((mains (mapcar #'agent-workflow-test-merges--main (list project lib))))
+      (pcase-dolist (`(,changed . ,each) `(((,lib) held waiting) ((,project ,lib) waiting waiting)))
+        (dolist (folder changed)
+          (write-region "mine\n" nil (expand-file-name "lexer.el" folder) nil 'silent))
+        (let ((result (agent-workflow-test-merges--result
+                       (agent-workflow-test-merges--start (list project) (list lib)) project lib)))
+          (should (eq (plist-get result :result) 'waiting))
+          (should (equal (plist-get result :project) (car changed)))
+          (should (equal (plist-get result :files) '("lexer.el")))
+          (should (equal (agent-workflow-test-merges--each result) each)))
+        (should (equal (mapcar #'agent-workflow-test-merges--main (list project lib)) mains))
+        (dolist (folder changed)
+          (should (equal (with-temp-buffer (insert-file-contents (expand-file-name "lexer.el" folder)) (buffer-string))
+                         "mine\n"))))
+      (dolist (default-directory (list project lib))
+        (agent-workflow-test-merge--git "checkout" "-q" "lexer.el"))
+      (should (eq (plist-get (agent-workflow-test-merges--result
+                              (agent-workflow-test-merges--start (list project) (list lib)) project lib)
+                             :result)
+                  'merged)))))
+
+(ert-deftest agent-workflow-merge/several-main-moved ()
+  "A main branch moved as the suites ran: its merge is tried and tested
+again before either lands, the other's isn't."
+  (agent-workflow-test-merges "several-moved"
+    (let* ((runs (agent-workflow-test-tmp-file "merge/several-runs"))
+           (go (agent-workflow-test-tmp-file "merge/several-go"))
+           ;; Each run says where the other's main branch is.
+           (suite (lambda (name other)
+                    (format "echo %s $(git -C %s rev-parse main) >> %s\nwhile [ ! -f %s ]; do sleep 0.05; done" name
+                            (shell-quote-argument other) (shell-quote-argument runs) (shell-quote-argument go))))
+           (project-main (agent-workflow-test-merges--main project))
+           (lib-main (agent-workflow-test-merges--main lib))
+           (started (agent-workflow-test-merges--start (list project :suite (funcall suite "project" lib))
+                                                       (list lib :suite (funcall suite "lib" project))))
+           (yours nil))
+      (agent-workflow-test-merges--suite-runs started)
+      (should (agent-workflow-test-merge--wait
+               (lambda () (and (file-exists-p runs)
+                               (with-temp-buffer (insert-file-contents runs) (= (count-lines (point-min) (point-max)) 2))))))
+      (let ((default-directory lib)) (agent-workflow-test-merge--commit "yours.el" "yours\n"))
+      (setq yours (agent-workflow-test-merges--main lib))
+      (write-region "" nil go nil 'silent)
+      (should (eq (plist-get (agent-workflow-test-merges--result started project lib) :result) 'merged))
+      (let ((default-directory lib))
+        (should (equal (agent-workflow-test-merge--git "rev-parse" "main^1") yours)))
+      (let ((lines (with-temp-buffer (insert-file-contents runs) (split-string (buffer-string) "\n" t))))
+        (should (equal (sort (seq-take lines 2) #'string<) (list (concat "lib " project-main) (concat "project " lib-main))))
+        ;; Once more, the first not landed yet.
+        (should (equal (nthcdr 2 lines) (list (concat "lib " project-main))))))))
+
+(ert-deftest agent-workflow-merge/several-partly ()
+  "The second can't land once the first did, a file changed or its main
+branch moved in between: the first stays, the third isn't tried, and the
+result says so.  Again: the rest merge."
+  (dolist (case '(("partly-file" waiting "echo mine > %s/lexer.el")
+                  ("partly-moved" moved "git -C %s commit -q --allow-empty -m Yours")))
+    (ert-info ((car case))
+      (agent-workflow-test-merges (car case)
+        (let ((second project)
+              (lib-main (agent-workflow-test-merges--main lib)))
+          (agent-workflow-test-merge (concat (car case) "-third")
+            (let ((third project)
+                  (third-main (agent-workflow-test-merges--main project)))
+              (agent-workflow-test-merges--hook
+               lib (format (nth 2 case) (shell-quote-argument (directory-file-name second))))
+              (let ((result (agent-workflow-test-merges--result
+                             (agent-workflow-test-merges--start (list lib) (list second) (list third)) lib second third)))
+                (should (eq (plist-get result :result) 'partly))
+                (should (equal (plist-get result :project) second))
+                (should (equal (agent-workflow-test-merges--each result) (list 'merged (nth 1 case) 'held)))
+                (should (plist-get (nth 1 (plist-get result :merges)) :why))
+                (should (equal (plist-get (car (plist-get result :merges)) :commit) (agent-workflow-test-merges--main lib))))
+              (should-not (equal (agent-workflow-test-merges--main lib) lib-main))
+              (should (equal (agent-workflow-test-merges--main third) third-main))
+              (let ((default-directory second))
+                (should (equal (agent-workflow-test-merge--git "show" "main:lexer.el") "one"))
+                (agent-workflow-test-merge--git "checkout" "-q" "lexer.el"))
+              (let ((result (agent-workflow-test-merges--result
+                             (agent-workflow-test-merges--start (list lib) (list second) (list third)) lib second third)))
+                (should (eq (plist-get result :result) 'merged))
+                (should (equal (agent-workflow-test-merges--each result) '(nothing merged merged)))))))))))
+
+(ert-deftest agent-workflow-merge/several-in-turn ()
+  "Two that share two repositories, in a different order, and one of a
+branch alone before or after them: each begins once it's the next in all of
+its repositories, and all end."
+  (agent-workflow-test-merges "turn"
+    (dolist (default-directory (list project lib))
+      (agent-workflow-test-merge--branch "feat/y" "y.el" "y\n")
+      (agent-workflow-test-merge--branch "feat/z" "z.el" "z\n"))
+    (let* ((order nil)
+           (go (agent-workflow-test-tmp-file "merge/turn-go"))
+           (ended (lambda (name) (lambda (result) (push (list name (plist-get result :result)) order))))
+           (alone (agent-workflow-merge-branch
+                   lib "feat/z" (funcall ended "alone")
+                   :suite (format "while [ ! -f %s ]; do sleep 0.05; done" (shell-quote-argument go))))
+           (first (agent-workflow-merge-branches `((:project ,project :branch "feat/x") (:project ,lib :branch "feat/x"))
+                                                 (funcall ended "first")))
+           (second (agent-workflow-merge-branches `((:project ,lib :branch "feat/y") (:project ,project :branch "feat/y"))
+                                                  (funcall ended "second"))))
+      (agent-workflow-merge-branch project "feat/z" (funcall ended "last"))
+      (agent-workflow-test-merge--suite-runs (list alone))
+      ;; Next in the project, not in lib: none of it begins.
+      (should (eq (agent-workflow--merging-group-state first) 'queued))
+      (should (equal (mapcar #'agent-workflow--merging-state (agent-workflow--merging-group-members first)) '(queued queued)))
+      (should (eq (agent-workflow--merging-group-state second) 'queued))
+      (write-region "" nil go nil 'silent)
+      (should (agent-workflow-test-merge--wait (lambda () (length= order 4))))
+      (should (equal (reverse order) '(("alone" merged) ("first" merged) ("second" merged) ("last" merged))))
+      (dolist (default-directory (list project lib))
+        (agent-workflow-test-merge--nothing-left)
+        (should (equal (agent-workflow-test-merge--git "show" "main:y.el") "y"))
+        (should (equal (agent-workflow-test-merge--git "show" "main:z.el") "z"))))))
+
+(ert-deftest agent-workflow-merge/several-stopped ()
+  "Stopped as their suites run (both killed), or as they wait their turn:
+neither lands, and the next begins; too late once it's over."
+  (agent-workflow-test-merges "several-stopped"
+    (let* ((mains (mapcar #'agent-workflow-test-merges--main (list project lib)))
+           (first (agent-workflow-test-merges--start (list project :suite "exec sleep 60") (list lib :suite "exec sleep 60")))
+           (second (agent-workflow-test-merges--start (list lib) (list project))))
+      (agent-workflow-test-merges--suite-runs first)
+      (let ((suites (mapcar #'agent-workflow--merging-process (agent-workflow--merging-group-members (car first)))))
+        (should (agent-workflow-merge-stop (car second)))
+        (should (agent-workflow-test-merge--wait (cdr second)))
+        (should (seq-every-p #'process-live-p suites))
+        (should (agent-workflow-merge-stop (car first)))
+        (should-not (seq-some #'process-live-p suites)))
+      (dolist (started (list first second))
+        (let ((result (agent-workflow-test-merges--result started project lib)))
+          (should (eq (plist-get result :result) 'stopped))
+          (should-not (plist-get result :project))
+          (should (equal (agent-workflow-test-merges--each result) '(stopped stopped))))
+        (should-not (agent-workflow-merge-stop (car started))))
+      (should (equal (mapcar #'agent-workflow-test-merges--main (list project lib)) mains)))
+    ;; One passed already, and waits for the other.
+    (let* ((started (agent-workflow-test-merges--start (list project) (list lib :suite "exec sleep 60")))
+           (first (car (agent-workflow--merging-group-members (car started))))
+           (next (agent-workflow-test-merges--start (list project) (list lib))))
+      (should (agent-workflow-test-merge--wait (lambda () (eq (agent-workflow--merging-state first) 'ready))))
+      (should (agent-workflow-merge-stop (car started)))
+      (should (agent-workflow-test-merge--wait (cdr started)))
+      (should (equal (agent-workflow-test-merges--each (car (funcall (cdr started)))) '(stopped stopped)))
+      (should (eq (plist-get (agent-workflow-test-merges--result next project lib) :result) 'merged)))))
+
+(ert-deftest agent-workflow-merge/several-too-late ()
+  "The first landing: not stopped any more, and Emacs quitting waits for
+the second to land too."
+  (agent-workflow-test-merges "late"
+    (agent-workflow-test-merges--hook lib "sleep 0.5")
+    (let* ((started (agent-workflow-test-merges--start (list lib) (list project)))
+           (group (car started)))
+      (should (agent-workflow-test-merge--wait (lambda () (eq (agent-workflow--merging-group-state group) 'landing))))
+      (should-not (agent-workflow-merge-stop group))
+      (agent-workflow--merge-kill-emacs-h)
+      (should (eq (plist-get (car (funcall (cdr started))) :result) 'merged))
+      (should (equal (agent-workflow-test-merges--each (agent-workflow-test-merges--result started project lib))
+                     '(merged merged))))))
+
+(ert-deftest agent-workflow-merge/several-asked-wrong ()
+  "A repository twice, no branch or a key there isn't: an error, nothing
+begun.  No merge at all: nothing."
+  (agent-workflow-test-merges "wrong"
+    (dolist (merges `(((:project ,project :branch "feat/x") (:project ,(directory-file-name project) :branch "feat/y"))
+                      ((:project ,project))
+                      ((:project ,project :branch "feat/x" :suit "make test"))))
+      (should-error (agent-workflow-merge-branches merges #'ignore))
+      (should-not agent-workflow--merges))
+    (should (equal (agent-workflow-test-merges--result (agent-workflow-test-merges--start) project lib)
+                   '(:result nothing :merges nil)))))
 
 (provide 'agent-workflow-merge-tests)
 
