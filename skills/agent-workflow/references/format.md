@@ -105,8 +105,9 @@ roles of a crew's agents. Only its jobs take `role: NAME` (`role: user`: the use
 `goto JOB`, `flow NAME [JOB]` (or a list of them) or `end`. In a workflow, each is an error. A flow's jobs take `needs`,
 `outcomes`, one of `role`, `workflow`, `uses: merge` and `run: COMMAND` (the last two: steps that code does), and, an
 agent's, `parts` (a name and the regexp of the commands that are it, each). A step that code does takes `holds` too, the
-repositories it works on (`project`, or a repository's folder's name; a list for several), and a merge `with: suite`.
-Nothing else. Its format: `docs/workflows.md` of the package, "Flows".
+repositories it works on (`project`, or a repository's folder's name; a list for several), and a merge `with: suite`
+and `repositories` (the others whose branch merges with the project's, all or none: `lib: make test` each, or `lib:` for
+no tests). Nothing else. Its format: `docs/workflows.md` of the package, "Flows".
 
 ## What the check refuses
 

@@ -30,7 +30,7 @@ it.
 
 | Function | What it does |
 |---|---|
-| `(agent-workflow-flows DIRECTORY &key roles repositories project code-steps)` | The flows of DIRECTORY (its `NAME.yml` files), read and checked anew: `(FLOWS . PROBLEMS)`. ROLES: the names of the roles there are, a list; another is an error, but `user`, always known. Not given, roles aren't checked. REPOSITORIES: the names of the repositories a step may [hold](workflows.md#the-repositories-a-step-holds), a list; another is an error, but `project`, always known. Not given, they aren't checked. PROJECT: whose workflows a `workflow` names (default: DIRECTORY's project). CODE-STEPS: non-nil if your code knows [the steps that code does](workflows.md#a-step-that-code-does); else each is an error, and its flow is left out. nil if there's no such folder. |
+| `(agent-workflow-flows DIRECTORY &key roles repositories project code-steps merge-repositories)` | The flows of DIRECTORY (its `NAME.yml` files), read and checked anew: `(FLOWS . PROBLEMS)`. ROLES: the names of the roles there are, a list; another is an error, but `user`, always known. Not given, roles aren't checked. REPOSITORIES: the names of the repositories a step may [hold](workflows.md#the-repositories-a-step-holds), or a merge [merge too](workflows.md#a-merge-in-several-repositories), a list; another is an error, but `project`, always known. Not given, they aren't checked. PROJECT: whose workflows a `workflow` names (default: DIRECTORY's project). CODE-STEPS: non-nil if your code knows [the steps that code does](workflows.md#a-step-that-code-does); else each is an error, and its flow is left out. MERGE-REPOSITORIES: non-nil if your code merges a merge's `:repositories` with the project's branch ([`agent-workflow-merge-branches`](#several-repositories-as-one)); else they're an error too. nil if there's no such folder. |
 
 FLOWS is an alist of a name and its flow, those with errors left out. PROBLEMS are as `agent-workflow-check-problems`
 gives them. A flow is a plist:
@@ -40,7 +40,8 @@ gives them. A flow is a plist:
   `"user"` for yours) or `:workflow` (its name), `:parts`, `((PART . REGEXP)...)` in order, or nil, and
   `:outcomes`, `((OUTCOME . THEN)...)`, never empty.
 - A job that code does has a `:kind` in place of the role and the workflow: `merge`, with its `:suite` (a command, or
-  nil), or `run`, with its `:command`. Its `:holds` is the list of the repositories it works on, each once,
+  nil) and its `:repositories` (the others it merges, `((NAME . COMMAND)...)`, COMMAND nil for no tests), or `run`,
+  with its `:command`. Its `:holds` is the list of the repositories it works on, each once,
   `"project"` for the project's own; there's none if the file doesn't say. Its outcomes always have `"done"`. Without
   `"failed"`, a failure is the user's.
 - `:workflows`, `((NAME . WORKFLOW)...)`: those its jobs name, as `agent-workflow-workflows` gives them.
@@ -266,7 +267,6 @@ with it:
  :suite "make test")
 ```
 
-## Trackers
 ### Several repositories as one
 
 `agent-workflow-merge-branches` merges a branch in each of several repositories: all of them, or none. MERGES is a list
@@ -311,6 +311,7 @@ A repository's own result may be two more, each with its `:why`:
   that landed answer `nothing`, and the rest merge.
 - **A repository twice in MERGES is an error**, as is a key there isn't, signalled at once.
 
+## Trackers
 
 A project's issues come from its tracker, the first of `agent-workflow-trackers` whose `:detect` says it tracks them
 ([Issue trackers](trackers.md)). These ask it:

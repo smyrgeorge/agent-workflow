@@ -6,7 +6,7 @@
 ;; crew: its jobs roles' steps, its outcomes going on, back, forward or to
 ;; another flow), the workflows they name the project's; their problems, at
 ;; their file and line; the steps that code does (a merge, a command), and the
-;; repositories they hold; what only a flow has refused in a workflow; a flow
+;; repositories they hold or merge; what only a flow has refused in a workflow; a flow
 ;; asked to run refused, saying what it is.
 
 ;;; Code:
@@ -313,8 +313,8 @@ and leaves the flow out."
               (6 "job x: whose step it is (role: NAME, role: user), its workflow (workflow: NAME), or what code does (uses: merge, run: COMMAND)"))
              ("    uses: push\n" (8 "job x: uses push: only merge"))
              ("    uses: [merge]\n" (8 "job x: uses (\"merge\"): only merge"))
-             ("    uses: merge\n    with:\n      suit: make test\n" (10 "job x: with: unknown key suit: only suite"))
-             ("    uses: merge\n    with: make test\n" (9 "job x: with: its suite alone (suite: make test)"))
+             ("    uses: merge\n    with:\n      suit: make test\n" (10 "job x: with: unknown key suit: only suite and repositories"))
+             ("    uses: merge\n    with: make test\n" (9 "job x: with: its suite (suite: make test), its repositories, or both"))
              ("    uses: merge\n    with:\n      suite: ''\n"
               (10 "job x: suite: one command, on one line (make test); several go in a script"))
              ("    run: make\n    with:\n      suite: make test\n" (9 "job x: with: only for uses: merge"))
@@ -367,7 +367,7 @@ JOB is x as read, nil if its flow is left out; PROBLEMS (LEVEL LINE
                       (agent-workflow-test-flows--write
                        (agent-workflow-test-flows--project "holds") "a.yml"
                        (concat "description: a\njobs:\n  build:\n    role: builder\n  x:\n    needs: build\n" keys))
-                      :code-steps t options)))
+                      (append options '(:code-steps t)))))
     (cons (cdr (assoc "x" (plist-get (cdr (assoc "a" flows)) :jobs)))
           (mapcar (lambda (problem) (list (nth 0 problem) (nth 3 problem) (nth 4 problem))) problems))))
 
@@ -431,6 +431,66 @@ whether the repositories are known or not."
       (ert-info ((car case) :prefix "job x: ")
         (should (equal (apply #'agent-workflow-test-flows--holding (car case) options)
                        (list nil (cons 'error (cadr case)))))))))
+
+;; ====== WHAT A MERGE MERGES TOO ======
+
+(defun agent-workflow-test-flows--merging (repositories &rest options)
+  "What x, a merge with REPOSITORIES (its lines), reads: (JOB . PROBLEMS).
+Its reader merges them, and has lib and docs.  OPTIONS come first."
+  (apply #'agent-workflow-test-flows--holding
+         (concat "    uses: merge\n    with:\n      suite: make all\n      repositories:" repositories)
+         (append options '(:merge-repositories t :repositories ("lib" "docs")))))
+
+(ert-deftest agent-workflow-flows/merges-repositories ()
+  "The repositories a merge merges too, in order, each its command or none,
+its own suite beside them; a merge that names none has none."
+  (pcase-dolist (`(,repositories . ,read)
+                 '(("\n        lib: make test\n        docs:\n" ("lib" . "make test") ("docs"))
+                   ("\n        docs: ~\n" ("docs"))
+                   (" {lib: ' make test '}\n" ("lib" . "make test"))))
+    (ert-info (repositories)
+      (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--merging repositories)))
+        (should-not said)
+        (should (equal (plist-get job :suite) "make all"))
+        (should (equal (plist-get job :repositories) read)))))
+  (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding "    uses: merge\n" :merge-repositories t)))
+    (should-not said)
+    (should (eq (plist-get job :kind) 'merge))
+    (should-not (plist-get job :repositories)))
+  ;; No list of those there are: any name.
+  (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--merging "\n        other:\n" :repositories 'any)))
+    (should-not said)
+    (should (equal (plist-get job :repositories) '(("other"))))))
+
+(ert-deftest agent-workflow-flows/merges-repositories-wrong ()
+  "Each mistake in them is an error at its line, and leaves the flow out."
+  (pcase-dolist (`(,repositories . ,error)
+                 '(("\n        lib:\n        other: make\n"
+                    12 "job x: repositories other: no such repository (lib, docs)")
+                   ("\n        project: make\n"
+                    11 "job x: repositories project: it's merged already, its tests are suite: (suite: make test)")
+                   ("\n        ~/dev/lib: make\n"
+                    11 "job x: repositories ~/dev/lib: a repository's name (its folder's, no path)")
+                   ("\n        lib: ''\n"
+                    11 "job x: repositories lib: one command, on one line (make test); several go in a script")
+                   ("\n        lib: [make, test]\n"
+                    11 "job x: repositories lib: one command, on one line (make test); several go in a script")
+                   ("\n"
+                    10 "job x: repositories: each a repository's name, then the command that tests it, or nothing (lib: make test)")
+                   (" [lib, docs]\n"
+                    10 "job x: repositories: each a repository's name, then the command that tests it, or nothing (lib: make test)")))
+    (ert-info (repositories)
+      (should (equal (agent-workflow-test-flows--merging repositories) (list nil (cons 'error error)))))))
+
+(ert-deftest agent-workflow-flows/merges-repositories-not-known ()
+  "To a reader that doesn't say it merges them, they're an error, said once
+to one from before the steps that code does."
+  (should (equal (agent-workflow-test-flows--merging "\n        lib: make test\n" :merge-repositories nil)
+                 '(nil (error 10 "job x: repositories: the package that reads this flow (agent-workspace, say) is too old to merge them; update it"))))
+  (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--merging "\n        lib:\n" :code-steps nil :merge-repositories nil)))
+    (should-not job)
+    (should (length= said 1))
+    (should (string-prefix-p "job x: uses: a step that code does" (nth 2 (car said))))))
 
 ;; ====== NOT A WORKFLOW ======
 

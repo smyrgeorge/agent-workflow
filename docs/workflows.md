@@ -666,8 +666,8 @@ jobs:
 
 `uses`, `with` and `run` mean what they mean [in a workflow](#scripts-lisp-and-the-merge):
 
-- **`uses: merge`** merges the issue's branch. Its `with` takes `suite` alone, the command that tests the merge first.
-  Without it, the merge runs no tests.
+- **`uses: merge`** merges the issue's branch. Its `with` takes `suite`, the command that tests the merge first
+  (without it, the merge runs no tests), and `repositories` ([below](#a-merge-in-several-repositories)).
 - **`run`** is one command, on one line, run in the project's main checkout. Several go in a script.
 - **Its outcomes** are `done` and `failed`, no others. A command that exits 0 is `done`, and 1 is `failed`: the work is
   wrong. Any other exit status means that it broke, which is no outcome.
@@ -699,6 +699,31 @@ publish:
   error. If it doesn't say, names aren't checked.
 - Without `holds`, the flow doesn't say what the step works on. What that means is up to whoever follows the flow.
 
+### A merge in several repositories
+
+An issue may change other repositories than the project's, on a branch in each. `repositories` names those whose branch
+merges with the project's, all of them or none:
+
+```yaml
+merge:
+  needs: review
+  uses: merge
+  with:
+    suite: make test        # the project's own
+    repositories:
+      lib: make test
+      docs:
+```
+
+- Each is a repository's name, as in [`holds`](#the-repositories-a-step-holds), then the command that tests its merge,
+  run in that repository. Nothing after the name: no tests.
+- `project` isn't one of them: it's merged already, and its tests are `suite`.
+- One that conflicts, or whose tests fail, keeps them all from merging.
+- Whoever follows the flow merges them ([`agent-workflow-merge-branches`](lisp.md#several-repositories-as-one)), and has
+  to say that it does as it reads the flows ([`:merge-repositories`](lisp.md#flows)). For one that doesn't,
+  `repositories` is an error that says to update it: it would go on with branches not merged.
+- A workflow's `uses: merge` doesn't take it.
+
 ### What's inside a step
 
 An agent's step may list its `parts`, in order: each a name, and a regexp of the commands that
@@ -715,9 +740,12 @@ Before its first part, the step has only its own name.
 - YAML that doesn't parse, no jobs, a name that isn't one, `needs` naming no job or going round, as in a workflow.
 - A job with none of `role`, `workflow`, `uses` and `run`, or several; a role there isn't; a workflow the project
   doesn't have, or with errors.
-- `uses` other than `merge`; a key of `with` other than `suite`; `with` without `uses`; a command that's empty, or has
-  several lines; an outcome of such a step other than `done` and `failed`; such a step that needs no job.
+- `uses` other than `merge`; a key of `with` other than `suite` and `repositories`; `with` without `uses`; a command
+  that's empty, or has several lines; an outcome of such a step other than `done` and `failed`; such a step that needs
+  no job.
 - `holds` of a step that code doesn't do; an empty one; an item that isn't a name; a repository there isn't.
+- `repositories` with none in it; `project` among them; a name that isn't one, or a repository there isn't; any at all,
+  when whoever reads the flow doesn't merge them.
 - `approve`, `if`, `steps`, or another key of a workflow's jobs and steps.
 - An outcome that isn't one above; one naming no job or no flow; a `rerun` of a job that isn't before it, a `goto` of
   one that isn't after it.
