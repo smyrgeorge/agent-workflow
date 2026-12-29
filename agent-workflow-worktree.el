@@ -55,32 +55,31 @@
 (defun agent-workflow--git (&rest args)
   "Run git with ARGS in `default-directory':
 its output, or a user error with what git said."
-  (with-temp-buffer
-    (let ((status (apply #'process-file "git" nil t nil args)))
-      (unless (eql status 0)
-        (agent-workflow--refuse "git %s: %s" (car args) (string-trim (buffer-string))))
-      (string-trim (buffer-string)))))
+  (pcase-let ((`(,status . ,output) (agent-workflow--git-call args t)))
+    (unless (eql status 0)
+      (agent-workflow--refuse "git %s: %s" (car args) (string-trim output)))
+    (string-trim output)))
 
 (defvar agent-workflow--git-heard nil
   "While git is read in the background (`agent-workflow--git-later'):
-what it answered so far, a hash table of (DIRECTORY . ARGS) to what
+what it answered so far, a hash table of (DIRECTORY ERRORS . ARGS) to what
 `agent-workflow--git-call' returns, or (:signal . ERROR) if it couldn't
 start there.")
 
-(defun agent-workflow--git-call (args)
+(defun agent-workflow--git-call (args &optional errors)
   "Git run with ARGS in `default-directory': (STATUS . OUTPUT).
 STATUS its exit status (0: it succeeded), OUTPUT what it printed, its
-errors left out.  While git is read in the background
+errors left out, or in it with ERRORS.  While git is read in the background
 \(`agent-workflow--git-later'): its answer from there, or ARGS thrown
 there to be asked."
   (if agent-workflow--git-heard
-      (let ((key (cons (file-name-as-directory (expand-file-name default-directory)) args)))
+      (let ((key (cl-list* (file-name-as-directory (expand-file-name default-directory)) (and errors t) args)))
         (pcase (or (gethash key agent-workflow--git-heard)
                    (throw 'agent-workflow--git-later (list :ask key)))
           (`(:signal . ,err) (signal (car err) (cdr err)))
           (answer answer)))
     (with-temp-buffer
-      (cons (apply #'process-file "git" nil '(t nil) nil args) (buffer-string)))))
+      (cons (apply #'process-file "git" nil (if errors t '(t nil)) nil args) (buffer-string)))))
 
 (defun agent-workflow--git-lines (&rest args)
   "The lines git prints for ARGS in `default-directory'; none if it fails."
@@ -96,7 +95,8 @@ there to be asked."
   "READ, a function asking git, with git run in the background:
 THEN called with what it returns, Emacs never waiting on git.
 
-READ asks git with `agent-workflow--git-lines' or `agent-workflow--git-p'.
+READ asks git with `agent-workflow--git-lines', `agent-workflow--git-p' or
+`agent-workflow--git', never to change anything: it may be asked twice.
 Each time it asks something git hasn't answered yet, it's stopped there,
 git started on it (a process Emacs doesn't wait on), and READ called again
 once git answered, with every answer so far: called again and again, it
@@ -131,15 +131,16 @@ would leave THEN never called, what waits on it waiting."
                    (unless (file-accessible-directory-p default-directory)
                      (signal 'file-missing (list "Setting current directory" "No such file or directory"
                                                  default-directory)))
-                   ;; Its errors left out, as `agent-workflow--git-call's.
-                   (setq errors (make-pipe-process :name "agent-workflow-git errors" :buffer nil :noquery t
-                                                   :filter #'ignore :sentinel #'ignore))
+                   ;; Its errors left out or not, as `agent-workflow--git-call's.
+                   (unless (cadr key)
+                     (setq errors (make-pipe-process :name "agent-workflow-git errors" :buffer nil :noquery t
+                                                     :filter #'ignore :sentinel #'ignore)))
                    (make-process
-                    :name "agent-workflow-git" :buffer buffer :command (cons "git" (cdr key))
+                    :name "agent-workflow-git" :buffer buffer :command (cons "git" (cddr key))
                     :connection-type 'pipe :noquery t :stderr errors
                     :sentinel (lambda (process _event)
                                 (unless (process-live-p process)
-                                  (delete-process errors)
+                                  (when errors (delete-process errors))
                                   (puthash key (cons (process-exit-status process)
                                                      (with-current-buffer buffer (buffer-string)))
                                            heard)
@@ -152,18 +153,25 @@ would leave THEN never called, what waits on it waiting."
                 (try))))))
       (try))))
 
+(defun agent-workflow--exclude-file (project)
+  "The file to keep PROJECT's .agent-shell/ out of git with, or nil: it is.
+The repository's info/exclude.  It only reads (`agent-workflow--git-later')."
+  (let ((default-directory project))
+    (unless (agent-workflow--git-p "check-ignore" "-q" ".agent-shell/agent-workflow")
+      (expand-file-name "info/exclude"
+                        (agent-workflow--git "rev-parse" "--path-format=absolute" "--git-common-dir")))))
+
+(defun agent-workflow--exclude (file)
+  "Agents' .agent-shell/ kept out of git by FILE, a repository's info/exclude."
+  (make-directory (file-name-directory file) t)
+  (write-region "\n# Agents' worktrees, transcripts (agent-shell)\n/.agent-shell/\n" nil file t 'silent))
+
 (defun agent-workflow--keep-out-of-git (project)
   "PROJECT's .agent-shell/ kept out of git, if it isn't:
 in the repository's info/exclude (every worktree shares it), so neither
 the project nor a branch gets a changed .gitignore."
-  (let ((default-directory project))
-    (unless (eql 0 (process-file "git" nil nil nil "check-ignore" "-q" ".agent-shell/agent-workflow"))
-      (let ((exclude (expand-file-name
-                      "info/exclude"
-                      (agent-workflow--git "rev-parse" "--path-format=absolute" "--git-common-dir"))))
-        (make-directory (file-name-directory exclude) t)
-        (write-region "\n# Agents' worktrees, transcripts (agent-shell)\n/.agent-shell/\n"
-                      nil exclude t 'silent)))))
+  (when-let* ((file (agent-workflow--exclude-file project)))
+    (agent-workflow--exclude file)))
 
 ;; ====== THE BRANCH ======
 
