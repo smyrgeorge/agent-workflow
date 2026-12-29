@@ -62,6 +62,7 @@
 ;;     merge:
 ;;       needs: publish
 ;;       uses: merge                 the issue's branch merged
+;;       runs-on: heavy              its commands, on such a machine
 ;;       with:
 ;;         suite: make test          its tests, on the merge; none: no tests
 ;;         repositories:             others whose branch merges with it, all or
@@ -96,14 +97,20 @@
 ;; them would go on with branches not merged, so it too says that it knows
 ;; them (`agent-workflow-flows', :merge-repositories).
 ;;
+;; runs-on: is of these steps alone too: one label, the kind of machine that a
+;; run's command needs, or a merge's suite and its repositories' commands (the
+;; merge itself is made here).  Which machines have it is the reader's to say.
+;; One that ignored it would run the command here, so it too says that it knows
+;; it (`agent-workflow-flows', :runs-on).
+;;
 ;; FLOW, read: a plist (:name :file :description :jobs ((NAME . JOB)...)
 ;; :workflows ((NAME . WORKFLOW)...)), WORKFLOW one its jobs name, as
 ;; `agent-workflow-workflows' gives it, JOB (:name :needs (JOB...) :role
 ;; ROLE :workflow NAME :kind KIND :suite COMMAND :repositories ((REPOSITORY .
-;; COMMAND)...) :command COMMAND :holds (REPOSITORY...) :parts ((PART .
-;; REGEXP)...) :outcomes ((OUTCOME . THEN)...)), KIND of a step that code does
-;; alone: merge, with its :suite or nil, and its :repositories, a COMMAND nil
-;; for no tests, or run, with its :command.  REGEXP an Emacs one, THEN one of
+;; COMMAND)...) :command COMMAND :runs-on LABEL :holds (REPOSITORY...) :parts
+;; ((PART . REGEXP)...) :outcomes ((OUTCOME . THEN)...)), KIND of a step that
+;; code does alone: merge, with its :suite or nil, and its :repositories, a
+;; COMMAND nil for no tests, or run, with its :command.  REGEXP an Emacs one, THEN one of
 ;; continue, end, (rerun JOB), (goto JOB) and (flow (FLOW JOB)...), a pair for
 ;; each issue it leads to.
 ;;
@@ -120,9 +127,10 @@
 ;; doesn't know them, no command, or several lines of them, an outcome but
 ;; done and failed, one that needs no job, or that another flow leads to, any
 ;; at all when the reader doesn't know them, a holds: that's empty, or has an
-;; item that isn't a name, or a repository there isn't; holds: of any other
-;; step.  Warnings: no description, an unknown key, continue where
-;; several jobs need the job.
+;; item that isn't a name, or a repository there isn't, a runs-on: that isn't
+;; one label, or any when the reader doesn't know it; holds: or runs-on: of any
+;; other step.  Warnings: no description, an unknown key, continue where
+;; several jobs need the job, runs-on: of a merge with no command.
 
 ;;; Code:
 
@@ -142,6 +150,9 @@
   (seq-difference (seq-uniq (append '("approve" "if" "steps" "concurrency" "max-rounds") agent-workflow--step-keys))
                   '("uses" "with" "run"))
   "The keys of a workflow's jobs a flow's don't take.")
+
+(defconst agent-workflow--flow-label-regexp "\\`[A-Za-z0-9][A-Za-z0-9._-]*\\'"
+  "A machine's label, as runs-on: names it.")
 
 (defconst agent-workflow--flow-outcomes-said "continue, rerun JOB, goto JOB, flow NAME, flow NAME JOB, or end"
   "What an outcome of a flow may do, as a problem lists it.")
@@ -192,13 +203,14 @@ It has uses: or run:, and no role: nor workflow:."
        (or (assoc "uses" spec) (assoc "run" spec))
        (not (or (assoc "role" spec) (assoc "workflow" spec)))))
 
-(defun agent-workflow--flow-read (loaded flows roles repositories workflows code-steps merge-repositories)
+(defun agent-workflow--flow-read (loaded flows roles repositories workflows code-steps merge-repositories runs-on)
   "LOADED (`agent-workflow--flow-load') checked: (FLOW . PROBLEMS).
 FLOW is a plist (see the top of this file), nil if it has errors.  FLOWS:
 those of its folder, loaded; ROLES: the roles' names, REPOSITORIES: the
 repositories' (any: not checked); WORKFLOWS: the project's, an alist of a
 name and a workflow, or :broken.
-CODE-STEPS and MERGE-REPOSITORIES: as `agent-workflow-flows' takes them."
+CODE-STEPS, MERGE-REPOSITORIES and RUNS-ON: as `agent-workflow-flows' takes
+them."
   (let* ((name (plist-get loaded :name))
          (file (plist-get loaded :file))
          (data (plist-get loaded :data))
@@ -238,7 +250,7 @@ CODE-STEPS and MERGE-REPOSITORIES: as `agent-workflow-flows' takes them."
                                   (cl-loop for (job . spec) in jobs
                                            collect (cons job (agent-workflow--flow-job-read
                                                               job spec needs flows roles repositories workflows
-                                                              code-steps merge-repositories #'problem)))))
+                                                              code-steps merge-repositories runs-on #'problem)))))
             (agent-workflow--cycle-said needs #'problem)
             (setq flow (plist-put flow :workflows
                                   (cl-loop for used in (seq-uniq (delq nil (mapcar (lambda (job) (plist-get (cdr job) :workflow))
@@ -248,11 +260,11 @@ CODE-STEPS and MERGE-REPOSITORIES: as `agent-workflow-flows' takes them."
     (cons (unless (agent-workflow--errors-p problems) flow) problems)))
 
 (defun agent-workflow--flow-job-read (job spec needs flows roles repositories workflows
-                                         code-steps merge-repositories problem)
+                                         code-steps merge-repositories runs-on problem)
   "The job JOB of a flow, SPEC as read: a plist (see the top of this file).
 NEEDS: every job's needs (an alist); FLOWS, ROLES, REPOSITORIES, WORKFLOWS,
-CODE-STEPS and MERGE-REPOSITORIES as `agent-workflow--flow-read' takes them.
-PROBLEM says what's wrong."
+CODE-STEPS, MERGE-REPOSITORIES and RUNS-ON as `agent-workflow--flow-read'
+takes them.  PROBLEM says what's wrong."
   (let ((read (list :name job))
         (path (list "jobs" job))
         (code (agent-workflow--flow-code-p spec)))
@@ -317,6 +329,17 @@ PROBLEM says what's wrong."
                  (funcall problem 'error at "holds: only of a step that code does (uses: merge, run: COMMAND)")
                (when-let* ((holds (agent-workflow--flow-holds-read value at job repositories problem)))
                  (setq read (plist-put read :holds holds)))))
+            ("runs-on"
+             (cond ((or (assoc "role" spec) (assoc "workflow" spec))
+                    (funcall problem 'error at "runs-on: only of a step that code does (uses: merge, run: COMMAND)"))
+                   ((not code-steps)) ; Said of the job itself.
+                   ((not runs-on)
+                    (funcall problem 'error at "job %s: runs-on: the package that reads this flow (agent-workspace, say) is too old to run it on another machine; update it"
+                             job))
+                   ((and (stringp value) (string-match-p agent-workflow--flow-label-regexp value))
+                    (setq read (plist-put read :runs-on value)))
+                   (t (funcall problem 'error at "job %s: runs-on %s: one machine's label (heavy): letters, digits, ., _ and -"
+                               job (agent-workflow--shown value)))))
             ("outcomes"
              (if (not (and value (agent-workflow--mapping-p value)))
                  (funcall problem 'error at "outcomes: each an outcome, then what it does (%s)"
@@ -333,9 +356,9 @@ PROBLEM says what's wrong."
             ("parts"
              (setq read (plist-put read :parts (agent-workflow--flow-parts-read value at job problem))))
             ((pred (lambda (key) (member key agent-workflow--flow-refused-keys)))
-             (funcall problem 'error at "%s: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with: and holds:"
+             (funcall problem 'error at "%s: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with:, holds: and runs-on:"
                       key))
-            (_ (funcall problem 'warning at "unknown key %s: ignored (role, workflow, uses, run, with, holds, needs, outcomes, parts)" key)))))
+            (_ (funcall problem 'warning at "unknown key %s: ignored (role, workflow, uses, run, with, holds, runs-on, needs, outcomes, parts)" key)))))
       (let ((kinds (seq-filter (lambda (kind) (assoc kind spec)) agent-workflow--flow-kinds)))
         (cond ((cdr kinds)
                (funcall problem 'error path "job %s: %s: only one of role:, workflow:, uses: and run:" job
@@ -352,6 +375,9 @@ PROBLEM says what's wrong."
                         job (car kinds)))))
       (when (and (assoc "parts" spec) (or (assoc "workflow" spec) code (equal (plist-get read :role) "user")))
         (funcall problem 'error (append path '("parts")) "parts: only of an agent's step (role: NAME): its commands say them"))
+      (when (and (plist-get read :runs-on) (eq (plist-get read :kind) 'merge)
+                 (not (seq-some #'identity (cons (plist-get read :suite) (mapcar #'cdr (plist-get read :repositories))))))
+        (funcall problem 'warning (append path '("runs-on")) "job %s: runs-on: this merge has no command to run there (with: its suite)" job))
       (unless (assoc "outcomes" spec)
         (setq read (plist-put read :outcomes (list (cons "done" 'continue)))))
       ;; It ends done whatever its outcomes: say, and goes on then.
@@ -511,7 +537,7 @@ its, or one that code does, said with PROBLEM: nil."
 
 (cl-defun agent-workflow-flows (directory &key (roles 'any) (repositories 'any)
                                      (project (agent-workflow-project directory))
-                                     code-steps merge-repositories)
+                                     code-steps merge-repositories runs-on)
   "The flows of DIRECTORY, its NAME.yml files, read and checked anew.
 \(FLOWS . PROBLEMS): FLOWS an alist of a name and its flow (a plist: see
 the top of agent-workflow-flows.el), those with errors left out; PROBLEMS,
@@ -525,6 +551,8 @@ the steps that code does, uses: and run: (a job's :kind); else one is an
 error, its flow left out.
 MERGE-REPOSITORIES: non-nil if you merge a merge's :repositories with the
 project's branch; else they're an error likewise.
+RUNS-ON: non-nil if you run a step's commands on a machine with its :runs-on,
+a label; else it's an error likewise.
 No such folder: nil."
   (when (file-directory-p directory)
     (let* ((project (and project (file-name-as-directory (expand-file-name project))))
@@ -540,7 +568,7 @@ No such folder: nil."
       (dolist (flow loaded)
         (puthash (plist-get flow :file) project agent-workflow--flow-files)
         (pcase-let ((`(,read . ,found) (agent-workflow--flow-read flow loaded roles repositories workflows
-                                                                       code-steps merge-repositories)))
+                                                                       code-steps merge-repositories runs-on)))
           (setq problems (append problems found))
           (when read
             (push (cons (plist-get flow :name) read) flows))))

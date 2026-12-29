@@ -160,11 +160,11 @@ jobs:
              ("    role: builder\n    outcomes: end\n"
               (5 "outcomes: each an outcome, then what it does (continue, rerun JOB, goto JOB, flow NAME, flow NAME JOB, or end)"))
              ("    role: builder\n    approve: true\n"
-              (5 "approve: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with: and holds:"))
+              (5 "approve: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with:, holds: and runs-on:"))
              ("    role: builder\n    if: (always)\n"
-              (5 "if: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with: and holds:"))
+              (5 "if: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with:, holds: and runs-on:"))
              ("    role: builder\n    steps:\n      - run: x\n"
-              (5 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with: and holds:"))
+              (5 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with:, holds: and runs-on:"))
              ("    role: builder\n    parts:\n      suite: \"make test\"\n      merge: \"git \\\\(merge\"\n"
               (7 "part merge: git \\(merge: not a regexp: Unmatched ( or \\("))
              ("    role: builder\n    parts:\n      suite: \"x*\"\n" (6 "part suite: x*: it matches any command"))
@@ -214,7 +214,7 @@ jobs:
     (should (equal said '((warning 1 "unknown key budget: ignored (name, description, jobs)")
                           (warning 1 "no description: say which issues it's for (description: ...)")
                           (warning 3 "done: continue: several jobs need x (y, z): say which (goto JOB)")
-                          (warning 5 "unknown key colour: ignored (role, workflow, uses, run, with, holds, needs, outcomes, parts)"))))))
+                          (warning 5 "unknown key colour: ignored (role, workflow, uses, run, with, holds, runs-on, needs, outcomes, parts)"))))))
 
 (ert-deftest agent-workflow-flows/another-s-errors-its-own ()
   "A flow that isn't YAML, and a workflow with errors, are said once where
@@ -330,7 +330,7 @@ and leaves the flow out."
              ("    run: make\n    parts:\n      suite: make\n"
               (9 "parts: only of an agent's step (role: NAME): its commands say them"))
              ("    run: make\n    steps:\n      - run: x\n"
-              (9 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with: and holds:"))
+              (9 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with:, holds: and runs-on:"))
              ("    run: make\n    outcomes:\n      done: flow a x\n"
               (10 "done: flow a x: a's x is a step that code does: no issue starts there"))))
     (pcase-let ((`(,flow . ,said) (agent-workflow-test-flows--said
@@ -491,6 +491,54 @@ to one from before the steps that code does."
     (should-not job)
     (should (length= said 1))
     (should (string-prefix-p "job x: uses: a step that code does" (nth 2 (car said))))))
+
+;; ====== ON WHICH MACHINE ======
+
+(ert-deftest agent-workflow-flows/runs-on ()
+  "The label a command, or a merge's suite, runs on; none without runs-on:.
+A merge with no command to run there is warned about."
+  (pcase-dolist (`(,keys . ,label)
+                 '(("    run: make\n    runs-on: heavy\n" . "heavy")
+                   ("    runs-on: 'Linux_6.1-x'\n    uses: merge\n    with:\n      suite: make\n" . "Linux_6.1-x")
+                   ("    uses: merge\n    runs-on: heavy\n    with:\n      repositories:\n        lib: make\n" . "heavy")
+                   ("    run: make\n")))
+    (ert-info (keys)
+      (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding keys :runs-on t :merge-repositories t)))
+        (should-not said)
+        (should job)
+        (should (equal (plist-get job :runs-on) label)))))
+  (dolist (with '("" "    with:\n      repositories:\n        lib:\n"))
+    (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding
+                                  (concat "    uses: merge\n    runs-on: heavy\n" with) :runs-on t :merge-repositories t)))
+      (should (equal (plist-get job :runs-on) "heavy"))
+      (should (equal said '((warning 8 "job x: runs-on: this merge has no command to run there (with: its suite)")))))))
+
+(ert-deftest agent-workflow-flows/runs-on-wrong ()
+  "Of another step, or not one label: an error at its line, its flow left out."
+  (let ((only "runs-on: only of a step that code does (uses: merge, run: COMMAND)")
+        (label "job x: runs-on %s: one machine's label (heavy): letters, digits, ., _ and -"))
+    (pcase-dolist (`(,keys . ,error)
+                   `(("    role: builder\n    runs-on: heavy\n" . ,only)
+                     ("    role: user\n    runs-on: heavy\n" . ,only)
+                     ("    workflow: review\n    runs-on: heavy\n" . ,only)
+                     ("    run: make\n    runs-on: [heavy, linux]\n" . ,(format label "(\"heavy\" \"linux\")"))
+                     ("    run: make\n    runs-on: 3\n" . ,(format label "3"))
+                     ("    run: make\n    runs-on: ''\n" . ,(format label ""))
+                     ("    run: make\n    runs-on: a b\n" . ,(format label "a b"))
+                     ("    run: make\n    runs-on: --on\n" . ,(format label "--on"))))
+      (ert-info (keys)
+        (should (equal (agent-workflow-test-flows--holding keys :runs-on t) (list nil (list 'error 8 error))))))))
+
+(ert-deftest agent-workflow-flows/runs-on-not-known ()
+  "To a reader that doesn't say it knows it, it's an error: never ignored.
+Said once to one from before the steps that code does."
+  (let ((keys "    run: make\n    runs-on: heavy\n"))
+    (should (equal (agent-workflow-test-flows--holding keys)
+                   '(nil (error 8 "job x: runs-on: the package that reads this flow (agent-workspace, say) is too old to run it on another machine; update it"))))
+    (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding keys :code-steps nil)))
+      (should-not job)
+      (should (length= said 1))
+      (should (string-prefix-p "job x: run: a step that code does" (nth 2 (car said)))))))
 
 ;; ====== NOT A WORKFLOW ======
 

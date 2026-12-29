@@ -673,6 +673,7 @@ jobs:
   wrong. Any other exit status means that it broke, which is no outcome.
 - **An outcome left out:** `done` continues, and `failed` goes to the user.
 - **`holds`** names the repositories the step works on ([below](#the-repositories-a-step-holds)).
+- **`runs-on`** names the kind of machine its commands need ([below](#on-another-machine)).
 - **It needs a job before it:** no issue starts at such a step, so no other flow's outcome may lead to one.
 
 Agent workflow only reads and checks these steps. Whoever follows the flow does them, and has to know them: it says so
@@ -724,6 +725,27 @@ merge:
   `repositories` is an error that says to update it: it would go on with branches not merged.
 - A workflow's `uses: merge` doesn't take it.
 
+### On another machine
+
+`runs-on` says that a step's commands need another machine than yours, by a label:
+
+```yaml
+merge:
+  needs: review
+  uses: merge
+  runs-on: heavy
+  with:
+    suite: make test
+```
+
+- It's one label: letters, digits, `.`, `_` and `-`, the first a letter or a digit.
+- Of a `run`, its command runs there. Of a merge, its `suite` and its `repositories`' commands do: the merge itself is
+  made on your computer. A merge with none of them gets a warning.
+- Which machines have the label, and how a command gets there, is up to whoever follows the flow. It has to say that it
+  does as it reads the flows ([`:runs-on`](lisp.md#flows)). For one that doesn't, `runs-on` is an error that says to
+  update it: it would run the command on your computer.
+- A workflow's steps don't take it.
+
 ### What's inside a step
 
 An agent's step may list its `parts`, in order: each a name, and a regexp of the commands that
@@ -744,6 +766,8 @@ Before its first part, the step has only its own name.
   that's empty, or has several lines; an outcome of such a step other than `done` and `failed`; such a step that needs
   no job.
 - `holds` of a step that code doesn't do; an empty one; an item that isn't a name; a repository there isn't.
+- `runs-on` of a step that code doesn't do; one that isn't a label; any at all, when whoever reads the flow doesn't run
+  commands on another machine.
 - `repositories` with none in it; `project` among them; a name that isn't one, or a repository there isn't; any at all,
   when whoever reads the flow doesn't merge them.
 - `approve`, `if`, `steps`, or another key of a workflow's jobs and steps.
@@ -752,7 +776,8 @@ Before its first part, the step has only its own name.
 - A part whose regexp isn't one, or matches any command, or named as its step; `parts` of a step of yours, or of a
   workflow.
 
-Warnings: no description, an unknown key, `continue` from a job that several need (`goto` says which).
+Warnings: no description, an unknown key, `continue` from a job that several need (`goto` says which), `runs-on` of a
+merge with no command.
 
 A flow isn't among the workflows you pick from. Asked to run one, Agent workflow refuses, and says it's a flow. In a
 workflow, `role`, `goto`, `flow` and `end` are errors.
