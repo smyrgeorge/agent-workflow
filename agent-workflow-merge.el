@@ -83,7 +83,7 @@
   message      ; its commit's
   timeout      ; its suite's, in seconds
   go           ; non-nil: you agreed to it changing .agent-workflow/
-  place        ; called with it as its suite starts: (:directory :log :environment)
+  place        ; called with it as its suite starts: (:directory :log :environment :grace)
   on-event     ; called with suite-started, suite-ended or moved, and a plist
   callback     ; called with its result
   (state 'queued) ; queued, going, landing (the main branch moving), ending
@@ -116,7 +116,7 @@ Those made as one are each here, one after another.")
 ;; ====== ASKED FOR, STOPPED ======
 
 (cl-defun agent-workflow-merge-branch (project branch callback
-                                               &key suite name message go environment log timeout)
+                                               &key suite name message go environment log timeout grace)
   "Merge BRANCH into PROJECT's main branch, as a run's uses: merge does.
 With no run, and no worktree of BRANCH: tried in a worktree of its own,
 SUITE (a script's text) run there, then the main branch moved forward to
@@ -143,8 +143,10 @@ commit's (default: \"Merge BRANCH (NAME)\").  GO non-nil: the user agreed
 to it changing .agent-workflow/.  SUITE has BRANCH, MAIN, MAIN_BRANCH and
 WORKTREE in its environment, and ENVIRONMENT's (\"NAME=VALUE\"...); its
 output goes to LOG, a file, and it's stopped after TIMEOUT seconds
-\(default: `agent-workflow-script-timeout').  Return the merge, for
-`agent-workflow-merge-stop'.
+\(default: `agent-workflow-script-timeout').  Stopping the merge kills it at
+once, or, with GRACE, tells it to end (SIGTERM) and kills it only GRACE
+seconds later: for one that has something to stop elsewhere.  Return the
+merge, for `agent-workflow-merge-stop'.
 
   (agent-workflow-merge-branch \"~/project/\" \"fix/lexer\"
                                (lambda (result) (message \"%S\" result))
@@ -153,7 +155,7 @@ output goes to LOG, a file, and it's stopped after TIMEOUT seconds
    :project project :branch branch :name name :suite suite :message message :go go
    :timeout (or timeout agent-workflow-script-timeout)
    :callback callback
-   :place (agent-workflow--merge-place branch environment (and log (expand-file-name log)))))
+   :place (agent-workflow--merge-place branch environment (and log (expand-file-name log)) grace)))
 
 (defun agent-workflow-merge-branches (merges callback)
   "Merge several repositories' branches as one: all of them, or none.
@@ -202,25 +204,26 @@ repository twice.  Return the merge, for `agent-workflow-merge-stop'.
       (agent-workflow--merge-advance (car projects)))
     group))
 
-(cl-defun agent-workflow--merge-member (group &key project branch suite name message go environment log timeout)
+(cl-defun agent-workflow--merge-member (group &key project branch suite name message go environment log timeout grace)
   "A merge of GROUP, not begun.
-PROJECT, BRANCH, SUITE, NAME, MESSAGE, GO, ENVIRONMENT, LOG and TIMEOUT: as
-`agent-workflow-merge-branch' takes them."
+PROJECT, BRANCH, SUITE, NAME, MESSAGE, GO, ENVIRONMENT, LOG, TIMEOUT and
+GRACE: as `agent-workflow-merge-branch' takes them."
   (unless (and project branch)
     (agent-workflow--refuse "a merge needs its :project and its :branch"))
   (agent-workflow--merge-make
    #'agent-workflow--merging-member-make
    :group group :project project :branch branch :name name :suite suite :message message :go go
    :timeout (or timeout agent-workflow-script-timeout)
-   :place (agent-workflow--merge-place branch environment (and log (expand-file-name log)))))
+   :place (agent-workflow--merge-place branch environment (and log (expand-file-name log)) grace)))
 
-(defun agent-workflow--merge-place (branch environment log)
+(defun agent-workflow--merge-place (branch environment log &optional grace)
   "Where BRANCH's suite writes, and its environment: a merging's place.
-ENVIRONMENT and LOG are what the caller gave, or nil."
+ENVIRONMENT, LOG and GRACE are what the caller gave, or nil."
   (lambda (merging)
     (let ((directory (expand-file-name (concat agent-workflow-local-directory "/merges/")
                                        (agent-workflow--merging-project merging))))
       (list :directory directory
+            :grace grace
             :log (or log
                      (expand-file-name (concat (agent-workflow--merging-name merging) ".log") directory))
             :environment
@@ -253,7 +256,7 @@ several is), never left half merged."
   (when-let* ((process (agent-workflow--merging-process merging)))
     ;; Git interrupted, not killed: it cleans up what it was making.
     (if (process-get process 'agent-workflow-suite)
-        (agent-workflow--process-stop process)
+        (agent-workflow--process-stop process (process-get process 'agent-workflow-grace))
       (interrupt-process process))))
 
 (defun agent-workflow--merge-stopped ()
@@ -499,6 +502,7 @@ what's left of one cut off removed first."
                     (agent-workflow--merge-end
                      merging (list :result 'suite-failed :status status :log log :output output))))))))))
     (process-put process 'agent-workflow-suite t)
+    (process-put process 'agent-workflow-grace (plist-get place :grace))
     (setf (agent-workflow--merging-process merging) process)
     (funcall (agent-workflow--merging-on-event merging) 'suite-started (list :process process))))
 

@@ -110,11 +110,19 @@ can't start."
                                                                                (kill-process process)))))))))
     process))
 
-(defun agent-workflow--process-stop (process)
-  "PROCESS (`agent-workflow--process''s), if it still runs, killed: stopped."
+(defun agent-workflow--process-stop (process &optional grace)
+  "PROCESS (`agent-workflow--process''s), if it still runs, killed: stopped.
+GRACE: it's told to end (SIGTERM), it alone, and killed with what it started
+only if it hasn't GRACE seconds later.  Told so already: nothing more."
   (when (process-live-p process)
-    (process-put process 'agent-workflow-stopped t)
-    (delete-process process)))
+    (cond
+     ((not grace)
+      (process-put process 'agent-workflow-stopped t)
+      (delete-process process))
+     ((not (process-get process 'agent-workflow-stopped))
+      (process-put process 'agent-workflow-stopped t)
+      (signal-process process 'SIGTERM)
+      (run-at-time grace nil (lambda () (when (process-live-p process) (delete-process process))))))))
 
 (defun agent-workflow--log-write (log output)
   "OUTPUT, a script's, written to the file LOG."

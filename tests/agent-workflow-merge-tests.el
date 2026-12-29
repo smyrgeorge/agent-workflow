@@ -262,6 +262,28 @@ it waits its turn: stopped, nothing changed; too late once it's over."
         (should (eq (plist-get (agent-workflow-test-merge--result fourth) :result) 'stopped)))
       (agent-workflow-test-merge--as-it-was main))))
 
+(ert-deftest agent-workflow-merge/stopped-with-a-grace ()
+  "A suite with a grace is told to end, once, and does so in its own time.
+One that doesn't is killed after it, with what it started."
+  (agent-workflow-test-merge "grace"
+    (let* ((main (agent-workflow-test-merge--git "rev-parse" "main"))
+           (began (expand-file-name ".git/began" project))
+           (told (expand-file-name ".git/told" project))
+           (begins (format "echo $$ >%s; while :; do sleep 0.1; done" began)))
+      (cl-flet ((stopped (trap grace)
+                  (let ((started (agent-workflow-test-merge--start "feat/x" :suite (concat trap "\n" begins) :grace grace)))
+                    (should (agent-workflow-test-merge--wait (lambda () (file-exists-p began))))
+                    (should (agent-workflow-merge-stop (car started)))
+                    (agent-workflow-merge-stop (car started))
+                    (should (eq (plist-get (agent-workflow-test-merge--result started) :result) 'stopped))
+                    (delete-file began))))
+        (stopped (format "trap 'sleep 0.5; echo told >>%s; exit 130' TERM" told) 60)
+        (with-temp-buffer
+          (insert-file-contents told)
+          (should (equal (buffer-string) "told\n")))
+        (stopped "trap '' TERM" 0.3))
+      (agent-workflow-test-merge--as-it-was main))))
+
 (ert-deftest agent-workflow-merge/broken ()
   "No such branch, no repository, a merge a hook refuses: broken, saying
 why; the callback's own error keeps no merge after it from starting."
