@@ -55,11 +55,30 @@ Its branch main has lexer.el; feat/x changes it.  No merge before or after."
      ,@body))
 
 (defun agent-workflow-test-merge--wait (condition)
-  "Wait for CONDITION, a function, 30 s at most; what it returned."
-  (let ((end (+ (float-time) 30)) value)
+  "Wait for CONDITION, a function, 30 s at most; what it returned.
+Whatever the merges do meanwhile, Emacs waits on no command of theirs."
+  (let ((end (+ (float-time) 30))
+        (real (symbol-function 'process-file))
+        (waited nil)
+        (value nil))
     (while (and (not (setq value (funcall condition))) (< (float-time) end))
-      (agent-workflow-test--pump 0.02))
+      (cl-letf (((symbol-function 'process-file)
+                 (lambda (program &optional infile buffer display &rest args)
+                   (push (cons program args) waited)
+                   (apply real program infile buffer display args))))
+        (agent-workflow-test--pump 0.02)))
+    (should-not waited)
     value))
+
+(defmacro agent-workflow-test-merge--asking (does &rest body)
+  "BODY, DOES called with what git is asked (its arguments) as it's asked."
+  (declare (indent 1))
+  `(let ((real (symbol-function 'agent-workflow--git-call)))
+     (cl-letf (((symbol-function 'agent-workflow--git-call)
+                (lambda (args &optional errors)
+                  (when agent-workflow--git-heard (funcall ,does args))
+                  (funcall real args errors))))
+       ,@body)))
 
 (defun agent-workflow-test-merge--start (branch &rest args)
   "BRANCH's merge started with ARGS: (MERGE . RESULTS).
@@ -262,6 +281,25 @@ it waits its turn: stopped, nothing changed; too late once it's over."
         (should (eq (plist-get (agent-workflow-test-merge--result fourth) :result) 'stopped)))
       (agent-workflow-test-merge--as-it-was main))))
 
+(ert-deftest agent-workflow-merge/stopped-as-git-is-asked ()
+  "Stopped as git is asked something, before it's tried, once it is, or as
+it's about to land: git is asked nothing more, nothing changed."
+  (agent-workflow-test-merge "asked"
+    (let ((main (agent-workflow-test-merge--git "rev-parse" "main")))
+      (dolist (at '(("for-each-ref") ("merge-base") ("check-ignore") ("rev-parse" "HEAD") ("worktree" "list") ("status")))
+        (ert-info ((format "%S" at))
+          (let ((started nil) (last nil))
+            (agent-workflow-test-merge--asking
+                (lambda (args)
+                  (setq last args)
+                  (when (equal (seq-take args (length at)) at)
+                    (agent-workflow-merge-stop (car started))))
+              (setq started (agent-workflow-test-merge--start "feat/x"))
+              (should (agent-workflow-test-merge--wait (cdr started))))
+            (should (eq (plist-get (agent-workflow-test-merge--result started) :result) 'stopped))
+            (should (equal (seq-take last (length at)) at))
+            (agent-workflow-test-merge--as-it-was main)))))))
+
 (ert-deftest agent-workflow-merge/stopped-with-a-grace ()
   "A suite with a grace is told to end, once, and does so in its own time.
 One that doesn't is killed after it, with what it started."
@@ -320,6 +358,51 @@ why; the callback's own error keeps no merge after it from starting."
         (should (equal (agent-workflow-test-merge--git "rev-parse" "main^1") yours))
         (agent-workflow-test-merge--as-it-was (plist-get result :commit))
         (should (equal (with-temp-buffer (insert-file-contents runs) (buffer-string)) "run\nrun\n"))))))
+
+(ert-deftest agent-workflow-merge/main-moved-as-it-lands ()
+  "Main moved once it was looked at, checked out or not: git doesn't move
+it to the merge, tried again on it."
+  (pcase-dolist (`(,name ,yours ,at ,move) '(("lands-checkout" "main" "status" ("merge" "-q" "--ff-only" "other"))
+                                             ("lands-branch" "mine" "worktree" ("branch" "-f" "main" "other"))))
+    (ert-info (name)
+      (agent-workflow-test-merge name
+        (agent-workflow-test-merge--branch "other" "other.el" "other\n")
+        (unless (equal yours "main")
+          (agent-workflow-test-merge--git "checkout" "-q" "-b" yours))
+        (let ((other (agent-workflow-test-merge--git "rev-parse" "other"))
+              (started nil))
+          (agent-workflow-test-merge--asking
+              (lambda (args)
+                (when (and move (equal (car args) at))
+                  (let ((default-directory project))
+                    (apply #'call-process "git" nil nil nil (prog1 move (setq move nil))))))
+            (setq started (agent-workflow-test-merge--start "feat/x"))
+            (should (agent-workflow-test-merge--wait (cdr started))))
+          (should-not move)
+          (should (eq (plist-get (agent-workflow-test-merge--result started) :result) 'merged))
+          (should (equal (agent-workflow-test-merge--git "rev-parse" "main^1") other)))))))
+
+(ert-deftest agent-workflow-merge/its-place-asks-git ()
+  "What a merge's place asks git, as a run's does for its suite's
+environment, Emacs doesn't wait on either; its error is the merge's."
+  (agent-workflow-test-merge "place"
+    (cl-flet ((merge (place)
+                (let ((result nil))
+                  (agent-workflow--merge-start :project project :branch "feat/x" :suite "test $AT = main" :place place
+                                               :callback (lambda (ended) (setq result ended)))
+                  (should (agent-workflow-test-merge--wait (lambda () result)))
+                  (agent-workflow-test-merge--nothing-left)
+                  result)))
+      (let ((result (merge (lambda (_) (agent-workflow--git "rev-parse" "--verify" "nope")))))
+        (should (eq (plist-get result :result) 'broken))
+        ;; With what git said.
+        (should (string-match-p "\\`git rev-parse: fatal: " (plist-get result :why))))
+      (should (eq (plist-get (merge (lambda (_)
+                                      (list :directory (expand-file-name ".git/suite" project)
+                                            :log (expand-file-name ".git/suite/log" project)
+                                            :environment (list (concat "AT=" (agent-workflow--git "branch" "--show-current"))))))
+                             :result)
+                  'merged)))))
 
 (ert-deftest agent-workflow-merge/again-after-it-was-cut-off ()
   "Emacs stopped in the middle, its worktree left, locked half made or not
@@ -670,6 +753,22 @@ neither lands, and the next begins; too late once it's over."
       (should (agent-workflow-test-merge--wait (cdr started)))
       (should (equal (agent-workflow-test-merges--each (car (funcall (cdr started)))) '(stopped stopped)))
       (should (eq (plist-get (agent-workflow-test-merges--result next project lib) :result) 'merged)))))
+
+(ert-deftest agent-workflow-merge/several-stopped-as-looked-at ()
+  "All passed, stopped as they're looked at before the first lands: neither
+does, and the merge ends."
+  (agent-workflow-test-merges "looked"
+    (let ((mains (mapcar #'agent-workflow-test-merges--main (list project lib)))
+          (started nil))
+      (agent-workflow-test-merge--asking
+          (lambda (args)
+            (when (equal (car args) "status") (agent-workflow-merge-stop (car started))))
+        (setq started (agent-workflow-test-merges--start (list project) (list lib)))
+        (should (agent-workflow-test-merge--wait (cdr started))))
+      (let ((result (agent-workflow-test-merges--result started project lib)))
+        (should (eq (plist-get result :result) 'stopped))
+        (should (equal (agent-workflow-test-merges--each result) '(stopped stopped))))
+      (should (equal (mapcar #'agent-workflow-test-merges--main (list project lib)) mains)))))
 
 (ert-deftest agent-workflow-merge/several-too-late ()
   "The first landing: not stopped any more, and Emacs quitting waits for
