@@ -107,7 +107,10 @@ roles of a crew's agents. Only its jobs take `role: NAME` (`role: user`: the use
 agent's, `parts` (a name and the regexp of the commands that are it, each). A step that code does takes `holds` too, the
 repositories it works on (`project`, or a repository's folder's name; a list for several), and a merge `with: suite`
 and `repositories` (the others whose branch merges with the project's, all or none: `lib: make test` each, or `lib:` for
-no tests). Nothing else. Its format: `docs/workflows.md` of the package, "Flows".
+no tests). Either takes `runs-on: LABEL` too, one label: the machine its commands need, for a `run` its command, for a
+merge its `suite` and each command of its `repositories`, not the merge itself. On any other job it's an error, and so
+it is when whoever reads the flow can't run commands elsewhere. Nothing else. Its format: `docs/workflows.md` of the
+package, "Flows".
 
 ## What the check refuses
 
