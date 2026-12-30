@@ -323,6 +323,24 @@ Run the tests in batch, not in your own Emacs: the test helper points `user-emac
 `GIT_CONFIG_NOSYSTEM` in Emacs's environment, advises `server-start`, and adds a mock agent kind, none of which you
 want in your session.
 
+### On a Mac, in Docker
+
+On a Mac with Docker running, `make test` runs the tests in a Linux container (`scripts/test-docker.sh`), where programs
+start faster. The output, the exit status and the variables are the same: `TEST_FILES`, `AGENT_UI` and `DEPS`.
+
+- **Without Docker** (not installed, or not running), they run on the Mac, and a line says so. The same with an
+  `EMACS` of your own.
+- **On the Mac on purpose:** `TESTS_ON=local make test`. A change that touches what differs there (processes, files,
+  sockets, the display) needs it: CI runs the tests on Ubuntu only, so nothing else runs them on macOS.
+- **A test that fails in Docker is a failure.** It isn't run again on the Mac.
+- **Its image** has Emacs 31.1 (`scripts/test.Dockerfile`). It's built the first time, in two minutes or so, and again
+  when that file changes. `TESTS_IMAGE` names another; one named `doom-config-tests`, the maintainer's, is used when
+  it's there.
+- **The tests get a copy of your checkout.** What they write there is gone with the container. A failed run's logs are
+  on the Mac, at the path it prints, when it prints one.
+
+On Linux, `make test` runs them directly.
+
 ## Documentation
 
 The user's documentation is in [docs/](docs/) and the [README](README.md). What agents read is the two skills, which

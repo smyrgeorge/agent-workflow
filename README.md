@@ -266,7 +266,7 @@ never hands work on. It ends its step with `agent-workflow done OUTCOME "notes"`
 make deps        # clone the dependencies into .deps/
 make compile     # byte-compile, warnings as errors
 make lint        # package-lint and checkdoc
-make test        # the unit tests, in emacs -Q (git on PATH)
+make test        # the unit tests, in emacs -Q (git on PATH); on a Mac, in Docker
 make AGENT_UI=~/dev/agent-ui test   # against a working copy of Agent UI
 make melpazoid   # the checks MELPA's reviewers run (scripts/melpazoid.sh: Docker; Agent UI installed first)
 scripts/release.sh   # a release: agent-workflow.el's version tagged (vX.Y.Z) and pushed, checked first

@@ -33,6 +33,8 @@ In short, before a change is done:
 - Tests run with `make test`, in `emacs -Q --batch`, with git on PATH. Don't load the test files into a running Emacs:
   the test helper points `user-emacs-directory` and Agent UI's trust file at a temp folder and sets `GIT_CONFIG_GLOBAL`
   in Emacs's environment.
+- On a Mac with Docker running, `make test` runs them in a Linux container. `TESTS_ON=local make test` runs them on the
+  Mac, for a change to what differs there: CI doesn't ([CONTRIBUTING.md](CONTRIBUTING.md#on-a-mac-in-docker)).
 - A change to a workflow's keys, a kind of step, a `bin/agent-workflow` operation or its reply updates
   [docs/](docs/) and the skills with it. The tests check the skills' workflows and agents as `agent-workflow check`
   does, and that every `M-x agent-workflow-...` the docs and the skill name is a command.

@@ -82,8 +82,10 @@ checkdoc:
 # issues a test tracker's (in memory), out of reach of the user's Emacs
 # server: in a socket folder of their own, the user's watched
 # (scripts/test.sh).
+# On a Mac with Docker running, in a container (scripts/test-docker.sh);
+# TESTS_ON=local: on the Mac.
 test:
-	scripts/test.sh $(BATCH) -L tests $(addprefix -L ,$(wildcard $(TEST_DEPS))) -- $(TEST_FILES)
+	scripts/test-docker.sh scripts/test.sh $(BATCH) -L tests $(addprefix -L ,$(wildcard $(TEST_DEPS))) -- $(TEST_FILES)
 
 # The README's screenshots, made again (macOS; see scripts/media.sh).
 media:
