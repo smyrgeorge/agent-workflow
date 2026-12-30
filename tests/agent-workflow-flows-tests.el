@@ -160,11 +160,11 @@ jobs:
              ("    role: builder\n    outcomes: end\n"
               (5 "outcomes: each an outcome, then what it does (continue, rerun JOB, goto JOB, flow NAME, flow NAME JOB, or end)"))
              ("    role: builder\n    approve: true\n"
-              (5 "approve: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with:, holds: and runs-on:"))
+              (5 "approve: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with:, holds:, runs-on: and batch:"))
              ("    role: builder\n    if: (always)\n"
-              (5 "if: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with:, holds: and runs-on:"))
+              (5 "if: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with:, holds:, runs-on: and batch:"))
              ("    role: builder\n    steps:\n      - run: x\n"
-              (5 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with:, holds: and runs-on:"))
+              (5 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with:, holds:, runs-on: and batch:"))
              ("    role: builder\n    parts:\n      suite: \"make test\"\n      merge: \"git \\\\(merge\"\n"
               (7 "part merge: git \\(merge: not a regexp: Unmatched ( or \\("))
              ("    role: builder\n    parts:\n      suite: \"x*\"\n" (6 "part suite: x*: it matches any command"))
@@ -214,7 +214,7 @@ jobs:
     (should (equal said '((warning 1 "unknown key budget: ignored (name, description, jobs)")
                           (warning 1 "no description: say which issues it's for (description: ...)")
                           (warning 3 "done: continue: several jobs need x (y, z): say which (goto JOB)")
-                          (warning 5 "unknown key colour: ignored (role, workflow, uses, run, with, holds, runs-on, needs, outcomes, parts)"))))))
+                          (warning 5 "unknown key colour: ignored (role, workflow, uses, run, with, holds, runs-on, batch, needs, outcomes, parts)"))))))
 
 (ert-deftest agent-workflow-flows/another-s-errors-its-own ()
   "A flow that isn't YAML, and a workflow with errors, are said once where
@@ -330,7 +330,7 @@ and leaves the flow out."
              ("    run: make\n    parts:\n      suite: make\n"
               (9 "parts: only of an agent's step (role: NAME): its commands say them"))
              ("    run: make\n    steps:\n      - run: x\n"
-              (9 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with:, holds: and runs-on:"))
+              (9 "steps: not in a flow: a job takes one of role:, workflow:, uses: and run:, and needs:, outcomes:, parts:, with:, holds:, runs-on: and batch:"))
              ("    run: make\n    outcomes:\n      done: flow a x\n"
               (10 "done: flow a x: a's x is a step that code does: no issue starts there"))))
     (pcase-let ((`(,flow . ,said) (agent-workflow-test-flows--said
@@ -568,6 +568,57 @@ Said once to one from before the steps that code does."
   (let ((keys "    run: make\n    runs-on: heavy\n"))
     (should (equal (agent-workflow-test-flows--holding keys)
                    '(nil (error 8 "job x: runs-on: the package that reads this flow (agent-workspace, say) is too old to run it on another machine; update it"))))
+    (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding keys :code-steps nil)))
+      (should-not job)
+      (should (length= said 1))
+      (should (string-prefix-p "job x: run: a step that code does" (nth 2 (car said)))))))
+
+;; ====== FOR HOW MANY ISSUES ======
+
+(ert-deftest agent-workflow-flows/batch ()
+  "How many issues a command runs once for, on any machine; none without it."
+  (pcase-dolist (`(,keys . ,batch)
+                 '(("    run: make\n    batch: 4\n" . 4)
+                   ("    batch: 1\n    run: make\n" . 1)
+                   ("    run: make\n    holds: lib\n    runs-on: heavy\n    batch: 12\n" . 12)
+                   ("    run: make\n")))
+    (ert-info (keys)
+      (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding keys :batch t :runs-on t)))
+        (should-not said)
+        (should job)
+        (should (equal (plist-get job :batch) batch))
+        (should (eq (and (plist-member job :batch) t) (and batch t)))))))
+
+(ert-deftest agent-workflow-flows/batch-wrong ()
+  "Of another step, a merge too, or no whole number above 0: an error at its
+line, its flow left out."
+  (let ((only "batch: only of a command (run: COMMAND)")
+        (number "job x: batch %s: how many issues it runs for at once, at most: a whole number above 0"))
+    (pcase-dolist (`(,keys . ,error)
+                   `(("    role: builder\n    batch: 4\n" . ,only)
+                     ("    role: user\n    batch: 4\n" . ,only)
+                     ("    workflow: review\n    batch: 4\n" . ,only)
+                     ("    uses: merge\n    batch: 4\n"
+                      . "job x: batch: only of a command (run: COMMAND): a merge takes one issue at a time")
+                     ("    run: make\n    batch: 0\n" . ,(format number "0"))
+                     ("    run: make\n    batch: -2\n" . ,(format number "-2"))
+                     ("    run: make\n    batch: 2.5\n" . ,(format number "2.5"))
+                     ("    run: make\n    batch: '4'\n" . ,(format number "4"))
+                     ("    run: make\n    batch: true\n" . ,(format number "true"))
+                     ("    run: make\n    batch: [4]\n" . ,(format number "(4)"))))
+      (ert-info (keys)
+        (should (equal (agent-workflow-test-flows--holding keys :batch t) (list nil (list 'error 8 error))))))
+    (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding "    run: make\n    batch:\n" :batch t)))
+      (should-not job)
+      (should (length= said 1))
+      (should (string-search "a whole number above 0" (nth 2 (car said)))))))
+
+(ert-deftest agent-workflow-flows/batch-not-known ()
+  "To a reader that doesn't say it knows it, it's an error: never ignored.
+Said once to one from before the steps that code does."
+  (let ((keys "    run: make\n    batch: 4\n"))
+    (should (equal (agent-workflow-test-flows--holding keys)
+                   '(nil (error 8 "job x: batch: the package that reads this flow (agent-workspace, say) is too old to run a command for several issues; update it"))))
     (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding keys :code-steps nil)))
       (should-not job)
       (should (length= said 1))

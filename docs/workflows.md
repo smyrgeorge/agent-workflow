@@ -674,6 +674,7 @@ jobs:
 - **An outcome left out:** `done` continues, and `failed` goes to the user.
 - **`holds`** names the repositories the step works on ([below](#the-repositories-a-step-holds)).
 - **`runs-on`** names the kind of machine its commands need ([below](#on-another-machine)).
+- **`batch`**, of a `run`, says for how many waiting issues it may run once ([below](#once-for-several-issues)).
 - **It needs a job before it:** no issue starts at such a step, so no other flow's outcome may lead to one.
 
 Agent workflow only reads and checks these steps. Whoever follows the flow does them, and has to know them: it says so
@@ -752,6 +753,27 @@ merge:
   update it: it would run the command on your computer.
 - A workflow's steps don't take it.
 
+### Once for several issues
+
+`batch` says that one run of a command may do the step of several issues that wait there:
+
+```yaml
+publish:
+  needs: review
+  run: scripts/publish.sh
+  holds: changed
+  batch: 4
+```
+
+- It's a whole number above 0: how many issues one run is for, at most. Without it, a run is for one issue.
+- It's of a `run` alone. On a merge it's an error: a merge takes one issue at a time.
+- Which issues run together, how the command is told of them, and what its failure means for each are up to whoever
+  follows the flow. It has to say that it knows `batch` as it reads the flows ([`:batch`](lisp.md#flows)). For one that
+  doesn't, `batch` is an error that says to update it.
+- Write the command for it: it has to work on every issue it's told of, and be safe to run again on some of them after it
+  failed.
+- A workflow's steps don't take it.
+
 ### What's inside a step
 
 An agent's step may list its `parts`, in order: each a name, and a regexp of the commands that
@@ -774,6 +796,8 @@ Before its first part, the step has only its own name.
 - `holds` of a step that code doesn't do; an empty one; an item that isn't a name; a repository there isn't.
 - `runs-on` of a step that code doesn't do; one that isn't a label; any at all, when whoever reads the flow doesn't run
   commands on another machine.
+- `batch` of a merge, or of a step that code doesn't do; one that isn't a whole number above 0; any at all, when whoever
+  reads the flow doesn't run a command for several issues.
 - `repositories` with none in it; `project` among them; a name that isn't one, or a repository there isn't; any at all,
   when whoever reads the flow doesn't merge them.
 - `approve`, `if`, `steps`, or another key of a workflow's jobs and steps.
