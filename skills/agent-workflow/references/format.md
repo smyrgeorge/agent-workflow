@@ -105,7 +105,8 @@ roles of a crew's agents. Only its jobs take `role: NAME` (`role: user`: the use
 `goto JOB`, `flow NAME [JOB]` (or a list of them) or `end`. In a workflow, each is an error. A flow's jobs take `needs`,
 `outcomes`, one of `role`, `workflow`, `uses: merge` and `run: COMMAND` (the last two: steps that code does), and, an
 agent's, `parts` (a name and the regexp of the commands that are it, each). A step that code does takes `holds` too, the
-repositories it works on (`project`, or a repository's folder's name; a list for several), and a merge `with: suite`
+repositories it works on (`project`, or a repository's folder's name; a list for several; of a `run`, `changed` too: those
+that the issue's work changed, an error when whoever reads the flow can't find them), and a merge `with: suite`
 and `repositories` (the others whose branch merges with the project's, all or none: `lib: make test` each, or `lib:` for
 no tests). Either takes `runs-on: LABEL` too, one label: the machine its commands need, for a `run` its command, for a
 merge its `suite` and each command of its `repositories`, not the merge itself. On any other job it's an error, and so

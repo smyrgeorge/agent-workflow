@@ -432,6 +432,39 @@ whether the repositories are known or not."
         (should (equal (apply #'agent-workflow-test-flows--holding (car case) options)
                        (list nil (cons 'error (cadr case)))))))))
 
+(ert-deftest agent-workflow-flows/holds-changed ()
+  "A command may hold what the issue changed, alone or beside names: the word
+passed on, whatever repositories there are, even one of that name."
+  (pcase-dolist (`(,holds . ,names)
+                 '(("changed" "changed")
+                   ("[project, changed, lib, changed]" "project" "changed" "lib")))
+    (dolist (options '(nil (:repositories ("lib")) (:repositories ("lib" "changed"))))
+      (ert-info ((format "%s, %S" holds options))
+        (pcase-let ((`(,job . ,said) (apply #'agent-workflow-test-flows--holding
+                                            (format "    run: make\n    holds: %s\n" holds) :holds-changed t options)))
+          (should-not said)
+          (should (equal (plist-get job :holds) names)))))))
+
+(ert-deftest agent-workflow-flows/holds-changed-wrong ()
+  "On a merge, on a step no code does, and to a reader that doesn't say it
+knows it, an error at its line: never taken for a repository of that name.
+Said once to one from before the steps that code does."
+  (pcase-dolist (`(,keys ,options . ,error)
+                 '(("    uses: merge\n    holds: changed\n" (:holds-changed t)
+                    8 "job x: holds changed: only of a command (run: COMMAND): a merge finds the repositories it changes itself")
+                   ("    uses: merge\n    holds:\n      - project\n      - changed\n" (:holds-changed t)
+                    10 "job x: holds changed: only of a command (run: COMMAND): a merge finds the repositories it changes itself")
+                   ("    role: builder\n    holds: changed\n" (:holds-changed t)
+                    8 "holds: only of a step that code does (uses: merge, run: COMMAND)")
+                   ("    run: make\n    holds: [project, changed]\n" (:repositories ("changed"))
+                    8 "job x: holds changed: the package that reads this flow (agent-workspace, say) is too old to find them; update it")))
+    (ert-info (keys)
+      (should (equal (apply #'agent-workflow-test-flows--holding keys options) (list nil (cons 'error error))))))
+  (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding "    run: make\n    holds: changed\n" :code-steps nil)))
+    (should-not job)
+    (should (length= said 1))
+    (should (string-prefix-p "job x: run: a step that code does" (nth 2 (car said))))))
+
 ;; ====== WHAT A MERGE MERGES TOO ======
 
 (defun agent-workflow-test-flows--merging (repositories &rest options)

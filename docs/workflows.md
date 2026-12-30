@@ -698,6 +698,12 @@ publish:
 - `project` is the project's own repository. Any other name is the name of a repository's folder: `lib` for `~/dev/lib`.
 - Whoever reads the flows says which repositories there are ([`:repositories`](lisp.md#flows)). Another name is then an
   error. If it doesn't say, names aren't checked.
+- `changed`, of a `run` alone, is every repository that the issue's work changed, whichever those are. It can stand
+  beside names: `holds: [project, changed]`.
+  - Whoever follows the flow finds them, and has to say that it does as it reads the flows
+    ([`:holds-changed`](lisp.md#flows)). For one that doesn't, `changed` is an error that says to update it.
+  - A merge finds its repositories itself, so `changed` is an error there.
+  - Like `project`, the word is taken: a repository whose folder is called `changed` can't be named in `holds`.
 - Without `holds`, the flow doesn't say what the step works on. What that means is up to whoever follows the flow.
 
 ### A merge in several repositories

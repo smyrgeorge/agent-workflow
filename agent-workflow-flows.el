@@ -89,7 +89,11 @@
 ;; others meanwhile.  project is the project's own; another is a repository's
 ;; folder's name, one the reader says there is (`agent-workflow-flows',
 ;; :repositories).  Without holds:, the job has no :holds: what that means is
-;; the reader's to say.
+;; the reader's to say.  changed, of a command alone, is every repository that
+;; the issue's work changed: which those are, the reader finds, so it says that
+;; it can (`agent-workflow-flows', :holds-changed); to any other it's an error.
+;; It's read as the name changed, and so no repository's: one whose folder is
+;; called that can't be held.  A merge finds its repositories itself.
 ;;
 ;; repositories: of a merge's with: are the other repositories merged with the
 ;; project's, as one (`agent-workflow-merge-branches').  Each is named as in
@@ -127,10 +131,11 @@
 ;; doesn't know them, no command, or several lines of them, an outcome but
 ;; done and failed, one that needs no job, or that another flow leads to, any
 ;; at all when the reader doesn't know them, a holds: that's empty, or has an
-;; item that isn't a name, or a repository there isn't, a runs-on: that isn't
-;; one label, or any when the reader doesn't know it; holds: or runs-on: of any
-;; other step.  Warnings: no description, an unknown key, continue where
-;; several jobs need the job, runs-on: of a merge with no command.
+;; item that isn't a name, or a repository there isn't, or changed, of a merge
+;; or when the reader doesn't know it, a runs-on: that isn't one label, or any
+;; when the reader doesn't know it; holds: or runs-on: of any other step.
+;; Warnings: no description, an unknown key, continue where several jobs need
+;; the job, runs-on: of a merge with no command.
 
 ;;; Code:
 
@@ -203,14 +208,15 @@ It has uses: or run:, and no role: nor workflow:."
        (or (assoc "uses" spec) (assoc "run" spec))
        (not (or (assoc "role" spec) (assoc "workflow" spec)))))
 
-(defun agent-workflow--flow-read (loaded flows roles repositories workflows code-steps merge-repositories runs-on)
+(defun agent-workflow--flow-read (loaded flows roles repositories workflows
+                                         code-steps merge-repositories runs-on holds-changed)
   "LOADED (`agent-workflow--flow-load') checked: (FLOW . PROBLEMS).
 FLOW is a plist (see the top of this file), nil if it has errors.  FLOWS:
 those of its folder, loaded; ROLES: the roles' names, REPOSITORIES: the
 repositories' (any: not checked); WORKFLOWS: the project's, an alist of a
 name and a workflow, or :broken.
-CODE-STEPS, MERGE-REPOSITORIES and RUNS-ON: as `agent-workflow-flows' takes
-them."
+CODE-STEPS, MERGE-REPOSITORIES, RUNS-ON and HOLDS-CHANGED: as
+`agent-workflow-flows' takes them."
   (let* ((name (plist-get loaded :name))
          (file (plist-get loaded :file))
          (data (plist-get loaded :data))
@@ -250,7 +256,7 @@ them."
                                   (cl-loop for (job . spec) in jobs
                                            collect (cons job (agent-workflow--flow-job-read
                                                               job spec needs flows roles repositories workflows
-                                                              code-steps merge-repositories runs-on #'problem)))))
+                                                              code-steps merge-repositories runs-on holds-changed #'problem)))))
             (agent-workflow--cycle-said needs #'problem)
             (setq flow (plist-put flow :workflows
                                   (cl-loop for used in (seq-uniq (delq nil (mapcar (lambda (job) (plist-get (cdr job) :workflow))
@@ -260,11 +266,11 @@ them."
     (cons (unless (agent-workflow--errors-p problems) flow) problems)))
 
 (defun agent-workflow--flow-job-read (job spec needs flows roles repositories workflows
-                                         code-steps merge-repositories runs-on problem)
+                                         code-steps merge-repositories runs-on holds-changed problem)
   "The job JOB of a flow, SPEC as read: a plist (see the top of this file).
 NEEDS: every job's needs (an alist); FLOWS, ROLES, REPOSITORIES, WORKFLOWS,
-CODE-STEPS, MERGE-REPOSITORIES and RUNS-ON as `agent-workflow--flow-read'
-takes them.  PROBLEM says what's wrong."
+CODE-STEPS, MERGE-REPOSITORIES, RUNS-ON and HOLDS-CHANGED as
+`agent-workflow--flow-read' takes them.  PROBLEM says what's wrong."
   (let ((read (list :name job))
         (path (list "jobs" job))
         (code (agent-workflow--flow-code-p spec)))
@@ -327,7 +333,15 @@ takes them.  PROBLEM says what's wrong."
             ("holds"
              (if (or (assoc "role" spec) (assoc "workflow" spec))
                  (funcall problem 'error at "holds: only of a step that code does (uses: merge, run: COMMAND)")
-               (when-let* ((holds (agent-workflow--flow-holds-read value at job repositories problem)))
+               (when-let* ((holds (agent-workflow--flow-holds-read
+                                   value at job repositories
+                                   (cond ((not code-steps) t) ; Said of the job itself.
+                                         ((assoc "uses" spec)
+                                          "only of a command (run: COMMAND): a merge finds the repositories it changes itself")
+                                         ((not holds-changed)
+                                          "the package that reads this flow (agent-workspace, say) is too old to find them; update it")
+                                         (t))
+                                   problem)))
                  (setq read (plist-put read :holds holds)))))
             ("runs-on"
              (cond ((or (assoc "role" spec) (assoc "workflow" spec))
@@ -399,18 +413,23 @@ takes them.  PROBLEM says what's wrong."
     (funcall problem 'error at "%s: one command, on one line (make test); several go in a script" what)
     nil))
 
-(defun agent-workflow--flow-holds-read (value at job repositories problem)
+(defun agent-workflow--flow-holds-read (value at job repositories changed problem)
   "The repositories the job JOB holds, VALUE as read at AT: their names.
 \"lib\" is (\"lib\"), [project, lib, lib] is (\"project\" \"lib\").  One that
 isn't a folder's name, or that's neither project nor one of REPOSITORIES
-\(any: not checked), is left out, PROBLEM saying why; so is an empty VALUE."
+\(any: not checked), is left out, PROBLEM saying why; so is an empty VALUE.
+\"changed\" stays as it is, no repository's name: CHANGED is t if JOB may say
+it, else why it may not."
   (if (memq value '(nil :null))
       (funcall problem 'error at "job %s: holds: empty: project, or a repository's name, or a list of them" job)
     (let ((several (proper-list-p value)))
       (seq-uniq
        (cl-loop for name in (if several value (list value)) for i from 0
-                when (agent-workflow--flow-repository-p name (if several (append at (list i)) at)
-                                                        (format "job %s: holds" job) repositories t problem)
+                for here = (if several (append at (list i)) at)
+                when (cond ((not (equal name "changed"))
+                            (agent-workflow--flow-repository-p name here (format "job %s: holds" job) repositories t problem))
+                           ((stringp changed) (ignore (funcall problem 'error here "job %s: holds changed: %s" job changed)))
+                           (t))
                 collect name)))))
 
 (defun agent-workflow--flow-repository-p (name at what repositories project problem)
@@ -537,7 +556,7 @@ its, or one that code does, said with PROBLEM: nil."
 
 (cl-defun agent-workflow-flows (directory &key (roles 'any) (repositories 'any)
                                      (project (agent-workflow-project directory))
-                                     code-steps merge-repositories runs-on)
+                                     code-steps merge-repositories runs-on holds-changed)
   "The flows of DIRECTORY, its NAME.yml files, read and checked anew.
 \(FLOWS . PROBLEMS): FLOWS an alist of a name and its flow (a plist: see
 the top of agent-workflow-flows.el), those with errors left out; PROBLEMS,
@@ -553,6 +572,9 @@ MERGE-REPOSITORIES: non-nil if you merge a merge's :repositories with the
 project's branch; else they're an error likewise.
 RUNS-ON: non-nil if you run a step's commands on a machine with its :runs-on,
 a label; else it's an error likewise.
+HOLDS-CHANGED: non-nil if you find the repositories that an issue changed,
+for a command whose holds: has changed (\"changed\" in its :holds); else it's
+an error likewise.
 No such folder: nil."
   (when (file-directory-p directory)
     (let* ((project (and project (file-name-as-directory (expand-file-name project))))
@@ -568,7 +590,7 @@ No such folder: nil."
       (dolist (flow loaded)
         (puthash (plist-get flow :file) project agent-workflow--flow-files)
         (pcase-let ((`(,read . ,found) (agent-workflow--flow-read flow loaded roles repositories workflows
-                                                                       code-steps merge-repositories runs-on)))
+                                                                       code-steps merge-repositories runs-on holds-changed)))
           (setq problems (append problems found))
           (when read
             (push (cons (plist-get flow :name) read) flows))))
