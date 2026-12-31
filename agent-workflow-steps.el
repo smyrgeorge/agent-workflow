@@ -95,6 +95,7 @@
 (require 'agent-workflow-pool)
 (require 'agent-workflow-runs)
 (require 'agent-workflow-queue)
+(require 'agent-workflow-place)
 (require 'agent-workflow-merge)
 
 (declare-function agent-workflow-fail "agent-workflow-resume")
@@ -346,8 +347,10 @@ Journaled as EVENT, unless the run stopped it."
 
 (defun agent-workflow--stop-process (run job)
   "JOB of RUN's script or merge stopped, if one is going:
-nothing more of it reaches the run.  Its merge's rebase is undone, soon
+nothing more of it reaches the run.  Its place being made is stopped too
+\(`agent-workflow--place-stop'), and its merge's rebase undone, soon
 \(`agent-workflow--rebase-stop')."
+  (agent-workflow--place-stop run job)
   (agent-workflow--job-set run job :looking nil)
   (when-let* ((rebase (agent-workflow--rebase-in run))
               ((eq (agent-workflow--rebase-run rebase) run))

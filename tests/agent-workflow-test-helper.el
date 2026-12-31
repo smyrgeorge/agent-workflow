@@ -407,6 +407,11 @@ Its value, or nil."
   "JOB's status in RUN."
   (plist-get (agent-workflow--job run job) :status))
 
+(defun agent-workflow-test-awr--at-work-p (run job)
+  "Whether JOB of RUN runs, the place it works in made."
+  (and (eq (agent-workflow-test-awr--job run job) 'running)
+       (not (plist-get (agent-workflow--job run job) :starting))))
+
 (defun agent-workflow-test-awr--agent (run job)
   "The agent JOB of RUN holds, once it has one."
   (agent-workflow-test-awr--wait (lambda () (plist-get (agent-workflow--job run job) :agent))))

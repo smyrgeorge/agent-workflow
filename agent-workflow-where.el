@@ -147,7 +147,7 @@ files aren't committed there; :checkout t, nothing merged or deleted."
          (issue (agent-workflow-run-issue run))
          (default-directory project)
          (dir (agent-workflow-worktree-directory project issue))
-         (live (file-exists-p (expand-file-name ".git" dir)))
+         (live (eq (agent-workflow--worktree-state dir) 'whole))
          (made (or (and live (let ((default-directory dir))
                                (car (agent-workflow--git-lines "branch" "--show-current"))))
                    (agent-workflow--run-branch-made run)))

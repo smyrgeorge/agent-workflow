@@ -93,7 +93,7 @@ own (rewrites-history:): its commits move then, not lost
 \(`agent-workflow--rebased', `agent-workflow--rewritten' move the jobs'
 :end-commit after)."
   (let ((dir (agent-workflow--work-directory run)))
-    (when (and (file-directory-p dir)
+    (when (and (eq (agent-workflow--worktree-state dir) 'whole)
                (not (seq-some (lambda (job) (plist-get (cdr job) :resolving)) (agent-workflow-run-jobs run)))
                (not (agent-workflow--rebase-in run))
                (not (agent-workflow--rebasing-p dir))

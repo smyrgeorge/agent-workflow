@@ -298,11 +298,15 @@ from there, its work not done again."
           (agent-workflow--refresh run)
           (agent-workflow--step-finished run job))
       (agent-workflow--job-set run job :ask nil :status 'running :why nil :finished nil
-                               :back (and (eq (plist-get step :kind) 'agent)
-                                          (list :step index :by by :session (plist-get state :session)
-                                                ;; Why, for its agent.
-                                                :interrupted (agent-workflow--interrupted-why
-                                                              (plist-get state :ask)))))
+                               ;; Stopped before it started: nothing to go on
+                               ;; with (sent back, its note still told).
+                               :back (if (plist-get state :starting)
+                                         (plist-get state :back)
+                                       (and (eq (plist-get step :kind) 'agent)
+                                            (list :step index :by by :session (plist-get state :session)
+                                                  ;; Why, for its agent.
+                                                  :interrupted (agent-workflow--interrupted-why
+                                                                (plist-get state :ask))))))
       (agent-workflow--refresh run)
       (agent-workflow--step-start run job index))))
 
@@ -337,6 +341,9 @@ instead (budget, closed...), said so, once."
       (agent-workflow--stop-process run (car job))
       (when (plist-get state :snapshot)
         (agent-workflow-snapshot-remove (agent-workflow-run-project run) (agent-workflow-run-issue run) (car job)))
+      ;; Its place not made yet: it never started, pending as those after it.
+      (when (plist-get state :starting)
+        (agent-workflow--job-set run (car job) :status 'pending :why nil :starting nil))
       (agent-workflow--job-set run (car job) :agent nil :process nil :snapshot nil :pool nil))))
 
 (defun agent-workflow--cancel-jobs (run &optional except)
@@ -450,8 +457,10 @@ checkout, nor a newer run's on its issue)."
   (and (memq (agent-workflow-run-state run) agent-workflow--ended)
        (not (agent-workflow-run-checkout-p run))
        (agent-workflow--newest-run-p run)
-       (file-exists-p (expand-file-name ".git" (agent-workflow-worktree-directory
-                                                (agent-workflow-run-project run) (agent-workflow-run-issue run))))))
+       ;; One git was cut off making is cleared by itself (place.el).
+       (eq (agent-workflow--worktree-state (agent-workflow-worktree-directory
+                                            (agent-workflow-run-project run) (agent-workflow-run-issue run)))
+           'whole)))
 
 (cl-defun agent-workflow--remove-worktree (run &key (by "you"))
   "RUN's worktree removed (its changes not committed lost), its snapshots too;

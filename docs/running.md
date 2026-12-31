@@ -102,6 +102,10 @@ The issue's worktree is `.agent-shell/agent-workflow/worktrees/ISSUE`, on the is
 (`feat/demo-a1b-lexer-escapes`, `fix/` for a bug). It's made from your checkout's HEAD the first time a job needs it,
 locked with the issue as its reason, and kept out of git (`.agent-shell/` goes in the repository's `info/exclude`).
 
+Git makes worktrees and snapshots in the background, with your repository's `post-checkout` hook, however long that
+takes. The job's first step starts once they're there. Until then the job says `waiting for its worktree`, and counts for
+the [limits](#limits). If git fails, the run asks you, with what git said: go on (try again), skip the step, or stop.
+
 A job running a whole workflow (`workflow: leaks`) has its jobs put in the run, named `leaks.audit`, `leaks.fix`: they
 run, wait and are sent back as the run's own ([A job running a workflow](workflows.md#a-job-running-a-workflow)).
 
@@ -119,6 +123,7 @@ build: waiting for an agent: 3 of 3 work
 build: waiting: feature at its limit, 3 of 3 agents
 merge: waiting: merge at its limit, 1 of 1
 docs: waiting for build, which edits the branch
+build: waiting for its worktree
 build: waiting: runs are paused
 ```
 
@@ -640,6 +645,8 @@ agent-workflow unpause
 - Its worktree is then removed by itself 10 seconds later (`agent-workflow-worktree-removal-delay`; nil: never), its
   pane counting down. **Keep worktree** stops it. It's removed only if nothing in it would be lost (no uncommitted
   changes); otherwise it stays. Its branch then goes too, if it has no commit of its own.
+- Cancelled while git makes a job's worktree or snapshot, git and its hook stop, and what they left half made is removed.
+  That job never started: it stays pending.
 - A run that fails is handled the same way.
 - **Removing a worktree** that a finished run kept (you kept it, or it had uncommitted changes) asks first, saying what
   goes: its uncommitted changes are lost. Its branch is deleted if it has no commit of its own; otherwise it's kept.

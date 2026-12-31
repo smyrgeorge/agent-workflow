@@ -57,6 +57,7 @@
 (require 'agent-workflow-worktree)
 (require 'agent-workflow-tracker)
 
+(declare-function agent-workflow--starting-agents "agent-workflow-place")
 (declare-function agent-ui-canvas-session "agent-ui-agent" (canvas))
 (declare-function agent-workflow--count-tokens "agent-workflow-budget" ())
 
@@ -189,8 +190,10 @@ was asked for (its step's, else its agent's)."
     (and (buffer-live-p buffer) (buffer-local-value 'agent-workflow--agent buffer))))
 
 (defun agent-workflow-pool-used ()
-  "How many of the pool's agents work: those whose session lives."
-  (seq-count (lambda (agent) (buffer-live-p (agent-workflow-agent-buffer agent))) agent-workflow--agents))
+  "How many of the pool's agents work: those whose session lives.
+Those about to start, their job's worktree being made, too."
+  (+ (seq-count (lambda (agent) (buffer-live-p (agent-workflow-agent-buffer agent))) agent-workflow--agents)
+     (agent-workflow--starting-agents)))
 
 ;; ====== ANOTHER TOOL'S AGENTS THERE ======
 

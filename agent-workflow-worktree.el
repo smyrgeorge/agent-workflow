@@ -33,7 +33,8 @@
 ;; (fix/ for a bug, feat/ for a feature: fix/demo-a1b-lexer-escapes), made
 ;; from your checkout's HEAD the first time a job needs it, else reused as
 ;; it is.  It's locked with the issue as its reason, so `git worktree prune'
-;; and `remove' leave it alone, and kept until its run ends.
+;; and `remove' leave it alone, and kept until its run ends.  A job starting
+;; has it made in the background, Emacs not waiting (place.el).
 ;;
 ;; A workflow's own run (no ticket, runs.el) has its workflow's name for
 ;; ISSUE and a branch of its own, run/NAME-N, made anew each run.
@@ -173,6 +174,90 @@ the project nor a branch gets a changed .gitignore."
   (when-let* ((file (agent-workflow--exclude-file project)))
     (agent-workflow--exclude file)))
 
+;; ====== NOW, OR IN THE BACKGROUND ======
+;; A worktree, a snapshot are made by one code, written as steps, each given
+;; what follows it.  A command of yours makes them now, Emacs waiting; a
+;; job's start gives a making, and git then runs in the background (`git
+;; worktree add' checks a whole repository out, then runs its post-checkout
+;; hook, which may take minutes).
+
+(cl-defstruct (agent-workflow--making (:constructor agent-workflow--making-make)
+                                      (:copier nil))
+  process                ; git's, while a command that changes something runs
+  stopped                ; non-nil once it's stopped: nothing more of it runs
+  release                ; what gives back the folder it holds, or nil
+  over                   ; non-nil once it ended
+  then)                  ; called once with (:made WHERE) or (:error ERR); not if it's stopped
+
+(defun agent-workflow--making-end (making result)
+  "MAKING ends with RESULT: the folder it holds given back, its `then' told.
+Stopped, it's told nothing."
+  (unless (agent-workflow--making-over making)
+    (setf (agent-workflow--making-over making) t)
+    (when-let* ((release (agent-workflow--making-release making)))
+      (setf (agent-workflow--making-release making) nil)
+      (funcall release))
+    (unless (agent-workflow--making-stopped making)
+      (funcall (agent-workflow--making-then making) result))))
+
+(defun agent-workflow--making-later (making function)
+  "FUNCTION called soon, out of any sentinel, for MAKING.
+Not if it was stopped meanwhile: it ends; an error of FUNCTION's ends it."
+  (run-at-time 0 nil
+               (lambda ()
+                 (condition-case err
+                     (if (agent-workflow--making-stopped making)
+                         (agent-workflow--making-end making nil)
+                       (funcall function))
+                   (error (agent-workflow--making-end making (list :error err)))))))
+
+(defun agent-workflow--making-stop (making)
+  "MAKING stopped: the git it runs interrupted, with the hook git runs.
+Killed if they're still there 2 seconds later.  It ends once git has."
+  (setf (agent-workflow--making-stopped making) t)
+  (when-let* ((process (agent-workflow--making-process making))
+              ((process-live-p process)))
+    ;; Interrupted first: git then removes its lock files.
+    (interrupt-process process)
+    (run-at-time 2 nil (lambda () (when (process-live-p process) (delete-process process))))))
+
+(defun agent-workflow--git-read (making read then)
+  "READ, a function asking git, called; THEN called with what it returns.
+MAKING: in the background (`agent-workflow--git-later')."
+  (if (not making)
+      (funcall then (funcall read))
+    (agent-workflow--git-later
+     (lambda ()
+       (unless (agent-workflow--making-stopped making)
+         (condition-case err
+             (list :read (funcall read))
+           (error (list :error err)))))
+     (lambda (answer)
+       (agent-workflow--making-later
+        making (lambda ()
+                 (pcase answer
+                   (`(:error ,err) (signal (car err) (cdr err)))
+                   (`(:read ,value) (funcall then value)))))))))
+
+(defun agent-workflow--git-do (making args then &optional whatever)
+  "Git run with ARGS in `default-directory', to change something.
+THEN called with its exit status; an error with what git said if it
+fails, unless WHATEVER.  MAKING: in the background."
+  (let* ((directory default-directory)
+         (ended (lambda (status output)
+                  (unless (or whatever (eql status 0))
+                    (agent-workflow--refuse "git %s: %s" (car args) (string-trim output)))
+                  (let ((default-directory directory)) (funcall then status)))))
+    (if (not making)
+        (pcase-let ((`(,status . ,output) (agent-workflow--git-call args t)))
+          (funcall ended status output))
+      (setf (agent-workflow--making-process making)
+            (agent-workflow--process
+             "agent-workflow-worktree" (cons "git" args)
+             :on-end (lambda (status output)
+                       (setf (agent-workflow--making-process making) nil)
+                       (agent-workflow--making-later making (lambda () (funcall ended status output)))))))))
+
 ;; ====== THE BRANCH ======
 
 (defconst agent-workflow--slug-length 48 "A slug's most characters.")
@@ -279,13 +364,61 @@ a plist each (:dir, :branch, :locked: its reason, or t)."
     (seq-find (lambda (worktree) (equal (plist-get worktree :dir) dir))
               (agent-workflow--worktrees project))))
 
+(defun agent-workflow--worktree-state (dir)
+  "What's in DIR, a worktree's folder: `whole', `half', or nil, no worktree.
+Half: git was cut off as it checked it out (Emacs quit, its run
+cancelled).  It has no index yet, and git's own lock on it, never one of
+ours, which comes once it's whole.  Read from its files, git not asked."
+  (let ((dot (expand-file-name ".git" dir)))
+    (cond ((file-directory-p dot) 'whole) ; a checkout
+          ((not (file-exists-p dot)) nil)
+          ((when-let* ((own (with-temp-buffer
+                              (insert-file-contents dot)
+                              (and (looking-at "gitdir: \\(.+\\)") (expand-file-name (match-string 1) dir))))
+                       ((not (file-exists-p (expand-file-name "index" own))))
+                       (lock (expand-file-name "locked" own))
+                       ((file-exists-p lock)))
+             (with-temp-buffer
+               (insert-file-contents lock)
+               (not (looking-at-p "agent workflow: "))))
+           'half)
+          (t 'whole))))
+
+(defun agent-workflow--worktree-clear (making dir then)
+  "The worktree DIR of `default-directory' gone, whatever it has; then THEN.
+Git's note of it too, locked or not.  MAKING: in the background."
+  (let ((name (directory-file-name dir)))
+    (agent-workflow--git-do
+     ;; Twice: one git was cut off making is locked.
+     making (list "worktree" "remove" "--force" "--force" name)
+     (lambda (status)
+       (if (eql status 0)
+           (funcall then)
+         ;; Not one git knows, or not wholly removed.
+         (when (file-exists-p dir) (delete-directory dir t))
+         (agent-workflow--worktree-forget making dir then)))
+     t)))
+
+(defun agent-workflow--worktree-forget (making dir then)
+  "Git's note of the worktree DIR, its folder gone, dropped; then THEN.
+Unlocked first: git keeps the note of a locked one.  MAKING: in the
+background."
+  (agent-workflow--git-do making (list "worktree" "unlock" (directory-file-name dir))
+                          (lambda (_status)
+                            (agent-workflow--git-do making '("worktree" "prune") (lambda (_status) (funcall then)) t))
+                          t))
+
 (defun agent-workflow-worktree-reason (&optional directory)
   "Why DIRECTORY's project (default: `default-directory''s)
 can't have a worktree for an issue, or nil if it can."
   (let ((default-directory (file-name-as-directory (expand-file-name (or directory default-directory)))))
-    (cond ((not (agent-workflow-project))
+    ;; As `agent-workflow-project' finds it: a bare one isn't.
+    (cond ((not (and (file-directory-p default-directory)
+                     (when-let* ((common (car (agent-workflow--git-lines "rev-parse" "--path-format=absolute"
+                                                                         "--git-common-dir"))))
+                       (equal (file-name-nondirectory (directory-file-name common)) ".git"))))
            "not a git repository: every issue's work is done in a git worktree of its own")
-          ((not (eql 0 (process-file "git" nil nil nil "rev-parse" "--verify" "--quiet" "HEAD")))
+          ((not (agent-workflow--git-p "rev-parse" "--verify" "--quiet" "HEAD"))
            "no commit yet: an issue's worktree branches from one"))))
 
 (defun agent-workflow-issue-branch-made (project issue)
@@ -320,32 +453,68 @@ ISSUE's worktree in PROJECT, made if it isn't there yet, on its branch
 workflow's own run's; made from your checkout's HEAD if there's none),
 else reused as it is; locked with ISSUE as its reason.  Return (DIR .
 BRANCH), BRANCH the one it's on."
+  (let (made)
+    (agent-workflow--worktree-make nil project issue (list :type type :title title :branch branch)
+                                   (lambda (place) (setq made place)))
+    made))
+
+(defun agent-workflow--worktree-add-args (project issue options)
+  "Git's arguments that add ISSUE's worktree in PROJECT, on its branch.
+OPTIONS as `agent-workflow--worktree-make' has them.  It only reads."
+  (let* ((default-directory project)
+         (dir (directory-file-name (agent-workflow-worktree-directory project issue)))
+         (own (plist-get options :branch))
+         ;; One of its id's made before, under another name (its title
+         ;; changed since): that one.  Its own: that one, if it's there.
+         (made (if own
+                   (and (agent-workflow--git-lines "rev-parse" "--verify" "--quiet" (concat "refs/heads/" own)) own)
+                 (agent-workflow-issue-branch-made project issue))))
+    (if made
+        (list "worktree" "add" dir made)
+      (list "worktree" "add" "-b"
+            (or own (agent-workflow-issue-branch issue (plist-get options :type) (plist-get options :title)))
+            dir (or (plist-get options :from) "HEAD")))))
+
+(defun agent-workflow--worktree-make (making project issue options then)
+  "ISSUE's worktree in PROJECT made if it isn't there; THEN given (DIR . BRANCH).
+As `agent-workflow-worktree' says, OPTIONS its :type, :title and :branch,
+and :from, the commit a branch it makes starts at (nil: HEAD).  One git
+was cut off making is made again.  MAKING: in the background."
   (let* ((project (file-name-as-directory project))
          (dir (agent-workflow-worktree-directory project issue))
-         (default-directory project))
-    (unless (file-exists-p (expand-file-name ".git" dir))
-      (when-let* ((reason (agent-workflow-worktree-reason project)))
-        (user-error "%s: %s" (file-name-nondirectory (directory-file-name project)) reason))
-      (agent-workflow--keep-out-of-git project)
-      ;; Its folder gone by hand: git's note of it pruned first.
-      (process-file "git" nil nil nil "worktree" "prune")
-      (make-directory (file-name-directory (directory-file-name dir)) t)
-      (let* ((own branch)
-             (branch (or own (agent-workflow-issue-branch issue type title)))
-             ;; One of its id's made before, under another name (its title
-             ;; changed since): that one.  Its own: that one, if it's there.
-             (made (if own
-                       (and (agent-workflow--git-lines "rev-parse" "--verify" "--quiet" (concat "refs/heads/" own)) own)
-                     (agent-workflow-issue-branch-made project issue))))
-        (if made
-            (agent-workflow--git "worktree" "add" (directory-file-name dir) made)
-          (agent-workflow--git "worktree" "add" "-b" branch (directory-file-name dir) "HEAD"))))
-    ;; As git lists it, read once (locking it doesn't change its branch).
-    (let ((entry (agent-workflow--worktree-entry project dir)))
-      (unless (plist-get entry :locked)
-        (agent-workflow--git "worktree" "lock" "--reason" (agent-workflow--worktree-reason project issue)
-                             (directory-file-name dir)))
-      (cons dir (plist-get entry :branch)))))
+         (default-directory project)
+         (lock (lambda ()
+                 ;; As git lists it, read once (locking it doesn't change
+                 ;; its branch).
+                 (agent-workflow--git-read
+                  making (lambda () (agent-workflow--worktree-entry project dir))
+                  (lambda (entry)
+                    (let ((default-directory project)
+                          (place (cons dir (plist-get entry :branch))))
+                      (if (plist-get entry :locked)
+                          (funcall then place)
+                        (agent-workflow--git-do
+                         making (list "worktree" "lock" "--reason" (agent-workflow--worktree-reason project issue)
+                                      (directory-file-name dir))
+                         (lambda (_status) (funcall then place)))))))))
+         (state (agent-workflow--worktree-state dir)))
+    (if (eq state 'whole)
+        (funcall lock)
+      (agent-workflow--git-read
+       making (lambda ()
+                (when-let* ((reason (agent-workflow-worktree-reason project)))
+                  (user-error "%s: %s" (file-name-nondirectory (directory-file-name project)) reason))
+                (list (agent-workflow--exclude-file project)
+                      (agent-workflow--worktree-add-args project issue options)))
+       (pcase-lambda (`(,exclude ,args))
+         (let ((default-directory project))
+           (when exclude (agent-workflow--exclude exclude))
+           (make-directory (file-name-directory (directory-file-name dir)) t)
+           ;; Its folder gone by hand: git's note of it dropped first.
+           (funcall (if (eq state 'half) #'agent-workflow--worktree-clear #'agent-workflow--worktree-forget)
+                    making dir
+                    (lambda ()
+                      (agent-workflow--git-do making args (lambda (_status) (funcall lock)))))))))))
 
 (defun agent-workflow-worktree-remove (project issue &optional force)
   "ISSUE's worktree in PROJECT unlocked and removed, its branch kept;
@@ -379,25 +548,32 @@ worktree made if it isn't there, on its branch from TYPE and TITLE, or
 BRANCH).  FROM: (DIR . BRANCH), where its commit is instead (your
 checkout, for a run there).  One there from before is replaced.  Return
 \(DIR BRANCH COMMIT)."
-  (pcase-let* ((`(,worktree . ,branch) (or from (agent-workflow-worktree project issue :type type :title title
-                                                                          :branch branch)))
-               (dir (agent-workflow-snapshot-directory project issue job))
-               (default-directory project)
-               (commit (let ((default-directory worktree)) (agent-workflow--git "rev-parse" "HEAD"))))
-    (agent-workflow--snapshot-add project issue job commit)
-    (list dir branch commit)))
+  (let (made)
+    (agent-workflow--snapshot-make nil project issue job
+                                   (or from (agent-workflow-worktree project issue :type type :title title
+                                                                     :branch branch))
+                                   (lambda (snapshot) (setq made snapshot)))
+    made))
 
-(defun agent-workflow--snapshot-add (project issue job commit)
-  "JOB of ISSUE's snapshot in PROJECT made, detached at COMMIT;
-one there from before replaced.  One git still has a note of, its folder
-gone (removed by hand), is taken over (--force) rather than looked for:
-that took a git worktree list each time, for a folder almost never
-there."
-  (let ((dir (agent-workflow-snapshot-directory project issue job))
-        (default-directory project))
-    (when (file-exists-p dir)
-      (agent-workflow-snapshot-remove project issue job))
-    (agent-workflow--git "worktree" "add" "--force" "--detach" (directory-file-name dir) commit)))
+(defun agent-workflow--snapshot-make (making project issue job from then)
+  "JOB of ISSUE's snapshot in PROJECT made; THEN given (DIR BRANCH COMMIT).
+Detached at the commit FROM, (DIR . BRANCH), is at now; one there from
+before replaced.  One git still has a note of, its folder gone (removed
+by hand, or git cut off), is taken over (--force, twice: a locked one
+too) rather than looked for: that took a git worktree list each time, for
+a folder almost never there.  MAKING: in the background."
+  (let ((dir (agent-workflow-snapshot-directory project issue job)))
+    (agent-workflow--git-read
+     making (lambda () (let ((default-directory (car from))) (agent-workflow--git "rev-parse" "HEAD")))
+     (lambda (commit)
+       (let* ((default-directory (file-name-as-directory project))
+              (add (lambda ()
+                     (agent-workflow--git-do
+                      making (list "worktree" "add" "--force" "--force" "--detach" (directory-file-name dir) commit)
+                      (lambda (_status) (funcall then (list dir (cdr from) commit)))))))
+         (if (file-exists-p dir)
+             (agent-workflow--worktree-clear making dir add)
+           (funcall add)))))))
 
 (defun agent-workflow-snapshot-remove (project issue job)
   "JOB of ISSUE's snapshot in PROJECT removed, whatever it has:
@@ -405,9 +581,7 @@ nothing of it is kept."
   (let ((dir (agent-workflow-snapshot-directory project issue job))
         (default-directory project))
     (when (or (file-exists-p dir) (agent-workflow--worktree-entry project dir))
-      (process-file "git" nil nil nil "worktree" "remove" "--force" (directory-file-name dir))
-      (when (file-exists-p dir) (delete-directory dir t))
-      (process-file "git" nil nil nil "worktree" "prune"))))
+      (agent-workflow--worktree-clear nil dir #'ignore))))
 
 (provide 'agent-workflow-worktree)
 

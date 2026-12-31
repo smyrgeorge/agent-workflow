@@ -53,6 +53,7 @@
 (declare-function agent-workflow--fix "agent-workflow-steps")
 (declare-function agent-workflow--interrupted "agent-workflow-resume")
 (declare-function agent-workflow--rebase-in "agent-workflow-steps" (run))
+(declare-function agent-workflow--starting-agents "agent-workflow-place")
 (declare-function agent-workflow-keep-worktree "agent-workflow-resume")
 (declare-function agent-workflow-run-where "agent-workflow-where")
 (declare-function agent-workflow-worktree-removal-time "agent-workflow-resume")
@@ -242,7 +243,8 @@ done with changes not committed) removed, its branch kept: a new run's is
 made anew, on its own branch.  A user error if it has changes not
 committed: nothing lost."
   (let ((dir (agent-workflow-worktree-directory project workflow)))
-    (when (file-exists-p (expand-file-name ".git" dir))
+    ;; Not one git was cut off making: made again as its run starts.
+    (when (eq (agent-workflow--worktree-state dir) 'whole)
       (when (let ((default-directory dir)) (agent-workflow--git-lines "status" "--porcelain"))
         (user-error "%s's last run left changes not committed in %s: commit them or remove it first"
                     workflow (abbreviate-file-name (directory-file-name dir))))
@@ -392,15 +394,24 @@ waiting for you), or nil."
   "RUN's state worked out from its jobs:
 waiting (for you) if one waits, saying why; else running if one runs
 \(saying what another waits for); else queued while none started, waiting
-for what its first pending job does."
+for what its first pending job does, or for its first job's worktree."
   (let* ((jobs (agent-workflow-run-jobs run))
          (waiting (seq-find (lambda (job) (eq (plist-get (cdr job) :status) 'waiting)) jobs))
          (pending (seq-find (lambda (job) (and (memq (plist-get (cdr job) :status) '(pending running))
+                                               (not (plist-get (cdr job) :making))
                                                (plist-get (cdr job) :why)))
                             jobs))
+         (making (seq-find (lambda (job) (plist-get (cdr job) :making)) jobs))
          (started (seq-some (lambda (job) (not (eq (plist-get (cdr job) :status) 'pending))) jobs)))
     (cond
      (waiting (agent-workflow--set-state run 'waiting (plist-get (cdr waiting) :why)))
+     ;; Its first job's worktree being made: queued till that job starts,
+     ;; saying so (not journaled: its job started is, soon).
+     ((and making (eq (agent-workflow-run-state run) 'queued)
+           (not (seq-some (lambda (job) (and (eq (plist-get (cdr job) :status) 'running)
+                                             (not (plist-get (cdr job) :making))))
+                          jobs)))
+      (setf (agent-workflow-run-why run) (plist-get (cdr making) :why)))
      ((seq-some (lambda (job) (eq (plist-get (cdr job) :status) 'running)) jobs)
       (agent-workflow--set-state run 'running (and pending (plist-get (cdr pending) :why))))
      (pending (agent-workflow--set-state run (if started 'running 'queued) (plist-get (cdr pending) :why))))))
@@ -412,7 +423,9 @@ every job is done or skipped."
   (catch 'wait
     (when (memq (agent-workflow-run-state run) agent-workflow--ended)
       (throw 'wait nil))
-    (when (and (eq (agent-workflow-run-state run) 'queued) (agent-workflow-run-tracked-p run))
+    (when (and (eq (agent-workflow-run-state run) 'queued) (agent-workflow-run-tracked-p run)
+               ;; One starting already: its worktree's being made.
+               (not (seq-some (lambda (job) (plist-get (cdr job) :making)) (agent-workflow-run-jobs run))))
       (let ((blockers (plist-get (agent-workflow-issue (agent-workflow-run-project run) (agent-workflow-run-issue run))
                                  :blockers)))
         (when blockers
@@ -565,11 +578,14 @@ it once it's gone)."
 ;; run at once across its workflow's runs (merge: 1), scripts too.
 
 (defun agent-workflow--working-for (workflow)
-  "How many of the pool's agents work on runs of WORKFLOW (a name)."
-  (seq-count (lambda (agent)
-               (when-let* ((found (agent-workflow--agent-run agent)))
-                 (equal (plist-get (agent-workflow-run-workflow (car found)) :name) workflow)))
-             (seq-filter (lambda (agent) (buffer-live-p (agent-workflow-agent-buffer agent))) agent-workflow--agents)))
+  "How many of the pool's agents work on runs of WORKFLOW (a name).
+Those about to start, their job's place being made, too."
+  (+ (agent-workflow--starting-agents workflow)
+     (seq-count (lambda (agent)
+                  (when-let* (((buffer-live-p (agent-workflow-agent-buffer agent)))
+                              (found (agent-workflow--agent-run agent)))
+                    (equal (plist-get (agent-workflow-run-workflow (car found)) :name) workflow)))
+                agent-workflow--agents)))
 
 (defun agent-workflow--running-of (workflow job)
   "How many runs of WORKFLOW (a name)

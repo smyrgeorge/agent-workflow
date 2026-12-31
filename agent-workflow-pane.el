@@ -1058,9 +1058,9 @@ its name, else what it does (`agent-workflow--pane-step-does')."
          (asks (and (not agent) (seq-find (lambda (step) (eq (plist-get step :kind) 'ask)) steps)))
          (tries (alist-get index (plist-get state :tries)))
          (outcome (plist-get state :outcome))
-         ;; Its next agent step waiting for a free one: not running (no
-         ;; spinner, not timed), saying why.
-         (pooled (and (eq status 'running) (plist-get state :pool)))
+         ;; Its next agent step waiting for a free one, or its worktree
+         ;; being made: not running (no spinner, not timed), saying why.
+         (pooled (and (eq status 'running) (or (plist-get state :pool) (plist-get state :making))))
          ;; A step that failed, its agent fixing it: who, and its try.
          (fixing (and (memq status '(running waiting)) (plist-get state :retry)
                       (agent-workflow--pane-fixing run job state)))

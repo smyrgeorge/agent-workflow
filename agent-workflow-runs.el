@@ -64,9 +64,10 @@
 ;; the job running), what each job said; closed once merged.
 ;;
 ;; Its parts: this file, a run and its jobs; queue.el, starting runs, their
-;; queue and limits, the commands starting them; where.el, where its work
-;; is; back.el, going back, its loops, your answers; answers.el, its agent
-;; asking you, approval.
+;; queue and limits, the commands starting them; place.el, where a job
+;; works, made before it starts; where.el, where its work is; back.el,
+;; going back, its loops, your answers; answers.el, its agent asking you,
+;; approval.
 
 ;;; Code:
 
@@ -91,6 +92,7 @@
 (declare-function agent-workflow--job-edits-p "agent-workflow-queue")
 (declare-function agent-workflow--needs-approval-p "agent-workflow-answers")
 (declare-function agent-workflow--no-agent "agent-workflow-queue")
+(declare-function agent-workflow--place-make "agent-workflow-place")
 (declare-function agent-workflow--rebased "agent-workflow-steps")
 (declare-function agent-workflow--refresh "agent-workflow-queue")
 (declare-function agent-workflow--rerun-or-ask "agent-workflow-back")
@@ -189,12 +191,15 @@ no pane opens for them.")
   "RUN's state of JOB:
 a plist (:status pending|running|waiting|done|skipped|failed|cancelled
 :step :agent :outcome :notes :finished :session :why :dir :commit
-:snapshot :pool :round :back :start-commit).  :why: what it waits for
-\(for you, or pending: for an agent, the branch); :dir: where it works;
+:snapshot :pool :round :back :start-commit :starting :making).  :why:
+what it waits for (for you, or pending: for an agent, the branch); :dir:
+where it works;
 :commit: the one it saw there; :snapshot: a reading job's (DIR BRANCH
 COMMIT); :pool: its step waiting for an agent; :round: how many times
 it's run; :back: how it was sent back (:step :note :by :session);
-:start-commit: the branch's commit as its round started."
+:start-commit: the branch's commit as its round started; :starting: the
+step it starts at once its place is made, nil once it is; :making: its
+place being made (`agent-workflow--place-make')."
   (alist-get job (agent-workflow-run-jobs run) nil nil #'equal))
 
 (defun agent-workflow--job-set (run job &rest pairs)
@@ -317,7 +322,7 @@ too (:name), if it has one."
 
 (defconst agent-workflow--saved-job-keys
   '(:status :step :round :outcome :notes :session :start-commit :end-commit :commit :dir :snapshot :approved :ask
-    :why :tries :user-note :back :head :own :agent-asks :finished :answer)
+    :why :tries :user-note :back :head :own :agent-asks :finished :answer :starting)
   "What of a job's state state.json keeps: all it needs to come back.")
 
 (defun agent-workflow--inputs-json (inputs)
@@ -508,33 +513,23 @@ saying so."
 (defvar agent-workflow-step-functions)
 
 (defun agent-workflow--job-start (run job)
-  "JOB of RUN starts:
-where it works (the issue's worktree, or a reading job's snapshot of its
-branch), the commit it sees there; its first step."
-  (let* ((project (agent-workflow-run-project run))
-         (issue (agent-workflow-run-issue run))
-         (edits (agent-workflow--job-edits-p run job))
-         ;; Where its branch starts, before it's made: your checkout's
-         ;; branch and commit (unknown: a branch made before).
-         (_ (unless (agent-workflow-run-base run)
-              (setf (agent-workflow-run-base run)
-                    (or (if (agent-workflow-run-checkout-p run)
-                            (list :branch (agent-workflow--checkout-branch project)
-                                  :commit (let ((default-directory project)) (agent-workflow--git "rev-parse" "HEAD")))
-                          (agent-workflow-worktree-base project issue (agent-workflow--run-branch run)))
-                        (list :branch nil :commit nil)))))
-         ;; Its branch's worktree (made if it isn't there) and its commit,
-         ;; read once: each git call costs 10-40 ms.
-         (worktree (agent-workflow--run-worktree run))
-         (where (if edits
-                    (list (car worktree) (cdr worktree)
-                          (let ((default-directory (car worktree))) (agent-workflow--git "rev-parse" "HEAD")))
-                  (agent-workflow-snapshot project issue job :from worktree))))
+  "JOB of RUN starts: at its first step, or the one it was sent back to.
+Where it works is made first (`agent-workflow--place-make')."
+  (let ((state (agent-workflow--job run job)))
+    (agent-workflow--place-make run job (or (plist-get state :starting)
+                                            (plist-get (plist-get state :back) :step)
+                                            0))))
+
+(defun agent-workflow--job-placed (run job where edits index)
+  "JOB of RUN's place is there: its step INDEX starts.
+WHERE, (DIR BRANCH COMMIT): the issue's worktree (EDITS), or a reading
+job's snapshot of its branch, and the commit it sees there."
+  (let ((back (plist-get (agent-workflow--job run job) :back)))
     ;; The branch where this round of it starts: what discarding goes back
     ;; to.  Its commit now, the one it sees (a snapshot's too: made at it).
     (agent-workflow--job-set run job :start-commit (nth 2 where))
-    (agent-workflow--job-set run job :status 'running :step 0 :why nil :dir (nth 0 where) :commit (nth 2 where)
-                             :snapshot (and (not edits) where)
+    (agent-workflow--job-set run job :status 'running :step 0 :starting nil :why nil :dir (nth 0 where)
+                             :commit (nth 2 where) :snapshot (and (not edits) where)
                              :round (or (plist-get (agent-workflow--job run job) :round) 1))
     (agent-workflow--journal run "job-started" :job job :commit (nth 2 where) :edits (if edits t :false)
                              :round (plist-get (agent-workflow--job run job) :round))
@@ -543,13 +538,21 @@ branch), the commit it sees there; its first step."
     (agent-workflow--changed run)
     ;; Sent back to a step: this round starts there, the next ones from
     ;; the first (its note and session kept for its agent step).
-    (let ((back (plist-get (agent-workflow--job run job) :back)))
-      (when (plist-get back :step)
-        (agent-workflow--job-set run job :back (plist-put (copy-sequence back) :step nil)))
-      (agent-workflow--step-start run job (or (plist-get back :step) 0)))))
+    (when (plist-get back :step)
+      (agent-workflow--job-set run job :back (plist-put (copy-sequence back) :step nil)))
+    (agent-workflow--step-start run job index (and edits (cons (nth 0 where) (nth 1 where))))))
 
-(defun agent-workflow--step-start (run job index)
-  "Step INDEX of JOB of RUN starts."
+(defun agent-workflow--step-start (run job index &optional place)
+  "Step INDEX of JOB of RUN starts.
+JOB's place not made yet (it was stopped before): once it is.  PLACE,
+\(DIR . BRANCH): the worktree it works in, just made or looked at."
+  (if (plist-get (agent-workflow--job run job) :starting)
+      (agent-workflow--place-make run job index)
+    (agent-workflow--step-start-1 run job index place)))
+
+(defun agent-workflow--step-start-1 (run job index place)
+  "`agent-workflow--step-start''s work, JOB of RUN's place there.
+Its step INDEX starts, in PLACE."
   (let* ((step (nth index (plist-get (agent-workflow--job-spec run job) :steps)))
          (kind (plist-get step :kind)))
     (agent-workflow--job-set run job :step index :finished nil)
@@ -557,7 +560,7 @@ branch), the commit it sees there; its first step."
     ;; Its pane redrawn (the step running now), its state saved.
     (agent-workflow--changed run)
     (if (eq kind 'agent)
-        (agent-workflow--agent-step run job step index)
+        (agent-workflow--agent-step run job step index place)
       (if-let* ((function (alist-get kind agent-workflow-step-functions)))
           (funcall function run job step index)
         (agent-workflow--wait run job (format "%s: its %s step can't run yet" job kind))))))
@@ -676,10 +679,11 @@ job's line in its pane, its session gone."
   (when-let* ((model (plist-get (agent-workflow--agent-runs-on agent) :model)))
     (list :model model)))
 
-(defun agent-workflow--agent-step (run job step index)
+(defun agent-workflow--agent-step (run job step index &optional place)
   "The agent step STEP (INDEX of JOB of RUN):
-the job's agent told it, or one started for it.  The pool full: the run
-waits, queued, for an agent."
+the job's agent told it, or one started for it, in PLACE (DIR . BRANCH)
+if it's given: git isn't asked then.  The pool full: the run waits,
+queued, for an agent."
   (let* ((held (plist-get (agent-workflow--job run job) :agent))
          (values (append (agent-workflow--job-values run job) (agent-workflow--run-values run job)))
          (outcomes (mapcar #'car (plist-get (agent-workflow--job-spec run job) :outcomes))))
@@ -705,7 +709,8 @@ waits, queued, for an agent."
                            :model (plist-get step :model) :effort (plist-get step :effort)
                            :type (plist-get info :type) :title (plist-get info :title)
                            :branch (agent-workflow--run-branch run)
-                           :place (and (agent-workflow-run-checkout-p run) (agent-workflow--run-worktree run))
+                           :place (or place
+                                      (and (agent-workflow-run-checkout-p run) (agent-workflow--run-worktree run)))
                            :values values :outcomes outcomes
                            :prompt (agent-workflow--prompt run job step)
                            :tracked (agent-workflow-run-tracked-p run)
@@ -911,7 +916,7 @@ its agent stops."
          (agent-workflow-stop-agent agent))
        (when (plist-get state :snapshot)
          (agent-workflow-snapshot-remove (agent-workflow-run-project run) (agent-workflow-run-issue run) job))
-       (agent-workflow--job-set run job :status 'done :agent nil :why nil :snapshot nil :back nil
+       (agent-workflow--job-set run job :status 'done :agent nil :why nil :snapshot nil :back nil :starting nil
                                 :end-commit (and (agent-workflow--job-edits-p run job)
                                                  (let ((dir (agent-workflow--work-directory run)))
                                                    (and (file-directory-p dir)

@@ -49,6 +49,7 @@
   (require 'agent-workflow-trust)
   (require 'agent-workflow-runs)
   (require 'agent-workflow-queue)
+  (require 'agent-workflow-place)
   (require 'agent-workflow-where)
   (require 'agent-workflow-back)
   (require 'agent-workflow-answers)
