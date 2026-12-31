@@ -46,6 +46,7 @@
 (declare-function agent-workflow--budget-more "agent-workflow-budget")
 (declare-function agent-workflow--fix "agent-workflow-steps")
 (declare-function agent-workflow--stop-process "agent-workflow-steps" (run job))
+(declare-function agent-workflow--rebase-settle "agent-workflow-steps" (run))
 
 (declare-function agent-workflow-agent-asking "agent-workflow-answers")
 
@@ -105,7 +106,9 @@ user error if JOB hasn't run, or STEP isn't one."
         (agent-workflow--refuse "%s: the commit it started from isn't known" job))
       (unless (file-directory-p (agent-workflow--work-directory run))
         (agent-workflow--refuse "%s: its worktree is gone, its work not there to discard"
-                                (agent-workflow-run-name run))))
+                                (agent-workflow-run-name run)))
+      ;; Its merge's rebase undone first: git reset doesn't end one.
+      (agent-workflow--rebase-settle run))
     (let ((session (or (plist-get state :session)
                        (when-let* ((agent (plist-get state :agent))) (agent-workflow-agent-session agent))))
           (lost (and discard (agent-workflow-back-lost run job))))

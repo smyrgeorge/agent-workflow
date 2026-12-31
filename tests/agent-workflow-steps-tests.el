@@ -1422,6 +1422,217 @@ edits."
                (lambda () (seq-some (lambda (prompt) (string-match-p "\\`merge sent the work back to you, build (round 2), with this note: The branch was rebased onto the main branch" prompt))
                                     (agent-workflow-test-awr--prompts "conflict"))))))))
 
+;; ====== A MERGE'S REBASE ======
+
+(defmacro agent-workflow-test-aws--rebase (name &rest body)
+  "BODY with a run of project NAME whose merge conflicts, its rebase clean.
+Main has the branch's first commit and one that changes it, the branch a
+second commit: git rebase leaves the first out.  In that rebase, and only
+there, git's post-checkout hook makes the file `started', then waits for
+the file `go' (20 s at most).  Bound: `run', `issue', `worktree', `main'."
+  (declare (indent 1))
+  `(agent-workflow-test-awr ,name
+     (agent-workflow-test-aws--workflow project agent-workflow-test-aws--merge)
+     (let* ((started (agent-workflow-test-tmp-file (concat "awr/" ,name "-started")))
+            (go (agent-workflow-test-tmp-file (concat "awr/" ,name "-go")))
+            (issue (agent-workflow-test-awr--issue project "Rebased"))
+            (main (agent-workflow-main-branch project))
+            (worktree (agent-workflow-worktree-directory project issue))
+            (run (agent-workflow-start-run project issue))
+            (hook (expand-file-name ".git/hooks/post-checkout" project)))
+       (agent-workflow-test-awr--agent run "build")
+       (dolist (text '("theirs\n" "main's\n"))
+         (write-region text nil "lexer.el" nil 'silent)
+         (agent-workflow--git "add" "lexer.el")
+         (agent-workflow--git "-c" "user.name=Y" "-c" "user.email=y@y" "commit" "-q" "-m" text))
+       (let ((default-directory worktree))
+         (write-region "theirs\n" nil "lexer.el" nil 'silent)
+         (agent-workflow--git "add" "lexer.el")
+         (agent-workflow--git "-c" "user.name=A" "-c" "user.email=a@a" "commit" "-q" "-m" "Add lexer.el"))
+       (make-directory (file-name-directory hook) t)
+       (write-region (format "#!/bin/sh
+test -d \"$(git rev-parse --git-path rebase-merge)\" || exit 0
+echo \"$GIT_TERMINAL_PROMPT ${GPG_TTY-none}\" > %s
+n=0
+while ! test -f %s && test $n -lt 400; do sleep 0.05; n=$((n + 1)); done
+" (shell-quote-argument started) (shell-quote-argument go))
+                     nil hook nil 'silent)
+       (set-file-modes hook #o755)
+       (agent-workflow-test-aws--build run project issue "other.el" "other\n")
+       ,@body)))
+
+(defun agent-workflow-test-aws--on-its-branch (run)
+  "RUN's worktree is on its branch, clean, no rebase under way; its HEAD."
+  (let ((default-directory (agent-workflow--work-directory run)))
+    (should-not (agent-workflow--rebasing-p default-directory))
+    (should (string-prefix-p "feat/" (agent-workflow--git "branch" "--show-current")))
+    (should-not (agent-workflow--git-lines "status" "--porcelain"))
+    (agent-workflow--git "rev-parse" "HEAD")))
+
+(ert-deftest agent-workflow-steps/merge-rebases-in-the-background ()
+  "A conflict a rebase gets past: Emacs waits on no command of the merge's,
+and goes on while a hook of the rebase does; nothing asked can wait; the
+watch reports no commits gone, during it nor after; no job starts on the
+branch meanwhile; its jobs' commits moved, the merge tried again, merged."
+  (let ((merging nil) (waited nil) (before nil) (moved nil)
+        (process-environment (cons "GPG_TTY=/dev/tty" process-environment)))
+    (cl-letf* ((step (symbol-function 'agent-workflow--merge-step))
+               ((symbol-function 'agent-workflow--merge-step)
+                (lambda (&rest args) (setq merging t) (apply step args)))
+               (merged (symbol-function 'agent-workflow--merged))
+               ((symbol-function 'agent-workflow--merged)
+                (lambda (run &rest args)
+                  (setq merging nil
+                        moved (plist-get (agent-workflow--job run "build") :end-commit))
+                  (apply merged run args)))
+               (process-file-real (symbol-function 'process-file))
+               ((symbol-function 'process-file)
+                (lambda (&rest args)
+                  (when merging (push args waited))
+                  (apply process-file-real args)))
+               (call-process-real (symbol-function 'call-process))
+               ((symbol-function 'call-process)
+                (lambda (&rest args)
+                  (when merging (push args waited))
+                  (apply call-process-real args)))
+               (rebased (symbol-function 'agent-workflow--rebased))
+               ((symbol-function 'agent-workflow--rebased)
+                (lambda (run &optional head)
+                  ;; Git is done, the commits not moved yet: the watch looks.
+                  (let ((merging nil))
+                    (should-not (equal head before))
+                    (should-not (agent-workflow--commits-gone run)))
+                  (funcall rebased run head))))
+      (agent-workflow-test-aws--rebase "rebased"
+        (should (agent-workflow-test-awr--wait (lambda () (file-exists-p started))))
+        (should-not waited)
+        (setq before (plist-get (agent-workflow--job run "build") :end-commit))
+        (should before)
+        (let ((ticks 0) (timer nil))
+          (setq timer (run-at-time 0 0.05 (lambda () (cl-incf ticks))))
+          (unwind-protect (should (agent-workflow-test-awr--wait (lambda () (> ticks 3)) 5))
+            (cancel-timer timer)))
+        (should (process-live-p (agent-workflow--rebase-process (agent-workflow--rebase-in run))))
+        (with-temp-buffer
+          (insert-file-contents started)
+          (should (equal (buffer-string) "0 none\n")))
+        (let ((merging nil))
+          (agent-workflow--watch-look run nil)
+          (should-not (member "branch-moved" (agent-workflow-test-awr--journal run)))
+          ;; Another job, ready: it waits for the branch.
+          (setf (alist-get "late" (agent-workflow-run-jobs run) nil nil #'equal) (list :status 'pending :step 0))
+          (agent-workflow--advance run)
+          (should (equal (plist-get (agent-workflow--job run "late") :why)
+                         "late: waiting: its branch is being rebased"))
+          (setf (alist-get "late" (agent-workflow-run-jobs run) nil t #'equal) nil))
+        (write-region "" nil go nil 'silent)
+        (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done)) 30))
+        (should-not waited)
+        (should-not agent-workflow--rebases)
+        (should-not (equal moved before))
+        (let ((events (agent-workflow-test-awr--journal run)))
+          (should (member "rebased" events))
+          (should (member "merged" events))
+          (should-not (member "branch-moved" events)))
+        (should (equal (agent-workflow--git "show" (concat main ":lexer.el")) "main's"))
+        (should (equal (agent-workflow--git "show" (concat main ":other.el")) "other"))
+        (should (eql 0 (call-process "git" nil nil nil "merge-base" "--is-ancestor" moved main)))))))
+
+(ert-deftest agent-workflow-steps/merge-s-rebase-cancelled ()
+  "Cancelled during its rebase: git stopped, the rebase undone, nothing of
+it left in its worktree; nothing more merged, no agent sent."
+  (agent-workflow-test-aws--rebase "rebase-cancelled"
+    (should (agent-workflow-test-awr--wait (lambda () (file-exists-p started))))
+    (let ((process (agent-workflow--rebase-process (agent-workflow--rebase-in run)))
+          (head (plist-get (agent-workflow--job run "build") :end-commit)))
+      (agent-workflow--cancel run)
+      (should (agent-workflow-test-awr--wait (lambda () (not agent-workflow--rebases))))
+      (should-not (process-live-p process))
+      (should (equal (agent-workflow-test-aws--on-its-branch run) head))
+      (agent-workflow-test-timers-run)
+      ;; Looked at only once it's undone: its worktree goes by itself.
+      (should (agent-workflow-worktree-removal-time run))
+      (should (eq (agent-workflow-run-state run) 'cancelled))
+      (should-not agent-workflow--merges)
+      (dolist (event '("rebased" "merged" "fixing"))
+        (should-not (member event (agent-workflow-test-awr--journal run)))))))
+
+(ert-deftest agent-workflow-steps/merge-s-rebase-paused ()
+  "Paused now during its rebase, and gone on with at once: the merge waits
+for it to be undone, then conflicts, rebases and merges, once."
+  (agent-workflow-test-aws--rebase "rebase-paused"
+    (should (agent-workflow-test-awr--wait (lambda () (file-exists-p started))))
+    (agent-workflow--interrupt run "merge")
+    (should agent-workflow--rebases)
+    (write-region "" nil go nil 'silent)
+    (agent-workflow--confirm run "go")
+    (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done)) 30))
+    (let ((events (agent-workflow-test-awr--journal run)))
+      (should (length= (seq-filter (lambda (event) (equal event "rebased")) events) 1))
+      (should (length= (seq-filter (lambda (event) (equal event "merged")) events) 1))
+      (should-not (member "branch-moved" events)))))
+
+(ert-deftest agent-workflow-steps/merge-s-rebase-discarded ()
+  "Sent back during its rebase, the work since discarded: undone first, its
+worktree on its branch, at the commit the job started from."
+  (agent-workflow-test-aws--rebase "rebase-discarded"
+    (should (agent-workflow-test-awr--wait (lambda () (file-exists-p started))))
+    (let ((start (plist-get (agent-workflow--job run "build") :start-commit)))
+      (agent-workflow--back run "build" :discard t)
+      (should-not agent-workflow--rebases)
+      (should (equal (agent-workflow-test-aws--on-its-branch run) start)))
+    (agent-workflow--cancel run)))
+
+(ert-deftest agent-workflow-steps/merge-s-rebase-as-emacs-quits ()
+  "Emacs quitting during its rebase: undone before it does."
+  (agent-workflow-test-aws--rebase "rebase-quit"
+    (should (agent-workflow-test-awr--wait (lambda () (file-exists-p started))))
+    (should (eq (car agent-workflow--quit-handlers) 'agent-workflow--rebases-quit-h))
+    (agent-workflow--rebases-quit-h)
+    (should-not agent-workflow--rebases)
+    (agent-workflow-test-aws--on-its-branch run)
+    (agent-workflow--cancel run)))
+
+(ert-deftest agent-workflow-steps/merge-s-rebase-out-of-time ()
+  "A hook of its rebase that hangs: stopped at the step's timeout, the
+rebase undone, its on-fail agent told to rebase."
+  (let ((agent-workflow-script-timeout 1))
+    (agent-workflow-test-aws--rebase "rebase-hangs"
+      (should (agent-workflow-test-awr--wait
+               (lambda () (seq-some (lambda (prompt) (string-match-p "Rebase it onto" prompt))
+                                    (agent-workflow-test-awr--prompts "rebase-hangs")))))
+      (should (file-exists-p started))
+      (should-not agent-workflow--rebases)
+      (should (plist-get (agent-workflow--job run "merge") :resolving))
+      (agent-workflow-test-aws--on-its-branch run)
+      (agent-workflow--cancel run))))
+
+(ert-deftest agent-workflow-steps/merge-s-rebase-never-an-agent-s ()
+  "A rebase under way in its worktree, its agent's: never aborted, the
+conflict its agent's; stopped as it's looked at, left too."
+  (agent-workflow-test-awr "rebase-agents-own"
+    (agent-workflow-test-aws--workflow project agent-workflow-test-aws--merge)
+    (let* ((issue (agent-workflow-test-awr--issue project "Its own"))
+           (run (agent-workflow-start-run project issue))
+           (worktree (agent-workflow-worktree-directory project issue)))
+      (agent-workflow-test-awr--agent run "build")
+      (let ((theirs (expand-file-name "rebase-merge" (let ((default-directory worktree))
+                                                       (agent-workflow--git "rev-parse" "--absolute-git-dir"))))
+            (sent nil))
+        (make-directory theirs)
+        (cl-letf (((symbol-function 'agent-workflow--fix) (lambda (&rest args) (push args sent))))
+          (agent-workflow--merge-conflict run "merge" 0 "feat/x" "main")
+          (agent-workflow--stop-process run "merge")
+          (should-not agent-workflow--rebases)
+          (agent-workflow-test-timers-run 0.5)
+          (should-not sent)
+          (agent-workflow--merge-conflict run "merge" 0 "feat/x" "main")
+          (should (agent-workflow-test-awr--wait (lambda () sent)))
+          (should-not agent-workflow--rebases)
+          (should (file-directory-p theirs)))
+        (delete-directory theirs t)
+        (agent-workflow--cancel run)))))
+
 (ert-deftest agent-workflow-steps/a-step-rewriting-the-branch-s-history ()
   "A run: step amending the commit of the job before it, with
 rewrites-history: true: its job edits; the watch leaves the run alone

@@ -67,6 +67,8 @@
 (require 'agent-workflow-where)
 
 (declare-function agent-workflow--stop-process "agent-workflow-steps" (run job))
+(declare-function agent-workflow--rebase-in "agent-workflow-steps" (run))
+(declare-function agent-workflow--rebase-settle "agent-workflow-steps" (run))
 
 (defvar agent-workflow-needs-you-functions)
 
@@ -393,8 +395,10 @@ no change not committed."
   "RUN just over (cancelled, failed):
 its worktree removed by itself in
 `agent-workflow-worktree-removal-delay' seconds, if it has one and
-nothing in it would be lost then; its pane counting down."
+nothing in it would be lost then; its pane counting down.  Its merge's
+rebase being undone: called again once it is."
   (when (and agent-workflow-worktree-removal-delay
+             (not (agent-workflow--rebase-in run))
              (agent-workflow--worktree-left-p run)
              (agent-workflow--worktree-clean-p run))
     (agent-workflow-keep-worktree run t)
@@ -456,6 +460,7 @@ its branch deleted if it has no commit of its own, else kept
 who removed it (you, shell)."
   (unless (agent-workflow--worktree-left-p run)
     (user-error "%s has no worktree left to remove (or isn't over)" (agent-workflow-run-name run)))
+  (agent-workflow--rebase-settle run)
   (agent-workflow-keep-worktree run t)
   (let ((project (agent-workflow-run-project run))
         (issue (agent-workflow-run-issue run)))

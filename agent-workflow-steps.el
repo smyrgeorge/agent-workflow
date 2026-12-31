@@ -76,7 +76,8 @@
 ;;    cleanly, and tried again; else the on-fail agent rebases it, resolving
 ;;    the conflicts (its retries not counted), and the run goes back to its
 ;;    first job that edits (its checks, its review, run again on what was
-;;    resolved).
+;;    resolved).  Emacs doesn't wait on that rebase, nor on its hooks: see
+;;    A MERGE'S REBASE.
 ;; 4. Its suite (with: {suite: make test}) failed on the merge: exit 1 as a
 ;;    script's (to the on-fail agent), else it broke.
 ;; 5. A change of yours in the way, or the main branch checked out in
@@ -98,6 +99,7 @@
 
 (declare-function agent-workflow-fail "agent-workflow-resume")
 (declare-function agent-workflow--ask-step "agent-workflow-answers" (run job step index))
+(declare-function agent-workflow--worktree-removal-soon "agent-workflow-resume" (run))
 
 (define-error 'agent-workflow-fail "The step failed")
 (define-error 'agent-workflow-abort "The run failed")
@@ -344,7 +346,13 @@ Journaled as EVENT, unless the run stopped it."
 
 (defun agent-workflow--stop-process (run job)
   "JOB of RUN's script or merge stopped, if one is going:
-nothing more of it reaches the run."
+nothing more of it reaches the run.  Its merge's rebase is undone, soon
+\(`agent-workflow--rebase-stop')."
+  (agent-workflow--job-set run job :looking nil)
+  (when-let* ((rebase (agent-workflow--rebase-in run))
+              ((eq (agent-workflow--rebase-run rebase) run))
+              ((equal (agent-workflow--rebase-job rebase) job)))
+    (agent-workflow--rebase-stop rebase))
   (when-let* ((merging (plist-get (agent-workflow--job run job) :merging)))
     (agent-workflow--job-set run job :merging nil)
     (agent-workflow-merge-stop merging))
@@ -413,17 +421,257 @@ place."
     (agent-workflow--journal run "script-ended" :job job :step index :exit (car outcome) :tail (cadr outcome))
     (agent-workflow--step-done-or-failed run job index (car outcome) (cadr outcome) what)))
 
+;; ====== A MERGE'S REBASE ======
+;; Its hooks run, its commits are signed: it may take long, or hang.  So each
+;; git of it is a process Emacs doesn't wait on, the rebase itself with the
+;; step's time limit, and none can ask: it has no terminal, its input is
+;; closed.
+;;
+;; Until it's over, the run's worktree isn't on its branch.  So it's kept in
+;; `agent-workflow--rebases', where others look:
+;;
+;; - The watch reports no commits gone (watch.el): it's over only once the
+;;   jobs' commits have been moved to the rebased branch.
+;; - No job of a run in that worktree starts (queue.el), nor its merge again.
+;;
+;; Stopped (the run cancelled, paused now, sent back, Emacs quitting): git is
+;; interrupted, then its rebase aborted.  Only then is it over.
+
+(cl-defstruct (agent-workflow--rebase (:constructor agent-workflow--rebase-make) (:copier nil))
+  "A run's rebase of its branch, as its merge conflicts, until it's over."
+  run
+  job          ; its merge's
+  index        ; its merge's step
+  branch
+  main         ; what it's rebased onto
+  directory    ; the run's worktree
+  process      ; git rebase, while it runs; not its --abort
+  began        ; non-nil: git rebase was started, so one under way is ours
+  stopped      ; non-nil: the run goes on with none of it
+  after)       ; functions called once it's over
+
+(defvar agent-workflow--rebases nil "The runs' rebases (`agent-workflow--rebase') not over.")
+
+(defun agent-workflow--rebase-in (run)
+  "The rebase not over in RUN's worktree, or nil.
+RUN's own, or that of a run on its issue before it, cancelled."
+  (when agent-workflow--rebases
+    (let ((directory (agent-workflow--work-directory run)))
+      (seq-find (lambda (rebase) (equal (agent-workflow--rebase-directory rebase) directory))
+                agent-workflow--rebases))))
+
+(defun agent-workflow--merge-conflict (run job index branch main)
+  "BRANCH conflicts with MAIN, for step INDEX of JOB of RUN:
+rebased onto it if that goes cleanly (and the merge tried again), else
+the on-fail agent rebases it, resolving.  Its own rebase that failed
+aborted; never one under way (its agent's).  All in the background."
+  (let* ((directory (agent-workflow--work-directory run))
+         (rebase (agent-workflow--rebase-make :run run :job job :index index :branch branch :main main
+                                              :directory directory)))
+    (push rebase agent-workflow--rebases)
+    (agent-workflow--rebase-read
+     rebase
+     (lambda ()
+       (and (not (agent-workflow--rebasing-p directory))
+            (null (agent-workflow--git-lines "status" "--porcelain"))))
+     (lambda (clean)
+       (cond
+        ;; Over already.
+        ((agent-workflow--rebase-stopped rebase))
+        (clean (agent-workflow--rebase-start rebase))
+        (t (agent-workflow--rebase-to-agent rebase)))))))
+
+(defun agent-workflow--rebase-start (rebase)
+  "REBASE's git rebase started; what comes of it."
+  (let* ((run (agent-workflow--rebase-run rebase))
+         (step (nth (agent-workflow--rebase-index rebase)
+                    (plist-get (agent-workflow--job-spec run (agent-workflow--rebase-job rebase)) :steps))))
+    (setf (agent-workflow--rebase-process rebase)
+          (agent-workflow--rebase-git
+           rebase (list "-c" "user.name=agent workflow" "-c" "user.email=agent-workflow@localhost"
+                        "rebase" (agent-workflow--rebase-main rebase))
+           (or (plist-get step :timeout) agent-workflow-script-timeout)
+           (lambda (status)
+             (if (eql status 0)
+                 (agent-workflow--rebase-done rebase)
+               (agent-workflow--rebase-undo rebase))))
+          (agent-workflow--rebase-began rebase) t)))
+
+(defun agent-workflow--rebase-done (rebase)
+  "REBASE went cleanly: its run's jobs' commits moved, its merge tried again."
+  (let ((run (agent-workflow--rebase-run rebase))
+        (job (agent-workflow--rebase-job rebase))
+        (index (agent-workflow--rebase-index rebase)))
+    (agent-workflow--rebase-read
+     rebase (lambda () (agent-workflow--git "rev-parse" "HEAD"))
+     (lambda (head)
+       (agent-workflow--journal run "rebased" :job job :step index :onto (agent-workflow--rebase-main rebase))
+       (agent-workflow--rebased run head)
+       (agent-workflow--rebase-over rebase)
+       (unless (agent-workflow--rebase-stopped rebase)
+         (agent-workflow--merge-try run job index)
+         (agent-workflow--merge-branch-step run job index (agent-workflow--rebase-branch rebase)))))))
+
+(defun agent-workflow--rebase-undo (rebase)
+  "REBASE, its git rebase failed or stopped, aborted; then its agent's.
+Stopped: over, once the jobs' commits are where the branch is, as git may
+have been done with it just before."
+  ;; No hook of the project's: one that hangs would hang this too.
+  (agent-workflow--rebase-git
+   rebase '("-c" "core.hooksPath=/dev/null" "rebase" "--abort") 60
+   (lambda (_status)
+     (if (not (agent-workflow--rebase-stopped rebase))
+         (agent-workflow--rebase-to-agent rebase)
+       (agent-workflow--rebase-read
+        rebase (lambda () (agent-workflow--git "rev-parse" "HEAD"))
+        (lambda (head)
+          (agent-workflow--rebased (agent-workflow--rebase-run rebase) head)
+          (agent-workflow--rebase-over rebase)))))))
+
+(defun agent-workflow--rebase-to-agent (rebase)
+  "REBASE over, not done: its merge's on-fail agent told to do it, resolving."
+  (let ((run (agent-workflow--rebase-run rebase))
+        (job (agent-workflow--rebase-job rebase))
+        (main (agent-workflow--rebase-main rebase)))
+    (agent-workflow--job-set run job :resolving t)
+    (agent-workflow--rebase-over rebase)
+    (agent-workflow--fix
+     run job (agent-workflow--rebase-index rebase)
+     (format "Merging %s into %s conflicts. Rebase it onto %s here (git rebase %s), resolving the conflicts, \
+and commit." (agent-workflow--rebase-branch rebase) main main main)
+     "its merge conflicts")))
+
+(defun agent-workflow--rebase-git (rebase args timeout then)
+  "Git run with ARGS in REBASE's worktree, TIMEOUT seconds at most: its process.
+In the background, THEN called with its status.  What it would ask fails."
+  (let ((process (agent-workflow--process
+                  "agent-workflow-rebase" (cons "git" args)
+                  :directory (agent-workflow--rebase-directory rebase)
+                  ;; No terminal to ask on, not one Emacs was started from either.
+                  :environment '("GIT_TERMINAL_PROMPT=0" "SSH_ASKPASS_REQUIRE=never" "GPG_TTY")
+                  :timeout timeout
+                  :on-end (lambda (status _output)
+                            (setf (agent-workflow--rebase-process rebase) nil)
+                            (run-at-time 0 nil #'agent-workflow--rebase-next rebase then status)))))
+    ;; Nor an input to read an answer from.
+    (when (process-live-p process) (process-send-eof process))
+    process))
+
+(defun agent-workflow--rebase-read (rebase read then)
+  "READ, asking git in REBASE's worktree, in the background.
+THEN called with what it returned."
+  (let ((default-directory (agent-workflow--rebase-directory rebase)))
+    (agent-workflow--git-answer
+     read (lambda (answer)
+            (agent-workflow--rebase-next
+             rebase (pcase-lambda (`(,kind ,value))
+                      (if (eq kind :error) (signal (car value) (cdr value))
+                        (funcall then value)))
+             answer)))))
+
+(defun agent-workflow--rebase-next (rebase then value)
+  "THEN called with VALUE, for REBASE; an error of its: it's over, its step broke."
+  (condition-case err
+      (funcall then value)
+    (error
+     (agent-workflow--rebase-over rebase)
+     (if (agent-workflow--rebase-stopped rebase)
+         (message "Agent workflow: undoing a rebase: %s" (error-message-string err))
+       (agent-workflow--broke (agent-workflow--rebase-run rebase) (agent-workflow--rebase-job rebase)
+                              (agent-workflow--rebase-index rebase)
+                              (format "its merge: %s" (error-message-string err)))))))
+
+(defun agent-workflow--rebase-over (rebase)
+  "REBASE is over, its run's worktree on its branch again: what waited goes on."
+  (when (memq rebase agent-workflow--rebases)
+    (setq agent-workflow--rebases (delq rebase agent-workflow--rebases))
+    (let ((run (agent-workflow--rebase-run rebase)))
+      (when (agent-workflow--rebase-stopped rebase)
+        (agent-workflow--changed run)
+        ;; Not looked at while it was in the middle of one.
+        (when (memq (agent-workflow-run-state run) agent-workflow--ended)
+          (agent-workflow--worktree-removal-soon run))))
+    (mapc #'funcall (agent-workflow--rebase-after rebase))
+    (agent-workflow--tick-soon)))
+
+(defun agent-workflow--rebase-stop (rebase)
+  "REBASE stopped: its run goes on with none of it.
+Its git rebase, if it was started, is interrupted and undone; it's over
+only then.  Git undoing one already isn't interrupted."
+  (unless (agent-workflow--rebase-stopped rebase)
+    (setf (agent-workflow--rebase-stopped rebase) t)
+    (cond
+     ;; Only looked at so far: nothing to undo, a rebase there not ours.
+     ((not (agent-workflow--rebase-began rebase))
+      (agent-workflow--rebase-over rebase))
+     ((process-live-p (agent-workflow--rebase-process rebase))
+      (agent-workflow--process-interrupt (agent-workflow--rebase-process rebase))))))
+
+(defun agent-workflow--rebases-settle (rebases)
+  "REBASES stopped and undone, waited for: 5 s at most."
+  (mapc #'agent-workflow--rebase-stop rebases)
+  (let ((end (+ (float-time) 5)))
+    (while (and (seq-some (lambda (rebase) (memq rebase agent-workflow--rebases)) rebases)
+                (< (float-time) end))
+      (accept-process-output nil 0.05))))
+
+(defun agent-workflow--rebase-settle (run)
+  "The rebase in RUN's worktree, if there's one, stopped and undone.
+Waited for: what's next changes that worktree at once."
+  (when-let* ((rebase (agent-workflow--rebase-in run)))
+    (agent-workflow--rebases-settle (list rebase))))
+
+(defun agent-workflow--rebases-quit-h ()
+  "As Emacs quits: no worktree left in the middle of a run's rebase.
+One of `agent-workflow--quit-handlers'."
+  (agent-workflow--rebases-settle (copy-sequence agent-workflow--rebases)))
+
 ;; ====== MERGE ======
 
-(defun agent-workflow--merge-step (run job step index)
-  "The uses: merge step STEP (INDEX of JOB of RUN):
-the issue's branch merged (`agent-workflow--merge-start'), what comes of
-it `agent-workflow--merge-ended'."
+(defun agent-workflow--merge-step (run job _step index)
+  "The uses: merge step, INDEX of JOB of RUN:
+the issue's branch, read in the background, merged
+\(`agent-workflow--merge-branch-step').  A rebase of RUN's stopped and
+still being undone: once it is, as its branch isn't checked out till then."
   (agent-workflow--merge-try run job index)
+  ;; What it is now, compared by `eq': stopped meanwhile, it's gone.
+  (let* ((look (list 'look))
+         (looking-p (lambda () (eq (plist-get (agent-workflow--job run job) :looking) look)))
+         (read (lambda ()
+                 (when (funcall looking-p)
+                   (let ((default-directory (agent-workflow-worktree-directory
+                                             (agent-workflow-run-project run) (agent-workflow-run-issue run))))
+                     (agent-workflow--git-answer
+                      (lambda () (agent-workflow--git "branch" "--show-current"))
+                      (lambda (answer)
+                        (when (funcall looking-p)
+                          (agent-workflow--job-set run job :looking nil)
+                          (pcase answer
+                            (`(:error ,err)
+                             (agent-workflow--broke run job index
+                                                    (format "its merge: %s" (error-message-string err))))
+                            (`(:read ,branch) (agent-workflow--merge-branch-step run job index branch)))))))))))
+    (agent-workflow--job-set run job :looking look)
+    (if-let* ((rebase (agent-workflow--rebase-in run)))
+        (push read (agent-workflow--rebase-after rebase))
+      (funcall read))))
+
+(defun agent-workflow--git-answer (read then)
+  "READ, a function asking git, run in the background; then THEN, out of it.
+THEN is called from a timer, never from git's sentinel, with (:read VALUE),
+what READ returned, or (:error ERR), its error (`agent-workflow--git-later')."
+  (agent-workflow--git-later
+   (lambda ()
+     (condition-case err (list :read (funcall read))
+       (error (list :error err))))
+   (lambda (answer) (run-at-time 0 nil then answer))))
+
+(defun agent-workflow--merge-branch-step (run job index branch)
+  "BRANCH merged, for the uses: merge step INDEX of JOB of RUN.
+By `agent-workflow--merge-start'; what comes of it:
+`agent-workflow--merge-ended'."
   (condition-case err
-      (let ((branch (let ((default-directory (agent-workflow-worktree-directory
-                                              (agent-workflow-run-project run) (agent-workflow-run-issue run))))
-                      (agent-workflow--git "branch" "--show-current")))
+      (let ((step (nth index (plist-get (agent-workflow--job-spec run job) :steps)))
             (merging nil))
         (setq merging
               (agent-workflow--merge-start
@@ -508,14 +756,16 @@ its conflicts being resolved."
                 (file-exists-p (expand-file-name (agent-workflow--git "rev-parse" "--git-path" name) dir)))
               '("rebase-merge" "rebase-apply"))))
 
-(defun agent-workflow--rebased (run)
+(defun agent-workflow--rebased (run &optional head)
   "RUN's branch rebased by the run.
 
 RUN's branch rebased by the run (onto the main branch, its conflicts
 resolved): its jobs' commits are there anew, under other names; their
-:end-commit moved to the branch as it is now, for the watch (watch.el)."
-  (let ((head (let ((default-directory (agent-workflow--work-directory run)))
-                (agent-workflow--git "rev-parse" "HEAD"))))
+:end-commit moved to the branch as it is now, for the watch (watch.el).
+HEAD: the commit it's at, if it was read already."
+  (let ((head (or head
+                  (let ((default-directory (agent-workflow--work-directory run)))
+                    (agent-workflow--git "rev-parse" "HEAD")))))
     (dolist (job (agent-workflow-run-jobs run))
       (when (plist-get (cdr job) :end-commit)
         (agent-workflow--job-set run (car job) :end-commit head)))))
@@ -532,30 +782,6 @@ Its jobs' commits no longer on it are there under other names: their
           (when-let* ((commit (plist-get (cdr job) :end-commit)))
             (unless (eql 0 (process-file "git" nil nil nil "merge-base" "--is-ancestor" commit "HEAD"))
               (agent-workflow--job-set run (car job) :end-commit head))))))))
-
-(defun agent-workflow--merge-conflict (run job index branch main)
-  "BRANCH conflicts with MAIN, for step INDEX of JOB of RUN:
-rebased onto it if that goes cleanly (and the merge tried again), else
-the on-fail agent rebases it, resolving.  Its own rebase that failed
-aborted; never one under way (its agent's)."
-  (let* ((default-directory (agent-workflow--work-directory run))
-         (clean (and (not (agent-workflow--rebasing-p default-directory))
-                     (null (agent-workflow--git-lines "status" "--porcelain")))))
-    (if (and clean
-             (eql 0 (process-file "git" nil nil nil "-c" "user.name=agent workflow"
-                                  "-c" "user.email=agent-workflow@localhost" "rebase" main)))
-        (progn
-          (agent-workflow--journal run "rebased" :job job :step index :onto main)
-          (agent-workflow--rebased run)
-          (agent-workflow--merge-step run job (nth index (plist-get (agent-workflow--job-spec run job) :steps)) index))
-      (when clean
-        (process-file "git" nil nil nil "rebase" "--abort"))
-      (agent-workflow--job-set run job :resolving t)
-      (agent-workflow--fix
-       run job index
-       (format "Merging %s into %s conflicts. Rebase it onto %s here (git rebase %s), resolving the conflicts, \
-and commit." branch main main main)
-       "its merge conflicts"))))
 
 (defun agent-workflow--merged (run job index branch main already)
   "BRANCH is merged into MAIN.

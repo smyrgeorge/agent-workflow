@@ -87,13 +87,15 @@ One with rewrites-history: true."
 (defun agent-workflow--commits-gone (run)
   "RUN's jobs whose commits aren't on its branch any more: their names.
 None while its branch is being rebased by the run (a job :resolving its
-merge's conflicts, a rebase under way), or rewritten by a step of its
+merge's conflicts, a rebase under way, or `agent-workflow--rebases'
+having one, its end not seen yet), or rewritten by a step of its
 own (rewrites-history:): its commits move then, not lost
 \(`agent-workflow--rebased', `agent-workflow--rewritten' move the jobs'
 :end-commit after)."
   (let ((dir (agent-workflow--work-directory run)))
     (when (and (file-directory-p dir)
                (not (seq-some (lambda (job) (plist-get (cdr job) :resolving)) (agent-workflow-run-jobs run)))
+               (not (agent-workflow--rebase-in run))
                (not (agent-workflow--rebasing-p dir))
                (not (agent-workflow--rewriting-p run)))
       (let ((default-directory dir))

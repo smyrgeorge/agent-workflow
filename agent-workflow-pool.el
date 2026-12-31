@@ -653,10 +653,10 @@ leaves the pool.  Its session's id is kept, to resume it."
   "Run as Emacs quits, before the pool's agents are stopped.")
 
 (defconst agent-workflow--quit-handlers
-  '(agent-workflow--save-all agent-workflow--tracker-quit-h)
+  '(agent-workflow--rebases-quit-h agent-workflow--save-all agent-workflow--tracker-quit-h)
   "Its parts' own, called first as Emacs quits.
-Every run saved (runs.el), what its trackers write later written
-\(tracker.el); then `agent-workflow-quit-hook'.")
+A merge's rebase undone (steps.el), every run saved (runs.el), what its
+trackers write later written (tracker.el); then `agent-workflow-quit-hook'.")
 
 (defun agent-workflow--quit-h ()
   "Emacs quits:

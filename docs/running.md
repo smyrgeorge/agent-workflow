@@ -568,7 +568,10 @@ pushes:
 1. If it's merged already, it's done. If its branch changes `.agent-workflow/`, it waits for your go first.
 2. It's tried first in a worktree of its own. On a conflict, the branch is rebased onto the main branch if that goes
    cleanly, and tried again. Otherwise the `on-fail` agent rebases it, resolving the conflicts. The run then goes back
-   to its first job that edits, so its checks and its review run again on what was resolved.
+   to its first job that edits, so its checks and its review run again on what was resolved. That first rebase runs in
+   the background, its git hooks too, for as long as the step's `timeout` at most. Cancelling or pausing the run undoes
+   it. Git can ask nothing there: a commit signature that needs a passphrase typed in a terminal fails, and the rebase
+   goes to the agent.
 3. Its suite (`with: {suite: make test}`) runs there, on the merge. A failure (1) goes to the `on-fail` agent, as a
    script's does.
 4. Then it goes into the main branch. If your checkout has the main branch checked out, the merge happens there, as long

@@ -52,6 +52,7 @@
 (declare-function agent-workflow--ensure-restored "agent-workflow-resume")
 (declare-function agent-workflow--fix "agent-workflow-steps")
 (declare-function agent-workflow--interrupted "agent-workflow-resume")
+(declare-function agent-workflow--rebase-in "agent-workflow-steps" (run))
 (declare-function agent-workflow-keep-worktree "agent-workflow-resume")
 (declare-function agent-workflow-run-where "agent-workflow-where")
 (declare-function agent-workflow-worktree-removal-time "agent-workflow-resume")
@@ -432,6 +433,13 @@ every job is done or skipped."
     (when agent-workflow--paused
       (dolist (job (agent-workflow--startable run))
         (agent-workflow--job-set run job :why (format "%s: waiting: runs are paused" job)))
+      (agent-workflow--refresh run)
+      (throw 'wait nil))
+    ;; Its worktree in the middle of a merge's rebase, or of undoing it
+    ;; (steps.el): nothing new starts there till it's over.
+    (when (agent-workflow--rebase-in run)
+      (dolist (job (agent-workflow--startable run))
+        (agent-workflow--job-set run job :why (format "%s: waiting: its branch is being rebased" job)))
       (agent-workflow--refresh run)
       (throw 'wait nil))
     ;; A running job's step waiting for an agent: started, if there's one.

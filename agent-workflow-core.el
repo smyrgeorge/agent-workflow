@@ -117,10 +117,14 @@ can't start."
       (setq timer (run-at-time timeout nil (lambda ()
                                              (when (process-live-p process)
                                                (setq timed-out t)
-                                               (interrupt-process process)
-                                               (run-at-time 2 nil (lambda () (when (process-live-p process)
-                                                                               (kill-process process)))))))))
+                                               (agent-workflow--process-interrupt process))))))
     process))
+
+(defun agent-workflow--process-interrupt (process)
+  "PROCESS, which runs, interrupted; killed if it still runs 2 seconds later.
+Git interrupted removes its locks; killed, it leaves them."
+  (interrupt-process process)
+  (run-at-time 2 nil (lambda () (when (process-live-p process) (kill-process process)))))
 
 (defun agent-workflow--process-stop (process &optional grace)
   "PROCESS (`agent-workflow--process''s), if it still runs, killed: stopped.
