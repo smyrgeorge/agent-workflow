@@ -1440,6 +1440,8 @@ the file `go' (20 s at most).  Bound: `run', `issue', `worktree', `main'."
             (worktree (agent-workflow-worktree-directory project issue))
             (run (agent-workflow-start-run project issue))
             (hook (expand-file-name ".git/hooks/post-checkout" project)))
+       ;; Not every test reads each.
+       (ignore started go main)
        (agent-workflow-test-awr--agent run "build")
        (dolist (text '("theirs\n" "main's\n"))
          (write-region text nil "lexer.el" nil 'silent)
@@ -1499,9 +1501,8 @@ branch meanwhile; its jobs' commits moved, the merge tried again, merged."
                ((symbol-function 'agent-workflow--rebased)
                 (lambda (run &optional head)
                   ;; Git is done, the commits not moved yet: the watch looks.
-                  (let ((merging nil))
-                    (should-not (equal head before))
-                    (should-not (agent-workflow--commits-gone run)))
+                  (should-not (equal head before))
+                  (should-not (agent-workflow--commits-gone run))
                   (funcall rebased run head))))
       (agent-workflow-test-aws--rebase "rebased"
         (should (agent-workflow-test-awr--wait (lambda () (file-exists-p started))))
@@ -1516,15 +1517,14 @@ branch meanwhile; its jobs' commits moved, the merge tried again, merged."
         (with-temp-buffer
           (insert-file-contents started)
           (should (equal (buffer-string) "0 none\n")))
-        (let ((merging nil))
-          (agent-workflow--watch-look run nil)
-          (should-not (member "branch-moved" (agent-workflow-test-awr--journal run)))
-          ;; Another job, ready: it waits for the branch.
-          (setf (alist-get "late" (agent-workflow-run-jobs run) nil nil #'equal) (list :status 'pending :step 0))
-          (agent-workflow--advance run)
-          (should (equal (plist-get (agent-workflow--job run "late") :why)
-                         "late: waiting: its branch is being rebased"))
-          (setf (alist-get "late" (agent-workflow-run-jobs run) nil t #'equal) nil))
+        (agent-workflow--watch-look run nil)
+        (should-not (member "branch-moved" (agent-workflow-test-awr--journal run)))
+        ;; Another job, ready: it waits for the branch.
+        (setf (alist-get "late" (agent-workflow-run-jobs run) nil nil #'equal) (list :status 'pending :step 0))
+        (agent-workflow--advance run)
+        (should (equal (plist-get (agent-workflow--job run "late") :why)
+                       "late: waiting: its branch is being rebased"))
+        (setf (alist-get "late" (agent-workflow-run-jobs run) nil t #'equal) nil)
         (write-region "" nil go nil 'silent)
         (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done)) 30))
         (should-not waited)
