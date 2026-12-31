@@ -435,7 +435,8 @@ place."
 ;;
 ;; - The watch reports no commits gone (watch.el): it's over only once the
 ;;   jobs' commits have been moved to the rebased branch.
-;; - No job of a run in that worktree starts (queue.el), nor its merge again.
+;; - No job of a run in that worktree starts (queue.el), nor its merge again;
+;;   one continued has its place made once it's over (place.el).
 ;;
 ;; Stopped (the run cancelled, paused now, sent back, Emacs quitting): git is
 ;; interrupted, then its rebase aborted.  Only then is it over.
@@ -462,6 +463,12 @@ RUN's own, or that of a run on its issue before it, cancelled."
     (let ((directory (agent-workflow--work-directory run)))
       (seq-find (lambda (rebase) (equal (agent-workflow--rebase-directory rebase) directory))
                 agent-workflow--rebases))))
+
+(defun agent-workflow--rebase-wait (run function)
+  "FUNCTION called once no rebase is under way in RUN's worktree: now, if none is."
+  (if-let* ((rebase (agent-workflow--rebase-in run)))
+      (push function (agent-workflow--rebase-after rebase))
+    (funcall function)))
 
 (defun agent-workflow--merge-conflict (run job index branch main)
   "BRANCH conflicts with MAIN, for step INDEX of JOB of RUN:
@@ -655,9 +662,7 @@ still being undone: once it is, as its branch isn't checked out till then."
                                                     (format "its merge: %s" (error-message-string err))))
                             (`(:read ,branch) (agent-workflow--merge-branch-step run job index branch)))))))))))
     (agent-workflow--job-set run job :looking look)
-    (if-let* ((rebase (agent-workflow--rebase-in run)))
-        (push read (agent-workflow--rebase-after rebase))
-      (funcall read))))
+    (agent-workflow--rebase-wait run read)))
 
 (defun agent-workflow--git-answer (read then)
   "READ, a function asking git, run in the background; then THEN, out of it.

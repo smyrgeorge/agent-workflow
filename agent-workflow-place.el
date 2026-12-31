@@ -57,6 +57,7 @@
 (declare-function agent-workflow--branch-end "agent-workflow-queue")
 (declare-function agent-workflow--broke "agent-workflow-steps")
 (declare-function agent-workflow--newest-run-p "agent-workflow-resume")
+(declare-function agent-workflow--rebase-wait "agent-workflow-steps" (run function))
 (declare-function agent-workflow--worktree-removal-soon "agent-workflow-resume")
 (defvar agent-workflow--paused)
 
@@ -104,21 +105,28 @@
                              :why (format "%s: waiting for its worktree" job))
     (agent-workflow--refresh run)
     (agent-workflow--changed run)
-    (agent-workflow--place-worktree
-     run making
-     (lambda (place)
-       (if edits
-           (agent-workflow--git-read
-            making (lambda () (let ((default-directory (car place))) (agent-workflow--git "rev-parse" "HEAD")))
-            (lambda (commit) (agent-workflow--making-end making (list :made (list (car place) (cdr place) commit)))))
-         (let ((project (agent-workflow-run-project run))
-               (issue (agent-workflow-run-issue run)))
-           (agent-workflow--place-hold
-            making (agent-workflow-snapshot-directory project issue job)
-            (lambda ()
-              (agent-workflow--snapshot-make
-               making project issue job place
-               (lambda (snapshot) (agent-workflow--making-end making (list :made snapshot))))))))))))
+    ;; Its branch isn't checked out while a merge's rebase is under way, or
+    ;; being undone (steps.el): once it's over.
+    (agent-workflow--rebase-wait run (lambda () (agent-workflow--place-find run job making edits)))))
+
+(defun agent-workflow--place-find (run job making edits)
+  "JOB of RUN's place made for MAKING, which ends with it: (DIR BRANCH COMMIT).
+The worktree if it EDITS, else a snapshot of it."
+  (agent-workflow--place-worktree
+   run making
+   (lambda (place)
+     (if edits
+         (agent-workflow--git-read
+          making (lambda () (let ((default-directory (car place))) (agent-workflow--git "rev-parse" "HEAD")))
+          (lambda (commit) (agent-workflow--making-end making (list :made (list (car place) (cdr place) commit)))))
+       (let ((project (agent-workflow-run-project run))
+             (issue (agent-workflow-run-issue run)))
+         (agent-workflow--place-hold
+          making (agent-workflow-snapshot-directory project issue job)
+          (lambda ()
+            (agent-workflow--snapshot-make
+             making project issue job place
+             (lambda (snapshot) (agent-workflow--making-end making (list :made snapshot)))))))))))
 
 (defun agent-workflow--place-worktree (run making then)
   "RUN's worktree made for MAKING if it isn't there; THEN given (DIR . BRANCH).

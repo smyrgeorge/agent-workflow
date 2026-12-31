@@ -1572,6 +1572,24 @@ for it to be undone, then conflicts, rebases and merges, once."
       (should (length= (seq-filter (lambda (event) (equal event "merged")) events) 1))
       (should-not (member "branch-moved" events)))))
 
+(ert-deftest agent-workflow-steps/merge-s-rebase-before-a-place ()
+  "A job's place asked for during a rebase (continued, it's not looked at by
+the queue): made once it's undone, on the branch, at its commit."
+  (agent-workflow-test-aws--rebase "rebase-place"
+    (should (agent-workflow-test-awr--wait (lambda () (file-exists-p started))))
+    (let ((head (plist-get (agent-workflow--job run "build") :end-commit))
+          (placed nil))
+      (cl-letf (((symbol-function 'agent-workflow--job-placed)
+                 (lambda (_run _job where &rest _) (setq placed where))))
+        (agent-workflow--place-make run "build" 0)
+        (should-not (agent-workflow-test-awr--wait (lambda () placed) 1))
+        (agent-workflow--interrupt run "merge")
+        (should (agent-workflow-test-awr--wait (lambda () placed)))
+        (should-not agent-workflow--rebases)
+        (should (string-prefix-p "feat/" (nth 1 placed)))
+        (should (equal (nth 2 placed) head))
+        (should (equal (agent-workflow-test-aws--on-its-branch run) head))))))
+
 (ert-deftest agent-workflow-steps/merge-s-rebase-discarded ()
   "Sent back during its rebase, the work since discarded: undone first, its
 worktree on its branch, at the commit the job started from."
