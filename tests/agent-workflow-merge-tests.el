@@ -5,7 +5,9 @@
 ;; agent-workflow-merge.el: `agent-workflow-merge-branch' in a repository of
 ;; its own, no .agent-workflow/ in it, no run: each of its results, the main
 ;; branch moving meanwhile, one after another, called again after it was cut
-;; off.  `agent-workflow-merge-branches' in two repositories, one in the
+;; off.  `agent-workflow-merge-batch' with several branches: a merge each and
+;; one suite, those that can't be merged told, all or none.
+;; `agent-workflow-merge-branches' in two repositories, one in the
 ;; other: both merged or neither, or what landed said.  The uses: merge
 ;; step's are the steps' tests.
 
@@ -480,6 +482,241 @@ quitting waits for it."
       (agent-workflow--merge-kill-emacs-h)
       (should-not (agent-workflow--merging-process merging))
       (should (eq (plist-get (agent-workflow-test-merge--result started) :result) 'merged)))))
+
+;; ====== SEVERAL BRANCHES, ONE SUITE ======
+
+(defmacro agent-workflow-test-batch (name &rest body)
+  "BODY as in `agent-workflow-test-merge', NAME its repository's.
+feat/y adds y.el, and feat/z z.el; `main' is main's commit, and `ran' a file:
+\"echo >> RAN\" in a suite, say."
+  (declare (indent 1))
+  `(agent-workflow-test-merge ,name
+     (agent-workflow-test-merge--branch "feat/y" "y.el" "y\n")
+     (agent-workflow-test-merge--branch "feat/z" "z.el" "z\n")
+     (let ((main (agent-workflow-test-merge--git "rev-parse" "main"))
+           (ran (agent-workflow-test-tmp-file (concat "merge/" ,name "-ran"))))
+       (ignore main ran)
+       ,@body)))
+
+(defun agent-workflow-test-batch--start (branches &rest args)
+  "BRANCHES, a name or a plist each, started as a batch with ARGS.
+\(MERGE . RESULTS), as `agent-workflow-test-merge--start' gives them."
+  (let* ((results nil)
+         (merge (apply #'agent-workflow-merge-batch default-directory
+                       (mapcar (lambda (branch) (if (stringp branch) (list :branch branch) branch)) branches)
+                       (lambda (result) (push result results)) args)))
+    (should-not results)
+    (cons merge (lambda () results))))
+
+(defun agent-workflow-test-batch--ran (file)
+  "The lines of FILE, nil if it isn't there."
+  (when (file-exists-p file)
+    (split-string (with-temp-buffer (insert-file-contents file) (buffer-string)) "\n" t)))
+
+(ert-deftest agent-workflow-merge/batch-merged ()
+  "Three branches: a merge commit each, in the order given, its second parent
+the branch's tip, its message its own; the suite run once, on the last."
+  (agent-workflow-test-batch "batch"
+    (let* ((process-environment (cons "BRANCH=old" process-environment))
+           (result (agent-workflow-test-merge--result
+                    (agent-workflow-test-batch--start
+                     '((:branch "feat/y" :name "demo-2") "feat/x" (:branch "feat/z" :message "Z: added"))
+                     :suite (format "echo run >> %s\necho \"${BRANCH-unset} $MAIN_BRANCH\"\necho \"$BRANCHES\"\ncat lexer.el y.el z.el"
+                                    (shell-quote-argument ran)))))
+           (merges (plist-get result :merges))
+           (commits (split-string (agent-workflow-test-merge--git "log" "--first-parent" "--reverse" "--format=%H" (concat main "..main")))))
+      (should (eq (plist-get result :result) 'merged))
+      (should (equal (plist-get result :into) "main"))
+      (should (equal (agent-workflow-test-merges--each result) '(merged merged merged)))
+      (should (equal (mapcar (lambda (merge) (plist-get merge :branch)) merges) '("feat/y" "feat/x" "feat/z")))
+      (should (equal (mapcar (lambda (merge) (plist-get merge :commit)) merges) commits))
+      (agent-workflow-test-merge--as-it-was (plist-get result :commit))
+      (should (equal (plist-get result :commit) (car (last commits))))
+      (dolist (merge merges)
+        (should (equal (agent-workflow-test-merge--git "rev-parse" (concat (plist-get merge :commit) "^2"))
+                       (agent-workflow-test-merge--git "rev-parse" (plist-get merge :branch)))))
+      (should (equal (split-string (agent-workflow-test-merge--git "log" "--first-parent" "--reverse" "--format=%s" (concat main "..main")) "\n")
+                     '("Merge feat/y (demo-2)" "Merge feat/x" "Z: added")))
+      (should (equal (agent-workflow-test-batch--ran ran) '("run")))
+      (should (equal (agent-workflow-test-batch--ran ".agent-shell/agent-workflow/merges/demo-2.log")
+                     '("unset main" "feat/y" "feat/x" "feat/z" "two" "y" "z")))
+      ;; Again: every one is there.
+      (let ((again (agent-workflow-test-merge--result (agent-workflow-test-batch--start '("feat/y" "feat/x") :suite "exit 1"))))
+        (should (eq (plist-get again :result) 'nothing))
+        (should (equal (agent-workflow-test-merges--each again) '(nothing nothing)))))))
+
+(ert-deftest agent-workflow-merge/batch-of-one ()
+  "One branch: its suite has BRANCH, as a merge's does, and BRANCHES, as both."
+  (agent-workflow-test-batch "batch-one"
+    (let ((suite (format "echo \"$BRANCH $BRANCHES\" >> %s" (shell-quote-argument ran))))
+      (should (eq (plist-get (agent-workflow-test-merge--result (agent-workflow-test-batch--start '("feat/x") :suite suite)) :result)
+                  'merged))
+      (should (eq (plist-get (agent-workflow-test-merge--result (agent-workflow-test-merge--start "feat/y" :suite suite)) :result)
+                  'merged)))
+    (should (equal (agent-workflow-test-batch--ran ran) '("feat/x feat/x" "feat/y feat/y")))))
+
+(ert-deftest agent-workflow-merge/batch-nothing-of-its-own ()
+  "A branch in main already, and one that an earlier one of the batch has all
+of: no merge of theirs, the others merged."
+  (agent-workflow-test-batch "batch-nothing"
+    (agent-workflow-test-merge--git "branch" "feat/old" "main")
+    (agent-workflow-test-merge--git "branch" "feat/within" "feat/x")
+    (agent-workflow-test-merge--git "checkout" "-q" "feat/x")
+    (agent-workflow-test-merge--commit "more.el" "more\n")
+    (agent-workflow-test-merge--git "checkout" "-q" "main")
+    (let ((result (agent-workflow-test-merge--result
+                   (agent-workflow-test-batch--start '("feat/old" "feat/x" "feat/within" "feat/y")))))
+      (should (eq (plist-get result :result) 'merged))
+      (should (equal (agent-workflow-test-merges--each result) '(nothing merged nothing merged)))
+      (should (= (length (split-string (agent-workflow-test-merge--git "log" "--first-parent" "--format=%H" (concat main "..main")))) 2)))))
+
+(ert-deftest agent-workflow-merge/batch-those-that-cannot ()
+  "Each that can't be merged is found before the suite runs, and told: one
+that conflicts with main, one with an earlier branch, one that needs a go, one
+with a file of yours in its way, one that isn't there.  None lands."
+  (agent-workflow-test-batch "batch-cannot"
+    (agent-workflow-test-merge--branch "feat/main" "both.el" "theirs\n")
+    (agent-workflow-test-merge--branch "feat/x2" "lexer.el" "three\n")
+    (agent-workflow-test-merge--branch "feat/go" ".agent-workflow/check.sh" "exit 0\n")
+    (agent-workflow-test-merge--commit "both.el" "yours\n")
+    (write-region "mine\n" nil "z.el" nil 'silent)
+    (let* ((main (agent-workflow-test-merge--git "rev-parse" "main"))
+           (result (agent-workflow-test-merge--result
+                    (agent-workflow-test-batch--start
+                     '("feat/y" "feat/main" "feat/x" "feat/x2" "feat/go" "feat/z" "feat/none")
+                     :suite (concat "echo >> " (shell-quote-argument ran)))))
+           (merges (plist-get result :merges)))
+      (should (eq (plist-get result :result) 'conflict))
+      (should (equal (plist-get result :branch) "feat/main"))
+      (should (equal (plist-get result :files) '("both.el")))
+      (should (equal (agent-workflow-test-merges--each result) '(held conflict held conflict needs-go waiting broken)))
+      ;; What was merged before it may be what it conflicts with.
+      (should (equal (plist-get (nth 1 merges) :with) '("feat/y")))
+      (should (equal (plist-get (nth 3 merges) :with) '("feat/y" "feat/x")))
+      (should (equal (plist-get (nth 3 merges) :files) '("lexer.el")))
+      (should (equal (plist-get (nth 4 merges) :files) '(".agent-workflow/check.sh")))
+      (should (equal (plist-get (nth 5 merges) :files) '("z.el")))
+      (should (string-search "your checkout has changes in z.el" (plist-get (nth 5 merges) :why)))
+      (should (string-prefix-p "no branch feat/none in " (plist-get (nth 6 merges) :why)))
+      (should-not (file-exists-p ran))
+      (should (equal (agent-workflow-test-merge--git "rev-parse" "main") main))
+      ;; The first tried, with main alone.
+      (should-not (plist-get (car (plist-get (agent-workflow-test-merge--result
+                                              (agent-workflow-test-batch--start '("feat/main" "feat/y")))
+                                             :merges))
+                             :with))
+      (should (equal (agent-workflow-test-merges--each
+                      (agent-workflow-test-merge--result
+                       (agent-workflow-test-batch--start '("feat/y" "feat/x" (:branch "feat/go" :go t)))))
+                     '(merged merged merged))))))
+
+(ert-deftest agent-workflow-merge/batch-refused-by-a-hook ()
+  "One whose merge a hook refuses: broken, by itself, the next tried from
+where the one before it left."
+  (agent-workflow-test-batch "batch-hook"
+    (agent-workflow-test-merge--hook "commit-msg" "grep -q feat/x \"$1\" || exit 0\necho not today >&2\nexit 1")
+    (let ((result (agent-workflow-test-merge--result (agent-workflow-test-batch--start '("feat/y" "feat/x" "feat/z")))))
+      (should (eq (plist-get result :result) 'broken))
+      (should (equal (plist-get result :branch) "feat/x"))
+      (should (string-search "not today" (plist-get result :why)))
+      (should (equal (agent-workflow-test-merges--each result) '(held broken held)))
+      (agent-workflow-test-merge--as-it-was main))))
+
+(ert-deftest agent-workflow-merge/batch-main-elsewhere ()
+  "Main checked out in another worktree: every branch waits, no suite run."
+  (agent-workflow-test-batch "batch-elsewhere"
+    (agent-workflow-test-merge--git "checkout" "-q" "-b" "mine")
+    (agent-workflow-test-merge--git "worktree" "add" "-q" (agent-workflow-test-tmp-file "merge/batch-elsewhere-main") "main")
+    (let ((started (agent-workflow-test-batch--start '("feat/x" "feat/y") :suite (concat "echo >> " (shell-quote-argument ran)))))
+      (should (agent-workflow-test-merge--wait (cdr started)))
+      (let ((result (car (funcall (cdr started)))))
+        (should (eq (plist-get result :result) 'waiting))
+        (should-not (plist-get result :files))
+        (should (equal (agent-workflow-test-merges--each result) '(waiting waiting)))
+        (should-not (file-exists-p ran))))))
+
+(ert-deftest agent-workflow-merge/batch-suite-failed ()
+  "Its suite failed: main is as it was, no branch at fault told."
+  (agent-workflow-test-batch "batch-suite"
+    (let ((result (agent-workflow-test-merge--result
+                   (agent-workflow-test-batch--start '("feat/x" "feat/y") :name "demo-1" :suite "echo broken; exit 7"))))
+      (should (eq (plist-get result :result) 'suite-failed))
+      (should (eql (plist-get result :status) 7))
+      (should (equal (plist-get result :output) "broken\n"))
+      (should (string-suffix-p "/merges/demo-1.log" (plist-get result :log)))
+      (should-not (plist-get result :branch))
+      (should (equal (agent-workflow-test-merges--each result) '(held held)))
+      (agent-workflow-test-merge--as-it-was main))))
+
+(ert-deftest agent-workflow-merge/batch-main-moved ()
+  "Main moved while its suite ran: every branch tried again on it, its suite
+too, and what moved it is kept."
+  (agent-workflow-test-batch "batch-moved"
+    (let ((started (agent-workflow-test-batch--start
+                    '("feat/x" "feat/y") :suite (format "echo run >> %s; test -f go || sleep 1" (shell-quote-argument ran)))))
+      (agent-workflow-test-merge--suite-runs started)
+      (agent-workflow-test-merge--commit "go" "yours\n")
+      (let ((yours (agent-workflow-test-merge--git "rev-parse" "main"))
+            (result (agent-workflow-test-merge--result started)))
+        (should (equal (agent-workflow-test-merges--each result) '(merged merged)))
+        (should (equal (agent-workflow-test-merge--git "rev-parse" "main~2") yours))
+        (agent-workflow-test-merge--as-it-was (plist-get result :commit))
+        (should (equal (agent-workflow-test-batch--ran ran) '("run" "run")))))))
+
+(ert-deftest agent-workflow-merge/batch-your-change-meanwhile ()
+  "A file you change while its suite runs: the branch it's in the way of
+waits, and none lands."
+  (agent-workflow-test-batch "batch-mine"
+    (let ((started (agent-workflow-test-batch--start '("feat/x" "feat/y") :suite "test -f \"$MAIN/y.el\" || sleep 1")))
+      (agent-workflow-test-merge--suite-runs started)
+      (write-region "mine\n" nil "y.el" nil 'silent)
+      (let ((result (agent-workflow-test-merge--result started)))
+        (should (eq (plist-get result :result) 'waiting))
+        (should (equal (plist-get result :branch) "feat/y"))
+        (should (equal (agent-workflow-test-merges--each result) '(held waiting)))
+        (should (equal (agent-workflow-test-merge--git "rev-parse" "main") main))))))
+
+(ert-deftest agent-workflow-merge/batch-stopped ()
+  "Stopped while its suite runs: none merged, its worktree gone; the next
+merge in the project begins."
+  (agent-workflow-test-batch "batch-stopped"
+    (let ((started (agent-workflow-test-batch--start '("feat/x" "feat/y") :suite "exec sleep 60")))
+      (agent-workflow-test-merge--suite-runs started)
+      (should (agent-workflow-merge-stop (car started)))
+      (let ((result (agent-workflow-test-merge--result started)))
+        (should (eq (plist-get result :result) 'stopped))
+        (should (equal (agent-workflow-test-merges--each result) '(held held))))
+      (should-not (agent-workflow-merge-stop (car started)))
+      (agent-workflow-test-merge--as-it-was main)
+      (should (eq (plist-get (agent-workflow-test-merge--result (agent-workflow-test-merge--start "feat/x")) :result) 'merged)))))
+
+(ert-deftest agent-workflow-merge/batch-asked-wrong ()
+  "No branch, one with no :branch, or a key there isn't: an error, nothing begun."
+  (agent-workflow-test-batch "batch-wrong"
+    (dolist (branches '(nil ((:name "demo-1")) ((:branch "feat/x" :suite "make test"))))
+      (should-error (agent-workflow-merge-batch project branches #'ignore))
+      (should-not agent-workflow--merges))
+    (agent-workflow-test-merge--as-it-was main)))
+
+(ert-deftest agent-workflow-merge/batch-its-environment ()
+  "A variable unset for a suite is taken out of Emacs's: no name alone is left
+for Emacs, which may then lose another one that begins so."
+  (let ((process-environment '("BRANCH=old" "BRANCHES=older" "HOME=/h" "BRANCH")))
+    (should (equal (agent-workflow--process-environment '("BRANCH" "BRANCHES=a\nb")) '("BRANCHES=a\nb" "BRANCHES=older" "HOME=/h")))
+    (should (equal (agent-workflow--process-environment '("BRANCH=a" "MAIN=/m")) (append '("BRANCH=a" "MAIN=/m") process-environment)))
+    (should (equal (agent-workflow--process-environment nil) process-environment))))
+
+(ert-deftest agent-workflow-merge/autoloaded ()
+  "Every kind of merge is there with only agent-workflow.el loaded."
+  (with-temp-buffer
+    (should (equal (apply #'call-process (expand-file-name invocation-name invocation-directory) nil t nil "-Q" "--batch"
+                          (append (seq-mapcat (lambda (dir) (list "-L" (expand-file-name dir))) (seq-filter #'stringp load-path))
+                                  (list "-l" "agent-workflow" "--eval"
+                                        (prin1-to-string
+                                         '(dolist (fn '(agent-workflow-merge-branch agent-workflow-merge-batch
+                                                        agent-workflow-merge-branches agent-workflow-merge-stop))
+                                            (unless (autoloadp (symbol-function fn)) (error "%s isn't" fn)))))))
+                   0))))
 
 ;; ====== SEVERAL REPOSITORIES' AS ONE ======
 

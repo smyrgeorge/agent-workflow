@@ -73,17 +73,29 @@ fails."
 
 ;; ====== A PROCESS ======
 
+(defun agent-workflow--process-environment (environment)
+  "ENVIRONMENT (\"NAME=VALUE\"...), before Emacs's: a process's environment.
+A \"NAME\" alone takes that variable out of Emacs's.  It's not left to
+`process-environment', which says the same of one: Emacs (31.1) then loses,
+now and then, another variable whose name begins so (BRANCH, BRANCHES)."
+  (let ((names (seq-remove (lambda (variable) (string-search "=" variable)) environment)))
+    (append (seq-difference environment names)
+            (if names
+                (seq-remove (lambda (variable) (member (car (split-string variable "=")) names)) process-environment)
+              process-environment))))
+
 (cl-defun agent-workflow--process (name command &key directory environment timeout on-end)
   "COMMAND (a list) run in the background, a process called NAME:
-in DIRECTORY, ENVIRONMENT (\"NAME=VALUE\"...) added to Emacs's.  Its
-output, its errors in it, is in its buffer while it runs.  ON-END is
-called once, from its sentinel, with its status and its output: its exit
-status, `timeout' when it ran out of TIMEOUT seconds, or `stopped'
+in DIRECTORY, ENVIRONMENT (\"NAME=VALUE\"...) added to Emacs's, a \"NAME\"
+alone taken out of it (`agent-workflow--process-environment').  Its output, its
+errors in it, is in its buffer while it runs.  ON-END is called once, from
+its sentinel, with its status and its output: its exit status, `timeout'
+when it ran out of TIMEOUT seconds, or `stopped'
 \(`agent-workflow--process-stop').  Return the process; an error if it
 can't start."
   (let* ((buffer (generate-new-buffer (format " *%s*" name)))
          (default-directory (file-name-as-directory (or directory default-directory)))
-         (process-environment (append environment process-environment))
+         (process-environment (agent-workflow--process-environment environment))
          (timed-out nil)
          (timer nil)
          (process

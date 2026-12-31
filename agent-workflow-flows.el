@@ -64,6 +64,7 @@
 ;;       needs: publish
 ;;       uses: merge                 the issue's branch merged
 ;;       runs-on: heavy              its commands, on such a machine
+;;       batch: 4                    4 issues' branches, with one run of its suite
 ;;       with:
 ;;         suite: make test          its tests, on the merge; none: no tests
 ;;         repositories:             others whose branch merges with it, all or
@@ -108,11 +109,13 @@
 ;; One that ignored it would run the command here, so it too says that it knows
 ;; it (`agent-workflow-flows', :runs-on).
 ;;
-;; batch: is of a command alone: how many issues that wait at the step it may
-;; be run once for, a whole number above 0.  Without it, one.  Which issues go
-;; together, how the command is told of them and what its failure means for each
-;; are the reader's to say, so it too says that it knows it
-;; (`agent-workflow-flows', :batch).
+;; batch: is of these steps alone too: how many issues that wait at the step a
+;; command may be run once for, or a merge's suite, their branches merged
+;; together (`agent-workflow-merge-batch'), a whole number above 0.  Without it,
+;; one.  Which issues go together, how the command is told of them and what its
+;; failure means for each are the reader's to say, so it too says that it knows
+;; it (`agent-workflow-flows', :batch).  A merge with repositories: doesn't take
+;; it: several branches in several repositories, all or none, isn't done.
 ;;
 ;; FLOW, read: a plist (:name :file :description :jobs ((NAME . JOB)...)
 ;; :workflows ((NAME . WORKFLOW)...)), WORKFLOW one its jobs name, as
@@ -140,9 +143,9 @@
 ;; at all when the reader doesn't know them, a holds: that's empty, or has an
 ;; item that isn't a name, or a repository there isn't, or changed, of a merge
 ;; or when the reader doesn't know it, a runs-on: that isn't one label, or any
-;; when the reader doesn't know it, a batch: of a merge, that isn't a whole
-;; number above 0, or any when the reader doesn't know it; holds:, runs-on: or
-;; batch: of any other step.
+;; when the reader doesn't know it, a batch: of a merge with repositories:,
+;; that isn't a whole number above 0, or any when the reader doesn't know it;
+;; holds:, runs-on: or batch: of any other step.
 ;; Warnings: no description, an unknown key, continue where several jobs need
 ;; the job, runs-on: of a merge with no command.
 
@@ -366,12 +369,13 @@ CODE-STEPS, MERGE-REPOSITORIES, RUNS-ON, HOLDS-CHANGED and BATCH as
                                job (agent-workflow--shown value)))))
             ("batch"
              (cond ((or (assoc "role" spec) (assoc "workflow" spec))
-                    (funcall problem 'error at "batch: only of a command (run: COMMAND)"))
+                    (funcall problem 'error at "batch: only of a step that code does (uses: merge, run: COMMAND)"))
                    ((not code-steps)) ; Said of the job itself.
-                   ((assoc "uses" spec)
-                    (funcall problem 'error at "job %s: batch: only of a command (run: COMMAND): a merge takes one issue at a time" job))
+                   ((let ((with (cdr (assoc "with" spec))))
+                      (and (agent-workflow--mapping-p with) (assoc "repositories" with)))
+                    (funcall problem 'error at "job %s: batch: not of a merge with repositories: it merges one issue's branches at a time" job))
                    ((not batch)
-                    (funcall problem 'error at "job %s: batch: the package that reads this flow (agent-workspace, say) is too old to run a command for several issues; update it"
+                    (funcall problem 'error at "job %s: batch: the package that reads this flow (agent-workspace, say) is too old to do a step for several issues at once; update it"
                              job))
                    ((and (integerp value) (> value 0))
                     (setq read (plist-put read :batch value)))
@@ -598,8 +602,9 @@ a label; else it's an error likewise.
 HOLDS-CHANGED: non-nil if you find the repositories that an issue changed,
 for a command whose holds: has changed (\"changed\" in its :holds); else it's
 an error likewise.
-BATCH: non-nil if you run a command once for several issues that wait at its
-step, as many as its :batch, a number, at most; else it's an error likewise.
+BATCH: non-nil if you do a step once for several issues that wait at it, as
+many as its :batch, a number, at most: a command run once, or a merge's suite
+\(`agent-workflow-merge-batch'); else it's an error likewise.
 No such folder: nil."
   (when (file-directory-p directory)
     (let* ((project (and project (file-name-as-directory (expand-file-name project))))

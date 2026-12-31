@@ -9,8 +9,9 @@ script run by `emacsclient`. A run is an `agent-workflow-run` structure, and an 
 Only `agent-workflow.el` is loaded with Emacs. These functions are autoloaded from it, so calling one loads the rest:
 `agent-workflow-project`, `agent-workflow-workflows`, `agent-workflow-flows`, `agent-workflow-jobs-components`,
 `agent-workflow-runs-of`, `agent-workflow-run-of`, `agent-workflow-start-run`, `agent-workflow-start-workflow-run`,
-`agent-workflow-start-task-run`, `agent-workflow-merge-branch`, `agent-workflow-merge-branches`,
-`agent-workflow-merge-stop`, `agent-workflow-tracker-wait`, `agent-workflow-pane` and `agent-workflow-agent-context`, and every command.
+`agent-workflow-start-task-run`, `agent-workflow-merge-branch`, `agent-workflow-merge-batch`,
+`agent-workflow-merge-branches`, `agent-workflow-merge-stop`, `agent-workflow-tracker-wait`, `agent-workflow-pane` and
+`agent-workflow-agent-context`, and every command.
 `agent-workflow-skill-context` and `agent-workflow-trackers` are in
 `agent-workflow.el` itself. For the others, `(require 'agent-workflow-parts)` first.
 
@@ -30,7 +31,7 @@ it.
 
 | Function | What it does |
 |---|---|
-| `(agent-workflow-flows DIRECTORY &key roles repositories project code-steps merge-repositories runs-on holds-changed batch)` | The flows of DIRECTORY (its `NAME.yml` files), read and checked anew: `(FLOWS . PROBLEMS)`. ROLES: the names of the roles there are, a list; another is an error, but `user`, always known. Not given, roles aren't checked. REPOSITORIES: the names of the repositories a step may [hold](workflows.md#the-repositories-a-step-holds), or a merge [merge too](workflows.md#a-merge-in-several-repositories), a list; another is an error, but `project`, always known. Not given, they aren't checked. PROJECT: whose workflows a `workflow` names (default: DIRECTORY's project). CODE-STEPS: non-nil if your code knows [the steps that code does](workflows.md#a-step-that-code-does); else each is an error, and its flow is left out. MERGE-REPOSITORIES: non-nil if your code merges a merge's `:repositories` with the project's branch ([`agent-workflow-merge-branches`](#several-repositories-as-one)); else they're an error too. RUNS-ON: non-nil if your code runs a step's commands on a machine with [the label it names](workflows.md#on-another-machine); else `runs-on` is an error too. HOLDS-CHANGED: non-nil if your code finds the repositories that an issue's work changed, for a command that holds [`changed`](workflows.md#the-repositories-a-step-holds); else that's an error too. BATCH: non-nil if your code runs a command once for [several issues that wait](workflows.md#once-for-several-issues); else `batch` is an error too. nil if there's no such folder. |
+| `(agent-workflow-flows DIRECTORY &key roles repositories project code-steps merge-repositories runs-on holds-changed batch)` | The flows of DIRECTORY (its `NAME.yml` files), read and checked anew: `(FLOWS . PROBLEMS)`. ROLES: the names of the roles there are, a list; another is an error, but `user`, always known. Not given, roles aren't checked. REPOSITORIES: the names of the repositories a step may [hold](workflows.md#the-repositories-a-step-holds), or a merge [merge too](workflows.md#a-merge-in-several-repositories), a list; another is an error, but `project`, always known. Not given, they aren't checked. PROJECT: whose workflows a `workflow` names (default: DIRECTORY's project). CODE-STEPS: non-nil if your code knows [the steps that code does](workflows.md#a-step-that-code-does); else each is an error, and its flow is left out. MERGE-REPOSITORIES: non-nil if your code merges a merge's `:repositories` with the project's branch ([`agent-workflow-merge-branches`](#several-repositories-as-one)); else they're an error too. RUNS-ON: non-nil if your code runs a step's commands on a machine with [the label it names](workflows.md#on-another-machine); else `runs-on` is an error too. HOLDS-CHANGED: non-nil if your code finds the repositories that an issue's work changed, for a command that holds [`changed`](workflows.md#the-repositories-a-step-holds); else that's an error too. BATCH: non-nil if your code does a step once for [several issues that wait](workflows.md#once-for-several-issues), a merge ([`agent-workflow-merge-batch`](#several-branches-one-suite)) as well as a command; else `batch` is an error too. nil if there's no such folder. |
 
 FLOWS is an alist of a name and its flow, those with errors left out. PROBLEMS are as `agent-workflow-check-problems`
 gives them. A flow is a plist:
@@ -43,8 +44,9 @@ gives them. A flow is a plist:
   nil) and its `:repositories` (the others it merges, `((NAME . COMMAND)...)`, COMMAND nil for no tests), or `run`,
   with its `:command`. Its `:runs-on` is the label of the machine its commands need, if the file names one. Its
   `:holds` is the list of the repositories it works on, each once, `"project"` for the project's own, and `"changed"`, of
-  a command, for those that the issue's work changed; there's none if the file doesn't say. Its `:batch`, of
-  a command, is how many issues one run is for, at most, if the file says. Its outcomes always have `"done"`. Without `"failed"`, a failure is the user's.
+  a command, for those that the issue's work changed; there's none if the file doesn't say. Its `:batch` is
+  how many issues one run of its command, or of its suite, is for, at most, if the file says. Its outcomes always have
+  `"done"`. Without `"failed"`, a failure is the user's.
 - `:workflows`, `((NAME . WORKFLOW)...)`: those its jobs name, as `agent-workflow-workflows` gives them.
 
 THEN is `continue`, `end`, `(rerun JOB)`, `(goto JOB)`, or `(flow (FLOW JOB)...)`, a pair for each issue it leads to.
@@ -223,8 +225,9 @@ branch the same way, with no run, in a project without a `.agent-workflow/` too.
 | Function | What it does |
 |---|---|
 | `(agent-workflow-merge-branch PROJECT BRANCH CALLBACK &key suite name message go environment log timeout grace)` | Merges BRANCH into PROJECT's main branch, never pushing: tried in a worktree of its own, its suite run there, then the main branch moved forward to it. Returns the merge at once, and calls CALLBACK later, once, with its result. |
+| `(agent-workflow-merge-batch PROJECT BRANCHES CALLBACK &key suite name environment log timeout grace)` | Merges several branches into PROJECT's main branch, with one run of the suite, all or none ([below](#several-branches-one-suite)). |
 | `(agent-workflow-merge-branches MERGES CALLBACK)` | Merges several repositories' branches as one, all or none ([below](#several-repositories-as-one)). |
-| `(agent-workflow-merge-stop MERGE)` | Stops MERGE, one that `agent-workflow-merge-branch` or `agent-workflow-merge-branches` returned: its result is `stopped`. Returns nil if it's too late: it's over, or the main branch (the first of several) is moving to it. |
+| `(agent-workflow-merge-stop MERGE)` | Stops MERGE, one that `agent-workflow-merge-branch`, `agent-workflow-merge-batch` or `agent-workflow-merge-branches` returned: its result is `stopped`. Returns nil if it's too late: it's over, or the main branch (the first of several) is moving to it. |
 
 | Key | What it is |
 |---|---|
@@ -232,7 +235,7 @@ branch the same way, with no run, in a project without a `.agent-workflow/` too.
 | `:name` | Its worktree's name, and its log's (default: BRANCH). |
 | `:message` | Its commit's message (default: `Merge BRANCH (NAME)`, or `Merge BRANCH` without a name). |
 | `:go` | Non-nil: the user agreed to BRANCH changing `.agent-workflow/`. |
-| `:environment` | Variables for the suite, `("NAME=VALUE"...)`, beside `BRANCH`, `MAIN` (your checkout), `MAIN_BRANCH` and `WORKTREE` (where it runs). |
+| `:environment` | Variables for the suite, `("NAME=VALUE"...)`, beside `BRANCH`, `BRANCHES` (the same branch: [several](#several-branches-one-suite) have one a line), `MAIN` (your checkout), `MAIN_BRANCH` and `WORKTREE` (where it runs). |
 | `:log` | The file its suite's output goes to (default: `.agent-shell/agent-workflow/merges/NAME.log`). |
 | `:timeout` | The seconds its suite may take (default: `agent-workflow-script-timeout`). |
 | `:grace` | The seconds its suite gets to end by itself when the merge is stopped: it's sent `SIGTERM`, and killed after them. For a suite that has something to stop elsewhere, such as a job on another machine. Default: none, it's killed at once with what it started. |
@@ -268,6 +271,46 @@ with it:
      (other (message "Not merged: %s %s" other (or (plist-get result :why) "")))))
  :suite "make test")
 ```
+
+### Several branches, one suite
+
+`agent-workflow-merge-batch` merges several branches into one repository with one run of the suite: all of them, or none.
+BRANCHES is a list of plists: a `:branch`, and its own `:name`, `:message` and `:go`. The other keys are the whole's.
+
+```elisp
+(agent-workflow-merge-batch
+ (agent-workflow-project)
+ '((:branch "fix/lexer" :name "a1b") (:branch "feat/pane" :name "c2d"))
+ (lambda (result)
+   (dolist (merge (plist-get result :merges))
+     (message "%s: %s" (plist-get merge :branch) (plist-get merge :result))))
+ :suite "make test")
+```
+
+1. The branches are merged in the order given, in one worktree, each with a merge commit of its own.
+2. A branch that can't be merged is left out, and the next ones are tried without it. So one call finds every branch that
+   can't: it conflicts, it needs your go, a file of yours is in its way, or it isn't there. It then ends, with no suite
+   run and none merged. Call it again with the others.
+3. The suite runs once, on the last merge. For several branches its environment has no `BRANCH`: `BRANCHES` has those it
+   tests, one a line.
+4. The main branch moves to the last merge, once. If it moved while the suite ran, all of it is tried again.
+
+It calls CALLBACK later, once. `:merges` has each branch's own result, in the order given, as `agent-workflow-merge-branch`
+would give it. `:into` is the main branch, and `:result` the whole's:
+
+| `:result` | With | Is |
+|---|---|---|
+| `merged` | `:commit` | Every branch is in the main branch now, which is at `:commit`. |
+| `nothing` | | Every one was already. |
+| `conflict`, `needs-go`, `waiting`, `broken` | `:branch`, and what goes with it above | The first branch that can't be merged. `:merges` has each of them. |
+| `suite-failed` | `:status`, `:log`, `:output` | The suite failed on all of them together: which one is at fault isn't known. |
+| `stopped`, `broken` | `:why` | The whole's, with no `:branch`. |
+
+- **A branch's own result may be `held`**, with its `:why`: nothing is wrong with it, but it didn't land, as the whole
+  didn't.
+- **A `conflict` in `:merges` may have `:with`**, the branches merged before it. It may conflict with one of those, and
+  still merge without them. With no `:with`, it conflicts with the main branch.
+- **A branch that an earlier one has all of** gets no merge commit: its result is `nothing`.
 
 ### Several repositories as one
 

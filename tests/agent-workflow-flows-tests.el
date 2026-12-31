@@ -576,11 +576,14 @@ Said once to one from before the steps that code does."
 ;; ====== FOR HOW MANY ISSUES ======
 
 (ert-deftest agent-workflow-flows/batch ()
-  "How many issues a command runs once for, on any machine; none without it."
+  "How many issues a command runs once for, or a merge's suite, on any machine;
+none without it."
   (pcase-dolist (`(,keys . ,batch)
                  '(("    run: make\n    batch: 4\n" . 4)
                    ("    batch: 1\n    run: make\n" . 1)
                    ("    run: make\n    holds: lib\n    runs-on: heavy\n    batch: 12\n" . 12)
+                   ("    uses: merge\n    batch: 4\n    with:\n      suite: make\n" . 4)
+                   ("    uses: merge\n    batch: 2\n" . 2)
                    ("    run: make\n")))
     (ert-info (keys)
       (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding keys :batch t :runs-on t)))
@@ -590,16 +593,17 @@ Said once to one from before the steps that code does."
         (should (eq (and (plist-member job :batch) t) (and batch t)))))))
 
 (ert-deftest agent-workflow-flows/batch-wrong ()
-  "Of another step, a merge too, or no whole number above 0: an error at its
-line, its flow left out."
-  (let ((only "batch: only of a command (run: COMMAND)")
+  "Of an agent's step, a merge in several repositories, or no whole number
+above 0: an error at its line, its flow left out."
+  (let ((only "batch: only of a step that code does (uses: merge, run: COMMAND)")
         (number "job x: batch %s: how many issues it runs for at once, at most: a whole number above 0"))
     (pcase-dolist (`(,keys . ,error)
                    `(("    role: builder\n    batch: 4\n" . ,only)
                      ("    role: user\n    batch: 4\n" . ,only)
                      ("    workflow: review\n    batch: 4\n" . ,only)
-                     ("    uses: merge\n    batch: 4\n"
-                      . "job x: batch: only of a command (run: COMMAND): a merge takes one issue at a time")
+                     ("    uses: merge\n    batch: 4\n    with:\n      repositories:\n        lib: make\n"
+                      . "job x: batch: not of a merge with repositories: it merges one issue's branches at a time")
+                     ("    uses: merge\n    batch: 0\n" . ,(format number "0"))
                      ("    run: make\n    batch: 0\n" . ,(format number "0"))
                      ("    run: make\n    batch: -2\n" . ,(format number "-2"))
                      ("    run: make\n    batch: 2.5\n" . ,(format number "2.5"))
@@ -607,7 +611,7 @@ line, its flow left out."
                      ("    run: make\n    batch: true\n" . ,(format number "true"))
                      ("    run: make\n    batch: [4]\n" . ,(format number "(4)"))))
       (ert-info (keys)
-        (should (equal (agent-workflow-test-flows--holding keys :batch t) (list nil (list 'error 8 error))))))
+        (should (equal (agent-workflow-test-flows--holding keys :batch t :merge-repositories t) (list nil (list 'error 8 error))))))
     (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding "    run: make\n    batch:\n" :batch t)))
       (should-not job)
       (should (length= said 1))
@@ -618,7 +622,7 @@ line, its flow left out."
 Said once to one from before the steps that code does."
   (let ((keys "    run: make\n    batch: 4\n"))
     (should (equal (agent-workflow-test-flows--holding keys)
-                   '(nil (error 8 "job x: batch: the package that reads this flow (agent-workspace, say) is too old to run a command for several issues; update it"))))
+                   '(nil (error 8 "job x: batch: the package that reads this flow (agent-workspace, say) is too old to do a step for several issues at once; update it"))))
     (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding keys :code-steps nil)))
       (should-not job)
       (should (length= said 1))

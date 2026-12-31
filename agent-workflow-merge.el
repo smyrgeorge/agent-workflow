@@ -65,6 +65,16 @@
 ;;    repository's branch at a time: if one can't land after another did,
 ;;    what landed stays, those after it don't land, and the result says so.
 ;;    Called again, those merged have nothing to merge, and the rest merge.
+;;
+;; Several branches of one repository merge as one, all or none, with one run
+;; of the suite (`agent-workflow-merge-batch'):
+;;
+;; 1. Each in turn, in the order given, in one worktree, a merge commit each.
+;; 2. One that can't be (a conflict, files that need your go, a file of yours
+;;    in its way): it's taken back, and the rest tried without it.  So all
+;;    that can't are found at once, and it ends there: no suite, none lands.
+;; 3. The suite runs once, on the last merge; then the main branch moves to it,
+;;    as to one merge, tried again if it moved meanwhile.
 
 ;;; Code:
 
@@ -115,6 +125,23 @@ others), and over."
   "The merges not over, in the order they were asked for.
 Those made as one are each here, one after another.")
 
+(cl-defstruct (agent-workflow--merging-batch (:include agent-workflow--merging)
+                                             (:constructor agent-workflow--merging-batch-make) (:copier nil))
+  "Several branches merged into one repository, all or none, its suite run once.
+Its `branch' is theirs, in words; its `merged', the last one's merge."
+  entries)     ; its `agent-workflow--merging-entry's, in the order they merge
+
+(cl-defstruct (agent-workflow--merging-entry (:constructor agent-workflow--merging-entry-make) (:copier nil))
+  "One branch of a batch, as it was tried last."
+  branch
+  message      ; its commit's
+  go           ; non-nil: you agreed to it changing .agent-workflow/
+  head         ; the commit it's at
+  merged       ; its merge, a commit, once tried
+  files        ; the files that merge changes
+  empty        ; non-nil: an earlier branch has all of it, so it has no merge
+  result)      ; why it can't be merged, or nothing: its own result; nil: it can
+
 ;; ====== ASKED FOR, STOPPED ======
 
 (cl-defun agent-workflow-merge-branch (project branch callback
@@ -142,9 +169,10 @@ too.  A second merge in PROJECT waits for the first.
 
 NAME names its worktree, and its log (default: BRANCH).  MESSAGE is its
 commit's (default: \"Merge BRANCH (NAME)\").  GO non-nil: the user agreed
-to it changing .agent-workflow/.  SUITE has BRANCH, MAIN, MAIN_BRANCH and
-WORKTREE in its environment, and ENVIRONMENT's (\"NAME=VALUE\"...); its
-output goes to LOG, a file, and it's stopped after TIMEOUT seconds
+to it changing .agent-workflow/.  SUITE has BRANCH, BRANCHES (the same),
+MAIN, MAIN_BRANCH and WORKTREE in its environment, and ENVIRONMENT's
+\(\"NAME=VALUE\"...); its output goes to LOG, a file, and it's stopped after
+TIMEOUT seconds
 \(default: `agent-workflow-script-timeout').  Stopping the merge kills it at
 once, or, with GRACE, tells it to end (SIGTERM) and kills it only GRACE
 seconds later: for one that has something to stop elsewhere.  Return the
@@ -157,7 +185,64 @@ merge, for `agent-workflow-merge-stop'.
    :project project :branch branch :name name :suite suite :message message :go go
    :timeout (or timeout agent-workflow-script-timeout)
    :callback callback
-   :place (agent-workflow--merge-place branch environment (and log (expand-file-name log)) grace)))
+   :place (agent-workflow--merge-place environment (and log (expand-file-name log)) grace)))
+
+(cl-defun agent-workflow-merge-batch (project branches callback &key suite name environment log timeout grace)
+  "Merge several BRANCHES into PROJECT's main branch, with one run of SUITE.
+BRANCHES is a list of plists, each a `:branch', and its own `:name',
+`:message' and `:go', as `agent-workflow-merge-branch' takes them.  Each is
+merged in turn, in the order given, in one worktree, with a merge commit of
+its own; SUITE runs once, on the last; then the main branch moves forward to
+it, all of them in it, or it doesn't move.
+
+Return at once: CALLBACK is called later, once, with a plist.  `:merges' is
+each branch's own result, in the order given, as
+`agent-workflow-merge-branch' gives it.  `:into' is the main branch, and
+`:result' the whole's:
+
+  merged   every branch is in the main branch now: `:commit', the last merge
+  nothing  every one was already
+  conflict, needs-go, waiting or broken
+           `:branch', the first that can't be merged, with all its result
+           has.  Each that can't is in `:merges': they're looked for
+           together, before SUITE runs, and none landed
+  suite-failed, stopped or broken
+           the whole's, with no `:branch': none landed
+
+In `:merges', a conflict may have `:with', the branches merged before it: it
+may conflict with one of them, not with the main branch.  None: it's with
+the main branch.  A result may be one more, held, with its `:why': the
+branch didn't land, as the whole didn't.
+
+NAME names the worktree, and the log (default: the first branch's).  SUITE,
+ENVIRONMENT, LOG, TIMEOUT and GRACE are as `agent-workflow-merge-branch'
+takes them; but for several branches SUITE has no BRANCH in its environment,
+only BRANCHES, those it tests, one a line.  Return the merge, for
+`agent-workflow-merge-stop'.
+
+  (agent-workflow-merge-batch
+   \"~/project/\" \='((:branch \"fix/lexer\") (:branch \"feat/pane\"))
+   (lambda (result) (message \"%S\" (plist-get result :result)))
+   :suite \"make test\")"
+  (unless branches
+    (agent-workflow--refuse "a batch needs a branch"))
+  (let ((entries (mapcar (lambda (branch) (apply #'agent-workflow--merge-entry branch)) branches)))
+    (agent-workflow--merge-queue
+     (agent-workflow--merge-make
+      #'agent-workflow--merging-batch-make
+      :project project :entries entries :suite suite :callback callback
+      :branch (mapconcat #'agent-workflow--merging-entry-branch entries ", ")
+      :name (or name (plist-get (car branches) :name) (plist-get (car branches) :branch))
+      :timeout (or timeout agent-workflow-script-timeout)
+      :place (agent-workflow--merge-place environment (and log (expand-file-name log)) grace)))))
+
+(cl-defun agent-workflow--merge-entry (&key branch name message go)
+  "A branch of a batch, not tried yet.
+BRANCH, NAME, MESSAGE and GO: as `agent-workflow-merge-branch' takes them."
+  (unless branch
+    (agent-workflow--refuse "a batch's branch needs its :branch"))
+  (agent-workflow--merging-entry-make :branch branch :go go
+                                      :message (or message (agent-workflow--merge-message branch (or name branch)))))
 
 (defun agent-workflow-merge-branches (merges callback)
   "Merge several repositories' branches as one: all of them, or none.
@@ -216,10 +301,10 @@ GRACE: as `agent-workflow-merge-branch' takes them."
    #'agent-workflow--merging-member-make
    :group group :project project :branch branch :name name :suite suite :message message :go go
    :timeout (or timeout agent-workflow-script-timeout)
-   :place (agent-workflow--merge-place branch environment (and log (expand-file-name log)) grace)))
+   :place (agent-workflow--merge-place environment (and log (expand-file-name log)) grace)))
 
-(defun agent-workflow--merge-place (branch environment log &optional grace)
-  "Where BRANCH's suite writes, and its environment: a merging's place.
+(defun agent-workflow--merge-place (environment log &optional grace)
+  "Where a merge's suite writes, and its environment: a merging's place.
 ENVIRONMENT, LOG and GRACE are what the caller gave, or nil."
   (lambda (merging)
     (let ((directory (expand-file-name (concat agent-workflow-local-directory "/merges/")
@@ -230,15 +315,29 @@ ENVIRONMENT, LOG and GRACE are what the caller gave, or nil."
                      (expand-file-name (concat (agent-workflow--merging-name merging) ".log") directory))
             :environment
             (append environment
-                    (list (concat "BRANCH=" branch)
-                          (concat "MAIN=" (directory-file-name (agent-workflow--merging-project merging)))
+                    (agent-workflow--merge-branches-told merging)
+                    (list (concat "MAIN=" (directory-file-name (agent-workflow--merging-project merging)))
                           (concat "MAIN_BRANCH=" (agent-workflow--merging-main merging))
                           (concat "WORKTREE="
                                   (directory-file-name (agent-workflow--merge-directory merging)))))))))
 
+(defun agent-workflow--merge-branches-told (merging)
+  "What says, in its suite's environment, which branches MERGING merges.
+BRANCHES, one a line, and BRANCH, unless several were asked for: then it's
+unset, even if Emacs's environment has one, as a suite would take it for all."
+  (if (not (agent-workflow--merging-batch-p merging))
+      (list (concat "BRANCH=" (agent-workflow--merging-branch merging))
+            (concat "BRANCHES=" (agent-workflow--merging-branch merging)))
+    (let ((entries (agent-workflow--merging-batch-entries merging)))
+      ;; A name with no "=" unsets it (`agent-workflow--process-environment').
+      (list (if (cdr entries) "BRANCH" (concat "BRANCH=" (agent-workflow--merging-entry-branch (car entries))))
+            (concat "BRANCHES=" (mapconcat #'agent-workflow--merging-entry-branch
+                                           (seq-remove #'agent-workflow--merging-entry-result entries) "\n"))))))
+
 (defun agent-workflow-merge-stop (merging)
-  "Stop MERGING, a merge `agent-workflow-merge-branch' returned.
-Or one `agent-workflow-merge-branches' did, stopped as a whole.  Its result
+  "Stop MERGING, a merge that `agent-workflow-merge-branch' returned.
+Or one that `agent-workflow-merge-batch' or `agent-workflow-merge-branches'
+did, stopped as a whole.  Its result
 is then stopped, once its worktree is gone.  Return non-nil; nil if it's
 too late: it's over, or the main branch is moving to it (the first of
 several is), never left half merged."
@@ -268,10 +367,15 @@ several is), never left half merged."
 (cl-defun agent-workflow--merge-start (&rest args &key project &allow-other-keys)
   "A merge asked for, begun once those of its project before it are over.
 ARGS: PROJECT, and the others `agent-workflow--merge-make' takes.  Return it."
-  (let ((merging (apply #'agent-workflow--merge-make #'agent-workflow--merging-make :project project args)))
-    (setq agent-workflow--merges (append agent-workflow--merges (list merging)))
-    (agent-workflow--merge-advance (agent-workflow--merging-project merging))
-    merging))
+  (agent-workflow--merge-queue
+   (apply #'agent-workflow--merge-make #'agent-workflow--merging-make :project project args)))
+
+(defun agent-workflow--merge-queue (merging)
+  "MERGING the last of its project's merges, begun once it's the first.
+Return it."
+  (setq agent-workflow--merges (append agent-workflow--merges (list merging)))
+  (agent-workflow--merge-advance (agent-workflow--merging-project merging))
+  merging)
 
 (cl-defun agent-workflow--merge-make (make &rest args &key project branch name message on-event &allow-other-keys)
   "A merge made with MAKE, its constructor, given ARGS, its slots.
@@ -283,12 +387,14 @@ those left out at their defaults: see `agent-workflow--merging'."
            :on-event (or on-event #'ignore)
            ;; A folder's name: feat/lexer, feat-lexer.
            :name (string-replace "/" "-" name)
-           :message (or message
-                        (if (equal name branch)
-                            (format "Merge %s" branch)
-                          (format "Merge %s (%s)" branch name)))
+           :message (or message (agent-workflow--merge-message branch name))
            ;; The first of a key given twice counts.
            args)))
+
+(defun agent-workflow--merge-message (branch name)
+  "The message of BRANCH's merge, called NAME: \"Merge fix/lexer (a1b)\"."
+  (if (equal name branch) (format "Merge %s" branch)
+    (format "Merge %s (%s)" branch name)))
 
 (defun agent-workflow--merge-first (project)
   "PROJECT's first merge not over, or nil."
@@ -411,8 +517,10 @@ One of several made as one: what becomes of the others."
 
 (defun agent-workflow--merge-result (merging result)
   "RESULT, MERGING's, with what it merges into what."
-  (append result (list :branch (agent-workflow--merging-branch merging)
-                       :into (agent-workflow--merging-main merging))))
+  (if (agent-workflow--merging-batch-p merging)
+      (agent-workflow--merge-batch-result merging result)
+    (append result (list :branch (agent-workflow--merging-branch merging)
+                         :into (agent-workflow--merging-main merging)))))
 
 (defun agent-workflow--merge-call (callback result what)
   "CALLBACK given RESULT, of the merge of WHAT; an error of its own is said."
@@ -439,7 +547,11 @@ Their names as they are, never quoted; an error if it fails."
   "MERGING tried, on the main branch as it is now:
 what's left of one cut off removed first."
   (agent-workflow--merge-clean
-   merging (lambda () (agent-workflow--merge-later merging (lambda () (agent-workflow--merge-look merging))))))
+   merging (lambda ()
+             (agent-workflow--merge-later
+              merging (lambda ()
+                        (if (agent-workflow--merging-batch-p merging) (agent-workflow--merge-batch-look merging)
+                          (agent-workflow--merge-look merging)))))))
 
 (defun agent-workflow--merge-look (merging)
   "Whether MERGING has something to merge, and may: then it's tried."
@@ -451,13 +563,18 @@ what's left of one cut off removed first."
              (agent-workflow--merging-base merging) base)
        (if result
            (agent-workflow--merge-end merging result)
-         (when exclude (agent-workflow--exclude exclude))
-         (let ((args (list "worktree" "add" "--force" "--force" "--detach"
-                           (directory-file-name (agent-workflow--merge-directory merging)) base)))
-           (agent-workflow--merge-git merging project args
-                                      (lambda (status output)
-                                        (unless (eql status 0) (agent-workflow--merge-refuse args output))
-                                        (agent-workflow--merge-tried merging head)))))))))
+         (agent-workflow--merge-worktree merging exclude (lambda () (agent-workflow--merge-tried merging head))))))))
+
+(defun agent-workflow--merge-worktree (merging exclude then)
+  "MERGING's worktree made, at the commit it's tried on; then THEN.
+EXCLUDE: the file to keep it out of git with, or nil, it is already."
+  (when exclude (agent-workflow--exclude exclude))
+  (let ((args (list "worktree" "add" "--force" "--force" "--detach"
+                    (directory-file-name (agent-workflow--merge-directory merging)) (agent-workflow--merging-base merging))))
+    (agent-workflow--merge-git merging (agent-workflow--merging-project merging) args
+                               (lambda (status output)
+                                 (unless (eql status 0) (agent-workflow--merge-refuse args output))
+                                 (funcall then)))))
 
 (defun agent-workflow--merge-looked (merging)
   "What git says of MERGING before it's tried: (MAIN BASE HEAD RESULT EXCLUDE).
@@ -467,44 +584,62 @@ keep its worktree out of git with, if it isn't."
   (let* ((project (agent-workflow--merging-project merging))
          (main (agent-workflow-main-branch project))
          (base (agent-workflow--merge-commit main))
-         (head (agent-workflow--merge-commit (agent-workflow--merging-branch merging)))
-         (result
+         (looked (agent-workflow--merge-look-at (agent-workflow--merging-branch merging)
+                                                (agent-workflow--merging-go merging) base)))
+    (list main base (car looked) (cdr looked) (unless (cdr looked) (agent-workflow--exclude-file project)))))
+
+(defun agent-workflow--merge-look-at (branch go base)
+  "What git says of BRANCH before it's merged with the commit BASE.
+\(HEAD . RESULT): its commit, and its result if it isn't to be tried, else
+nil.  GO non-nil: you agreed to it changing .agent-workflow/."
+  (let ((head (agent-workflow--merge-commit branch)))
+    (cons head
           (if (agent-workflow--git-p "merge-base" "--is-ancestor" head base)
               (list :result 'nothing)
-            (when-let* (((not (agent-workflow--merging-go merging)))
+            (when-let* (((not go))
                         ;; A file moved out of there is one changed too: no renames.
                         (changed (seq-filter (lambda (file) (string-prefix-p ".agent-workflow/" file t))
                                              (agent-workflow--merge-files "diff" "--name-only" "--no-renames" "-z"
                                                                           (concat base "..." head)))))
-              (list :result 'needs-go :files changed)))))
-    (list main base head result (unless result (agent-workflow--exclude-file project)))))
+              (list :result 'needs-go :files changed))))))
+
+(defun agent-workflow--merge-args (message head)
+  "Git's arguments that merge the commit HEAD, in a commit with MESSAGE."
+  (list "-c" "user.name=agent workflow" "-c" "user.email=agent-workflow@localhost"
+        "merge" "--no-ff" "--no-edit" "-m" message head))
 
 (defun agent-workflow--merge-tried (merging head)
   "HEAD, MERGING's branch's commit, merged in its worktree."
   (let ((directory (agent-workflow--merge-directory merging)))
     (agent-workflow--merge-git
-     merging directory
-     (list "-c" "user.name=agent workflow" "-c" "user.email=agent-workflow@localhost"
-           "merge" "--no-ff" "--no-edit" "-m" (agent-workflow--merging-message merging) head)
+     merging directory (agent-workflow--merge-args (agent-workflow--merging-message merging) head)
      (lambda (status output)
        (if (eql status 0)
            (agent-workflow--merge-read
             merging directory (lambda () (agent-workflow--git "rev-parse" "HEAD"))
             (lambda (merged)
               (setf (agent-workflow--merging-merged merging) merged)
-              (if (not (agent-workflow--merging-suite merging))
-                  (agent-workflow--merge-land-cleaned merging)
-                ;; A run's asks git for its environment.
-                (agent-workflow--merge-read
-                 merging (agent-workflow--merging-project merging)
-                 (lambda () (funcall (agent-workflow--merging-place merging) merging))
-                 (lambda (place) (agent-workflow--merge-suite merging place))))))
+              (agent-workflow--merge-test merging)))
          (agent-workflow--merge-read
-          merging directory (lambda () (agent-workflow--merge-files "diff" "--name-only" "--diff-filter=U" "-z"))
+          merging directory #'agent-workflow--merge-conflicts
           (lambda (files)
             ;; No conflict: a hook of the project's refused it, say.
             (unless files (agent-workflow--merge-refuse '("merge") output))
             (agent-workflow--merge-end merging (list :result 'conflict :files files)))))))))
+
+(defun agent-workflow--merge-conflicts ()
+  "The files in conflict in `default-directory', a worktree."
+  (agent-workflow--merge-files "diff" "--name-only" "--diff-filter=U" "-z"))
+
+(defun agent-workflow--merge-test (merging)
+  "MERGING's suite, if it has one, run on the merge as tried; then it lands."
+  (if (not (agent-workflow--merging-suite merging))
+      (agent-workflow--merge-land-cleaned merging)
+    ;; A run's asks git for its environment.
+    (agent-workflow--merge-read
+     merging (agent-workflow--merging-project merging)
+     (lambda () (funcall (agent-workflow--merging-place merging) merging))
+     (lambda (place) (agent-workflow--merge-suite merging place)))))
 
 (defun agent-workflow--merge-suite (merging place)
   "MERGING's suite run on the merge as tried; passed, it lands.
@@ -623,9 +758,13 @@ Nothing is changed: it only reads (`agent-workflow--merge-read').  One of:
                                                        (agent-workflow--merging-merged merging)))
                  (both (seq-filter (lambda (file) (member file changed)) (agent-workflow--merge-yours))))
             (if both
-                (list :result 'waiting :files both
-                      :why (format "your checkout has changes in %s: commit or stash them" (string-join both ", ")))
+                (agent-workflow--merge-waits both)
               (list 'checkout)))))))))
+
+(defun agent-workflow--merge-waits (files)
+  "The result of a merge that FILES, changed in your checkout, are in the way of."
+  (list :result 'waiting :files files
+        :why (format "your checkout has changes in %s: commit or stash them" (string-join files ", "))))
 
 (defun agent-workflow--merge-land (merging)
   "The main branch moved to MERGING as it was tried, if it may."
@@ -642,6 +781,7 @@ Nothing is changed: it only reads (`agent-workflow--merge-read').  One of:
                                    (concat "refs/heads/" (agent-workflow--merging-main merging))
                                    merged (agent-workflow--merging-base merging))))
          ('(checkout) (agent-workflow--merge-move merging (list "merge" "--ff-only" merged)))
+         ((guard (agent-workflow--merging-batch-p merging)) (agent-workflow--merge-batch-waits merging way))
          (result (agent-workflow--merge-end merging result)))))))
 
 (defun agent-workflow--merge-move (merging args)
@@ -677,6 +817,141 @@ has."
                                          'landing))))
                           agent-workflow--merges))
       (accept-process-output nil 0.05))))
+
+;; ====== SEVERAL BRANCHES, ONE SUITE ======
+
+(defun agent-workflow--merge-batch-look (batch)
+  "Which of BATCH's branches have something to merge, and may: they're tried.
+What's wrong with one alone, not there, say, is its own result."
+  (let ((project (agent-workflow--merging-project batch))
+        (entries (agent-workflow--merging-batch-entries batch)))
+    (agent-workflow--merge-read
+     batch project
+     (lambda ()
+       (let* ((main (agent-workflow-main-branch project))
+              (base (agent-workflow--merge-commit main)))
+         (list main base
+               (mapcar (lambda (entry)
+                         (condition-case err
+                             (agent-workflow--merge-look-at (agent-workflow--merging-entry-branch entry)
+                                                            (agent-workflow--merging-entry-go entry) base)
+                           (error (list nil :result 'broken :why (error-message-string err)))))
+                       entries)
+               (agent-workflow--exclude-file project))))
+     (pcase-lambda (`(,main ,base ,looked ,exclude))
+       (setf (agent-workflow--merging-main batch) main
+             (agent-workflow--merging-base batch) base)
+       (cl-loop for entry in entries for (head . result) in looked
+                do (setf (agent-workflow--merging-entry-head entry) head
+                         (agent-workflow--merging-entry-result entry) result
+                         (agent-workflow--merging-entry-merged entry) nil
+                         (agent-workflow--merging-entry-files entry) nil
+                         (agent-workflow--merging-entry-empty entry) nil))
+       (if-let* ((those (seq-remove #'agent-workflow--merging-entry-result entries)))
+           (agent-workflow--merge-worktree batch exclude (lambda () (agent-workflow--merge-batch-try batch base those)))
+         (agent-workflow--merge-batch-refuse batch))))))
+
+(defun agent-workflow--merge-batch-try (batch from entries)
+  "ENTRIES, those of BATCH left, merged one after another in its worktree.
+FROM: the commit it's at.  One that can't be is taken back, its result why,
+and the next is merged without it."
+  (if (not entries) (agent-workflow--merge-batch-tried batch from)
+    (let ((directory (agent-workflow--merge-directory batch))
+          (entry (car entries)))
+      (agent-workflow--merge-git
+       batch directory
+       (agent-workflow--merge-args (agent-workflow--merging-entry-message entry) (agent-workflow--merging-entry-head entry))
+       (lambda (status output)
+         (if (eql status 0)
+             (agent-workflow--merge-read
+              batch directory
+              (lambda ()
+                (let ((merged (agent-workflow--git "rev-parse" "HEAD")))
+                  (cons merged (agent-workflow--merge-files "diff" "--name-only" "--no-renames" "-z" from merged))))
+              (pcase-lambda (`(,merged . ,files))
+                (setf (agent-workflow--merging-entry-merged entry) merged
+                      (agent-workflow--merging-entry-files entry) files
+                      ;; Git made no commit: one before it has all of it.
+                      (agent-workflow--merging-entry-empty entry) (equal merged from))
+                (agent-workflow--merge-batch-try batch merged (cdr entries))))
+           (agent-workflow--merge-read
+            batch directory #'agent-workflow--merge-conflicts
+            (lambda (files)
+              (setf (agent-workflow--merging-entry-result entry)
+                    (if (not files)
+                        ;; No conflict: a hook of the project's refused it, say.
+                        (list :result 'broken :why (format "git merge: %s" (string-trim output)))
+                      (append (list :result 'conflict :files files)
+                              (when-let* ((with (agent-workflow--merge-batch-made batch)))
+                                (list :with (mapcar #'agent-workflow--merging-entry-branch with))))))
+              (let ((args (list "reset" "--quiet" "--hard" from)))
+                (agent-workflow--merge-git
+                 batch directory args
+                 (lambda (status output)
+                   (unless (eql status 0) (agent-workflow--merge-refuse args output))
+                   (agent-workflow--merge-batch-try batch from (cdr entries)))))))))))))
+
+(defun agent-workflow--merge-batch-made (batch)
+  "The branches of BATCH that have a merge in its worktree."
+  (seq-filter (lambda (entry) (and (agent-workflow--merging-entry-merged entry) (not (agent-workflow--merging-entry-empty entry))))
+              (agent-workflow--merging-batch-entries batch)))
+
+(defun agent-workflow--merge-batch-tried (batch merged)
+  "BATCH's branches are tried, the last merge the commit MERGED.
+What of yours is in their way is looked for before its suite runs: a branch
+that can't be merged ends it here."
+  (setf (agent-workflow--merging-merged batch) merged)
+  (if (not (agent-workflow--merge-batch-made batch))
+      (agent-workflow--merge-batch-refuse batch)
+    (agent-workflow--merge-read
+     batch (agent-workflow--merging-project batch) (lambda () (agent-workflow--merge-way batch))
+     (lambda (way)
+       (pcase way
+         (`(moved ,now) (agent-workflow--merge-again batch now))
+         ((or '(branch) '(checkout))
+          (if (agent-workflow--merge-batch-refused batch) (agent-workflow--merge-batch-refuse batch)
+            (agent-workflow--merge-test batch)))
+         (result (agent-workflow--merge-batch-waits batch result)))))))
+
+(defun agent-workflow--merge-batch-refused (batch)
+  "The branches of BATCH that can't be merged."
+  (seq-filter (lambda (entry) (not (memq (plist-get (agent-workflow--merging-entry-result entry) :result) '(nil nothing))))
+              (agent-workflow--merging-batch-entries batch)))
+
+(defun agent-workflow--merge-batch-refuse (batch)
+  "BATCH ends as its first branch that can't be merged; none: nothing to merge."
+  (agent-workflow--merge-end
+   batch (if-let* ((entry (car (agent-workflow--merge-batch-refused batch))))
+             (append (agent-workflow--merging-entry-result entry)
+                     (list :branch (agent-workflow--merging-entry-branch entry)))
+           (list :result 'nothing))))
+
+(defun agent-workflow--merge-batch-waits (batch result)
+  "BATCH ends: it waits for you, by RESULT (`agent-workflow--merge-way').
+Your changed files in the way are of the branches that change them; the main
+branch checked out elsewhere, every one waits."
+  (let ((yours (plist-get result :files)))
+    (dolist (entry (agent-workflow--merge-batch-made batch))
+      (let ((files (seq-intersection yours (agent-workflow--merging-entry-files entry))))
+        (when (or files (not yours))
+          (setf (agent-workflow--merging-entry-result entry) (if files (agent-workflow--merge-waits files) result)))))
+    (agent-workflow--merge-batch-refuse batch)))
+
+(defun agent-workflow--merge-batch-result (batch result)
+  "RESULT, BATCH's, with each of its branches' own."
+  (let* ((into (agent-workflow--merging-main batch))
+         (landed (eq (plist-get result :result) 'merged)))
+    (append
+     result
+     (list :into into
+           :merges
+           (mapcar (lambda (entry)
+                     (append (cond ((agent-workflow--merging-entry-result entry))
+                                   ((not landed) (list :result 'held :why "nothing was merged"))
+                                   ((agent-workflow--merging-entry-empty entry) (list :result 'nothing))
+                                   (t (list :result 'merged :commit (agent-workflow--merging-entry-merged entry))))
+                             (list :branch (agent-workflow--merging-entry-branch entry) :into into)))
+                   (agent-workflow--merging-batch-entries batch))))))
 
 ;; ====== SEVERAL REPOSITORIES' AS ONE ======
 

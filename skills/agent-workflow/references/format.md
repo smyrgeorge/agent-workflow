@@ -110,9 +110,10 @@ that the issue's work changed, an error when whoever reads the flow can't find t
 and `repositories` (the others whose branch merges with the project's, all or none: `lib: make test` each, or `lib:` for
 no tests). Either takes `runs-on: LABEL` too, one label: the machine its commands need, for a `run` its command, for a
 merge its `suite` and each command of its `repositories`, not the merge itself. On any other job it's an error, and so
-it is when whoever reads the flow can't run commands elsewhere. A `run` takes `batch: NUMBER` too, a whole number above 0:
-for how many issues that wait at the step one run may be, at most (without it, one). On a merge or any other job it's an
-error, and so it is when whoever reads the flow doesn't know it. Nothing else. Its format: `docs/workflows.md` of the
+it is when whoever reads the flow can't run commands elsewhere. Either takes `batch: NUMBER` too, a whole number above 0:
+for how many issues that wait at the step one run may be, at most (without it, one), a merge's branches merged one after
+another, with one run of its `suite`. On a merge with `repositories`, or any other job, it's an error, and so it is when
+whoever reads the flow doesn't know it. Nothing else. Its format: `docs/workflows.md` of the
 package, "Flows".
 
 ## What the check refuses
