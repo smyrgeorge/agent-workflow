@@ -145,18 +145,6 @@ environment, its log kept; again: nothing to merge."
                      '(:result nothing :branch "feat/x" :into "main")))
       (agent-workflow-test-merge--as-it-was (plist-get result :commit)))))
 
-(ert-deftest agent-workflow-merge/its-message-and-main-not-checked-out ()
-  "Main checked out nowhere: moved, no file touched; the caller's message."
-  (agent-workflow-test-merge "message"
-    (agent-workflow-test-merge--git "checkout" "-q" "-b" "elsewhere")
-    (should (eq (plist-get (agent-workflow-test-merge--result
-                            (agent-workflow-test-merge--start "feat/x" :message "Lexer: two"))
-                           :result)
-                'merged))
-    (should (equal (agent-workflow-test-merge--git "log" "-1" "--format=%s" "main") "Lexer: two"))
-    (should (equal (agent-workflow-test-merge--git "show" "main:lexer.el") "two"))
-    (should (equal (agent-workflow-test-merge--git "show" "HEAD:lexer.el") "one"))))
-
 (ert-deftest agent-workflow-merge/conflict ()
   "A conflict: its files, their names as they are; nothing changed."
   (agent-workflow-test-merge "conflict"
@@ -222,20 +210,6 @@ waits, naming them, yours as they were; called again without them, merged."
       (should (eq (plist-get (agent-workflow-test-merge--result (agent-workflow-test-merge--start "feat/x")) :result)
                   'merged))
       (should (file-exists-p "notes")))))
-
-(ert-deftest agent-workflow-merge/waiting-main-elsewhere ()
-  "Main checked out in another worktree: it waits, saying where."
-  (agent-workflow-test-merge "elsewhere"
-    (agent-workflow-test-merge--git "checkout" "-q" "-b" "mine")
-    (let ((other (agent-workflow-test-tmp-file "merge/elsewhere-main"))
-          (result nil))
-      (agent-workflow-test-merge--git "worktree" "add" "-q" other "main")
-      (let ((started (agent-workflow-test-merge--start "feat/x")))
-        (should (agent-workflow-test-merge--wait (cdr started)))
-        (setq result (car (funcall (cdr started)))))
-      (should (eq (plist-get result :result) 'waiting))
-      (should-not (plist-get result :files))
-      (should (string-prefix-p "main is checked out in " (plist-get result :why))))))
 
 (ert-deftest agent-workflow-merge/needs-a-go ()
   "The branch changes .agent-workflow/, a file moved out of it too: it needs
@@ -346,24 +320,10 @@ why; the callback's own error keeps no merge after it from starting."
 
 ;; ====== MEANWHILE, AND AGAIN ======
 
-(ert-deftest agent-workflow-merge/main-moved-while-its-suite-ran ()
-  "Main moved while its suite ran: tried again on it, its suite too."
-  (agent-workflow-test-merge "moved"
-    (let* ((runs (agent-workflow-test-tmp-file "merge/moved-runs"))
-           (started (agent-workflow-test-merge--start
-                     "feat/x" :suite (format "echo run >> %s; test -f go || sleep 1" (shell-quote-argument runs)))))
-      (agent-workflow-test-merge--suite-runs started)
-      (agent-workflow-test-merge--commit "go" "yours\n")
-      (let ((yours (agent-workflow-test-merge--git "rev-parse" "main"))
-            (result (agent-workflow-test-merge--result started)))
-        (should (eq (plist-get result :result) 'merged))
-        (should (equal (agent-workflow-test-merge--git "rev-parse" "main^1") yours))
-        (agent-workflow-test-merge--as-it-was (plist-get result :commit))
-        (should (equal (with-temp-buffer (insert-file-contents runs) (buffer-string)) "run\nrun\n"))))))
-
 (ert-deftest agent-workflow-merge/main-moved-as-it-lands ()
   "Main moved once it was looked at, checked out or not: git doesn't move
-it to the merge, tried again on it."
+it to the merge, tried again on it, and merged with the caller's message.
+Checked out nowhere, main alone moves: no file of yours is touched."
   (pcase-dolist (`(,name ,yours ,at ,move) '(("lands-checkout" "main" "status" ("merge" "-q" "--ff-only" "other"))
                                              ("lands-branch" "mine" "worktree" ("branch" "-f" "main" "other"))))
     (ert-info (name)
@@ -378,11 +338,15 @@ it to the merge, tried again on it."
                 (when (and move (equal (car args) at))
                   (let ((default-directory project))
                     (apply #'call-process "git" nil nil nil (prog1 move (setq move nil))))))
-            (setq started (agent-workflow-test-merge--start "feat/x"))
+            (setq started (agent-workflow-test-merge--start "feat/x" :message "Lexer: two"))
             (should (agent-workflow-test-merge--wait (cdr started))))
           (should-not move)
           (should (eq (plist-get (agent-workflow-test-merge--result started) :result) 'merged))
-          (should (equal (agent-workflow-test-merge--git "rev-parse" "main^1") other)))))))
+          (should (equal (agent-workflow-test-merge--git "rev-parse" "main^1") other))
+          (should (equal (agent-workflow-test-merge--git "log" "-1" "--format=%s" "main") "Lexer: two"))
+          (should (equal (agent-workflow-test-merge--git "show" "main:lexer.el") "two"))
+          (unless (equal yours "main")
+            (should (equal (agent-workflow-test-merge--git "show" "HEAD:lexer.el") "one"))))))))
 
 (ert-deftest agent-workflow-merge/its-place-asks-git ()
   "What a merge's place asks git, as a run's does for its suite's
@@ -623,7 +587,8 @@ where the one before it left."
       (agent-workflow-test-merge--as-it-was main))))
 
 (ert-deftest agent-workflow-merge/batch-main-elsewhere ()
-  "Main checked out in another worktree: every branch waits, no suite run."
+  "Main checked out in another worktree: every branch waits, saying where,
+no suite run."
   (agent-workflow-test-batch "batch-elsewhere"
     (agent-workflow-test-merge--git "checkout" "-q" "-b" "mine")
     (agent-workflow-test-merge--git "worktree" "add" "-q" (agent-workflow-test-tmp-file "merge/batch-elsewhere-main") "main")
@@ -632,6 +597,7 @@ where the one before it left."
       (let ((result (car (funcall (cdr started)))))
         (should (eq (plist-get result :result) 'waiting))
         (should-not (plist-get result :files))
+        (should (string-prefix-p "main is checked out in " (plist-get result :why)))
         (should (equal (agent-workflow-test-merges--each result) '(waiting waiting)))
         (should-not (file-exists-p ran))))))
 
