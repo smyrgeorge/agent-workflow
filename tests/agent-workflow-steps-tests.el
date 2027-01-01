@@ -164,19 +164,8 @@ jobs:
         (should (eq (agent-workflow-run-state back) 'failed))
         (should (eq (plist-get (cdr (assoc "check" (agent-workflow-run-jobs back))) :status) 'failed)))
       (should (memq 'failed agent-workflow--ended))))
-  (agent-workflow-test-awr "aborts"
-    (agent-workflow-test-aws--workflow project "description: x
-ticket: true
-for: [feature]
-jobs:
-  check:
-    elisp: (signal 'agent-workflow-abort '(\"no gh here\"))
-")
-    (let ((run (agent-workflow-start-run project (agent-workflow-test-awr--issue project "Aborts"))))
-      (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'failed))))
-      (should (string-match-p "no gh here" (agent-workflow-run-why run)))))
-  ;; Another job startable beside it: the run failed stays failed, the
-  ;; other not started after (it never came back to life, running).
+  ;; An abort, another job startable beside it: the run failed stays failed,
+  ;; the other not started after (it never came back to life, running).
   (agent-workflow-test-awr "aborts-beside"
     (agent-workflow-test-aws--workflow project "description: x
 ticket: true
@@ -191,6 +180,7 @@ jobs:
       (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'failed))))
       (agent-workflow-test-awr--wait (lambda () nil) 1)
       (should (eq (agent-workflow-run-state run) 'failed))
+      (should (string-match-p "no gh here" (agent-workflow-run-why run)))
       (should (eq (agent-workflow-test-awr--job run "a") 'failed))
       (should (eq (agent-workflow-test-awr--job run "b") 'pending))
       (should-not (member "job-started" (cdr (member "failed" (agent-workflow-test-awr--journal run)))))
@@ -841,10 +831,15 @@ waiting first for your change to a file it changes; the issue closed."
       (should (equal (plist-get (agent-workflow-test-awr--shown project issue) :status) "closed"))
       (should-not (file-exists-p (agent-workflow-snapshot-directory project issue "merge-try"))))))
 
+(defun agent-workflow-test-aws--log-line (run pattern)
+  "Non-nil if a line of RUN's log has PATTERN."
+  (seq-some (lambda (line) (string-match-p pattern line)) (agent-workflow-log-lines run)))
+
 (ert-deftest agent-workflow-steps/your-commit-while-its-suite-ran ()
   "Main checked out in your checkout, your commit there while the merge's
-suite ran: never merged blind there: tried again on it (here a conflict:
-its agent asked to rebase); your checkout never left mid-merge."
+suite ran: never merged blind there: tried again on it, its log saying so
+(here a conflict: its agent asked to rebase); your checkout never left
+mid-merge."
   (agent-workflow-test-awr "checkout-moved"
     (agent-workflow-test-aws--workflow project (replace-regexp-in-string "suite: test -f lexer.el" "suite: sleep 2; test -f lexer.el"
                                                            agent-workflow-test-aws--merge))
@@ -858,53 +853,13 @@ its agent asked to rebase); your checkout never left mid-merge."
                                                     (agent-workflow-test-awr--prompts "checkout-moved")))
                                30))
       (should (member "main-moved" (agent-workflow-test-awr--journal run)))
+      (should (agent-workflow-test-aws--log-line run "moved while its merge was tried: tried again on it"))
       (should-not (file-exists-p (expand-file-name (agent-workflow--git "rev-parse" "--git-path" "MERGE_HEAD"))))
       ;; Nothing of a merge left there (the project's own workflow files
       ;; aside, never committed here).
       (should-not (seq-remove (lambda (line) (string-prefix-p "?? " line)) (agent-workflow--git-lines "status" "--porcelain")))
       (should (equal (agent-workflow--git "log" "-1" "--format=%s") "your lexer"))
       (agent-workflow--cancel run))))
-
-(ert-deftest agent-workflow-steps/merge-a-branch-not-checked-out ()
-  "The main branch checked out nowhere: moved to the merge, no tree
-touched."
-  (agent-workflow-test-awr "moved"
-    (agent-workflow-test-aws--workflow project agent-workflow-test-aws--merge)
-    (let* ((issue (agent-workflow-test-awr--issue project "Moved"))
-           (main (agent-workflow-main-branch project))
-           (run (agent-workflow-start-run project issue)))
-      (let ((default-directory project)) (call-process "git" nil nil nil "checkout" "-q" "-b" "elsewhere"))
-      (agent-workflow-test-aws--build run project issue "lexer.el" "theirs\n")
-      (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done))))
-      (let ((default-directory project))
-        (should-not (file-exists-p (expand-file-name "lexer.el" project)))
-        (should (equal (shell-command-to-string (format "git show %s:lexer.el" main)) "theirs\n"))))))
-
-(defun agent-workflow-test-aws--log-line (run pattern)
-  "Non-nil if a line of RUN's log has PATTERN."
-  (seq-some (lambda (line) (string-match-p pattern line)) (agent-workflow-log-lines run)))
-
-(ert-deftest agent-workflow-steps/main-moved-while-its-suite-ran ()
-  "Main checked out nowhere, moved while the merge's suite ran (another run
-merged): not overwritten, the merge tried again on it; both on main."
-  (agent-workflow-test-awr "main-moved"
-    (agent-workflow-test-aws--workflow project (replace-regexp-in-string "suite: test -f lexer.el" "suite: sleep 2; test -f lexer.el"
-                                                           agent-workflow-test-aws--merge))
-    (let* ((issue (agent-workflow-test-awr--issue project "Moved"))
-           (main (agent-workflow-main-branch project))
-           (run (agent-workflow-start-run project issue))
-           (default-directory project))
-      (call-process "git" nil nil nil "checkout" "-q" "-b" "elsewhere")
-      (agent-workflow-test-aws--build run project issue "lexer.el" "theirs\n")
-      ;; Its suite running: main moves.
-      (should (agent-workflow-test-awr--wait (lambda () (process-live-p (plist-get (agent-workflow--job run "merge") :process)))))
-      (let ((other (agent-workflow--git "commit-tree" "-p" main "-m" "Another run's merge"
-                                        (agent-workflow--git "rev-parse" (concat main "^{tree}")))))
-        (agent-workflow--git "update-ref" (concat "refs/heads/" main) other)
-        (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done)) 30))
-        (should (eql 0 (call-process "git" nil nil nil "merge-base" "--is-ancestor" other main)))
-        (should (equal (agent-workflow--git "show" (concat main ":lexer.el")) "theirs"))
-        (should (agent-workflow-test-aws--log-line run "moved while its merge was tried: tried again on it"))))))
 
 (ert-deftest agent-workflow-steps/a-merge-interrupted ()
   "Interrupted while its merge's suite runs: the suite killed, its worktree
@@ -933,8 +888,9 @@ gone, nothing more of it said to the run; gone on with, merged once."
                          1))))))
 
 (ert-deftest agent-workflow-steps/its-branch-deleted-once-merged ()
-  "A run done, merged (your checkout on another branch): its branch
-deleted, its log saying so; its pane's where and status's too."
+  "A run done, merged, the main branch checked out nowhere: moved to the
+merge, your checkout not touched; its branch deleted, its log saying so;
+its pane's where and status's too."
   (agent-workflow-test-awr "branch-deleted"
     (agent-workflow-test-aws--workflow project agent-workflow-test-aws--merge)
     (let* ((issue (agent-workflow-test-awr--issue project "Deleted"))
@@ -944,6 +900,9 @@ deleted, its log saying so; its pane's where and status's too."
       (let ((default-directory project)) (call-process "git" nil nil nil "checkout" "-q" "-b" "elsewhere"))
       (agent-workflow-test-aws--build run project issue "lexer.el" "theirs\n")
       (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done))))
+      (let ((default-directory project))
+        (should-not (file-exists-p "lexer.el"))
+        (should (equal (agent-workflow--git "show" (concat main ":lexer.el")) "theirs")))
       (should-not (agent-workflow-issue-branch-made project issue))
       (should (equal (agent-workflow-test-aws--end run) (list :branch branch :deleted t :into main)))
       (should (agent-workflow-test-aws--log-line run (format "its branch %s deleted, merged into %s\\'" (regexp-quote branch) main)))
