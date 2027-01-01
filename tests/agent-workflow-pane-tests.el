@@ -2281,7 +2281,8 @@ log, or its journal; status: its state, its jobs."
             (agent-workflow--cancel (agent-workflow-run-of project two))
             (pcase-let ((`(,status . ,output) (agent-workflow-test-awp--ended process)))
               (should (= status 1))
-              (should (string-suffix-p "run cancelled, by you" output)))))
+              ;; Then its branch deleted, when it was made before the cancel.
+              (should (string-match-p "  run cancelled, by you\\(?:\n.*  its branch .* deleted: no commit\\)?\\'" output)))))
         (should (equal (agent-workflow-test-awp--ended (agent-workflow-test-awp--script "logs"))
                        '(2 . "{\"ok\":false,\"error\":\"logs: which issue? agent-workflow logs ISSUE [-f] [--json]\"}")))))))
 
