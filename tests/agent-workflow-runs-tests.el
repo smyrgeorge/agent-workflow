@@ -159,18 +159,25 @@ priority first, then the one started first."
           (agent-workflow-tick)
           (should (equal (agent-workflow-run-why b) "build: waiting for an agent: 1 of 1 work")))))))
 
-(ert-deftest agent-workflow-runs/a-session-ending-frees-its-place ()
-  "An agent's session ending on its own (its buffer killed): its place in
-the pool goes at once to a run waiting for one (doom-38o.77)."
-  (agent-workflow-test-awr "freed"
-    (let* ((agent-workflow-pool 1)
-           (a (agent-workflow-start-run project (agent-workflow-test-awr--issue project "First" "--type" "feature")))
-           (build (agent-workflow-test-awr--agent a "build"))
-           (c (agent-workflow-start-run project (agent-workflow-test-awr--issue project "Second" "--type" "feature"))))
-      (should (agent-workflow-test-awr--wait (lambda () (equal (agent-workflow-run-why c) "build: waiting for an agent: 1 of 1 work"))))
-      (let ((kill-buffer-query-functions nil))
-        (kill-buffer (agent-workflow-agent-buffer build)))
-      (should (agent-workflow-test-awr--wait (lambda () (plist-get (agent-workflow--job c "build") :agent)) 8)))))
+(ert-deftest agent-workflow-runs/an-agent-s-end-frees-its-place ()
+  "The pool full, a run waiting for an agent: another's agent ending, its
+session ended on its own (its buffer killed) or its run cancelled, its
+place goes at once to the run waiting, nothing else happening."
+  (dolist (case (list (list "its session's buffer killed" "freed-killed"
+                            (lambda (_run agent)
+                              (let ((kill-buffer-query-functions nil))
+                                (kill-buffer (agent-workflow-agent-buffer agent)))))
+                      (list "its run cancelled" "freed-cancelled"
+                            (lambda (run _agent) (agent-workflow--cancel run)))))
+    (ert-info ((car case) :prefix "freed by: ")
+      (agent-workflow-test-awr (nth 1 case)
+        (let* ((agent-workflow-pool 1)
+               (a (agent-workflow-start-run project (agent-workflow-test-awr--issue project "First")))
+               (build (agent-workflow-test-awr--agent a "build"))
+               (b (agent-workflow-start-run project (agent-workflow-test-awr--issue project "Second"))))
+          (should (agent-workflow-test-awr--wait (lambda () (equal (agent-workflow-run-why b) "build: waiting for an agent: 1 of 1 work"))))
+          (funcall (nth 2 case) a build)
+          (should (agent-workflow-test-awr--wait (lambda () (plist-get (agent-workflow--job b "build") :agent)) 8)))))))
 
 (ert-deftest agent-workflow-runs/from-the-shell ()
   "run: an epic's open issues started, the rest refused; done: only from an
@@ -224,23 +231,13 @@ the notes."
                            "done"))
             (should (equal (plist-get (agent-workflow--job run "review") :notes) "looks good to me"))))))))
 
-(ert-deftest agent-workflow-runs/an-agent-freed-by-a-cancel ()
-  "The pool full, a run waiting for an agent: another run cancelled, its
-agent freed: the waiting run gets it, nothing else happening."
-  (agent-workflow-test-awr "freed"
-    (let* ((agent-workflow-pool 1)
-           (a (agent-workflow-start-run project (agent-workflow-test-awr--issue project "A")))
-           (b (progn (agent-workflow-test-awr--agent a "build")
-                     (agent-workflow-start-run project (agent-workflow-test-awr--issue project "B")))))
-      (should (agent-workflow-test-awr--wait (lambda () (equal (agent-workflow-run-why b) "build: waiting for an agent: 1 of 1 work"))))
-      (agent-workflow--cancel a)
-      (should (agent-workflow-test-awr--agent b "build"))
-      (agent-workflow--cancel b))))
-
 (ert-deftest agent-workflow-runs/a-step-s-model-and-effort ()
   "An agent step's model and effort reach the agent it starts, over its
-agent's: its session's model set, then its effort."
+agent's own: its session's model set, then its effort."
   (agent-workflow-test-awr "effort"
+    ;; Its agent's own: its step's go over them.
+    (write-region "---\ndescription: builds\nmodel: sonnet\neffort: high\n---\nBuild it.\n" nil
+                  (expand-file-name ".agent-workflow/agents/build.md" project))
     (write-region (replace-regexp-in-string "    prompt: 'Build {issue}: {issue.title}'\n"
                                             "\\&    model: haiku\n    effort: low\n" agent-workflow-test-awr--feature)
                   nil (expand-file-name ".agent-workflow/workflows/feature.yml" project))
