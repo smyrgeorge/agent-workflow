@@ -259,6 +259,8 @@ with it:
 - **It's safe to call again**, also after Emacs stopped in the middle: what was left is removed, and it starts over, or
   answers `nothing` if it had merged.
 - **One at a time in a project.** The next begins once the one before is over, a run's merges too.
+- **Its commit is in your name**: git's identity for the project, or `agent workflow <agent-workflow@localhost>` if it has
+  none.
 - **It closes no issue and deletes no branch**: that's yours to do.
 
 ```elisp

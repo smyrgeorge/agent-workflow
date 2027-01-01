@@ -54,6 +54,8 @@
 ;; system's; a test's repository says who commits.
 (setenv "GIT_CONFIG_GLOBAL" "/dev/null")
 (setenv "GIT_CONFIG_NOSYSTEM" "1")
+(dolist (name '("GIT_AUTHOR_NAME" "GIT_AUTHOR_EMAIL" "GIT_COMMITTER_NAME" "GIT_COMMITTER_EMAIL" "EMAIL"))
+  (setenv name nil))
 
 ;; ====== LOADED ======
 
@@ -191,6 +193,17 @@ An error with its output if it fails."
 In its own config: its copies too, and git run by the code under test."
   (agent-workflow-test--call "git" "config" "user.name" "T")
   (agent-workflow-test--call "git" "config" "user.email" "t@t"))
+
+(defun agent-workflow-test-git-nobody ()
+  "`default-directory', a git repository, has no identity of its own.
+Nor does git guess one from the machine's user: a commit then fails."
+  (agent-workflow-test--call "git" "config" "--unset" "user.name")
+  (agent-workflow-test--call "git" "config" "--unset" "user.email")
+  (agent-workflow-test--call "git" "config" "user.useConfigOnly" "true"))
+
+(defun agent-workflow-test-git-who (commit)
+  "COMMIT's author and committer, in `default-directory': (AUTHOR COMMITTER)."
+  (agent-workflow--git-lines "log" "-1" "--format=%an <%ae>%n%cn <%ce>" commit))
 
 ;; THE TEST TRACKER
 ;; Issues in memory, as an issue tracker has them (`agent-workflow-trackers'):

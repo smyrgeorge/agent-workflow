@@ -585,6 +585,9 @@ pushes:
    out, the branch is simply moved to the merge, and no files are touched.
 5. The issue is closed, by your tracker. A task's run, or one without a ticket, closes nothing.
 
+The merge's commit, and the commits that first rebase makes, are in your name: git's `user.name` and `user.email` for the
+project. What git has none of is `agent workflow` and `agent-workflow@localhost`. A rebased commit keeps its author.
+
 If the main branch moves while the suite runs, the merge is tried again on it, its suite too. One merge runs at a time
 in a project: another run's waits for it. Your own code can merge a branch the same way, with no run:
 [Merging a branch](lisp.md#merging-a-branch).

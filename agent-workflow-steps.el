@@ -483,23 +483,24 @@ aborted; never one under way (its agent's).  All in the background."
      rebase
      (lambda ()
        (and (not (agent-workflow--rebasing-p directory))
-            (null (agent-workflow--git-lines "status" "--porcelain"))))
+            (null (agent-workflow--git-lines "status" "--porcelain"))
+            (list :identity (agent-workflow--git-identity))))
      (lambda (clean)
        (cond
         ;; Over already.
         ((agent-workflow--rebase-stopped rebase))
-        (clean (agent-workflow--rebase-start rebase))
+        (clean (agent-workflow--rebase-start rebase (plist-get clean :identity)))
         (t (agent-workflow--rebase-to-agent rebase)))))))
 
-(defun agent-workflow--rebase-start (rebase)
-  "REBASE's git rebase started; what comes of it."
+(defun agent-workflow--rebase-start (rebase identity)
+  "REBASE's git rebase started; what comes of it.
+IDENTITY: git's arguments for who commits (`agent-workflow--git-identity')."
   (let* ((run (agent-workflow--rebase-run rebase))
          (step (nth (agent-workflow--rebase-index rebase)
                     (plist-get (agent-workflow--job-spec run (agent-workflow--rebase-job rebase)) :steps))))
     (setf (agent-workflow--rebase-process rebase)
           (agent-workflow--rebase-git
-           rebase (list "-c" "user.name=agent workflow" "-c" "user.email=agent-workflow@localhost"
-                        "rebase" (agent-workflow--rebase-main rebase))
+           rebase (append identity (list "rebase" (agent-workflow--rebase-main rebase)))
            (or (plist-get step :timeout) agent-workflow-script-timeout)
            (lambda (status)
              (if (eql status 0)

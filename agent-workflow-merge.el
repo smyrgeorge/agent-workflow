@@ -603,16 +603,21 @@ nil.  GO non-nil: you agreed to it changing .agent-workflow/."
                                                                           (concat base "..." head)))))
               (list :result 'needs-go :files changed))))))
 
-(defun agent-workflow--merge-args (message head)
-  "Git's arguments that merge the commit HEAD, in a commit with MESSAGE."
-  (list "-c" "user.name=agent workflow" "-c" "user.email=agent-workflow@localhost"
-        "merge" "--no-ff" "--no-edit" "-m" message head))
+(defun agent-workflow--merge-head (merging message head then)
+  "The commit HEAD merged in MERGING's worktree, in a commit with MESSAGE.
+THEN called with git's exit status and its output."
+  (let ((directory (agent-workflow--merge-directory merging)))
+    (agent-workflow--merge-read
+     merging directory #'agent-workflow--git-identity
+     (lambda (identity)
+       (agent-workflow--merge-git
+        merging directory (append identity (list "merge" "--no-ff" "--no-edit" "-m" message head)) then)))))
 
 (defun agent-workflow--merge-tried (merging head)
   "HEAD, MERGING's branch's commit, merged in its worktree."
   (let ((directory (agent-workflow--merge-directory merging)))
-    (agent-workflow--merge-git
-     merging directory (agent-workflow--merge-args (agent-workflow--merging-message merging) head)
+    (agent-workflow--merge-head
+     merging (agent-workflow--merging-message merging) head
      (lambda (status output)
        (if (eql status 0)
            (agent-workflow--merge-read
@@ -858,9 +863,8 @@ and the next is merged without it."
   (if (not entries) (agent-workflow--merge-batch-tried batch from)
     (let ((directory (agent-workflow--merge-directory batch))
           (entry (car entries)))
-      (agent-workflow--merge-git
-       batch directory
-       (agent-workflow--merge-args (agent-workflow--merging-entry-message entry) (agent-workflow--merging-entry-head entry))
+      (agent-workflow--merge-head
+       batch (agent-workflow--merging-entry-message entry) (agent-workflow--merging-entry-head entry)
        (lambda (status output)
          (if (eql status 0)
              (agent-workflow--merge-read

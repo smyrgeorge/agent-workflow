@@ -1497,6 +1497,24 @@ branch meanwhile; its jobs' commits moved, the merge tried again, merged."
         (should (equal (agent-workflow--git "show" (concat main ":other.el")) "other"))
         (should (eql 0 (call-process "git" nil nil nil "merge-base" "--is-ancestor" moved main)))))))
 
+(ert-deftest agent-workflow-steps/merge-and-its-rebase-in-your-name ()
+  "The merge's commit, and who commits what its rebase makes, are by git's
+identity for the project, or agent workflow if it has none; each rebased
+commit keeps its author."
+  (pcase-dolist (`(,name ,nobody ,who)
+                 '(("rebase-yours" nil "T <t@t>")
+                   ("rebase-nobody" t "agent workflow <agent-workflow@localhost>")))
+    (ert-info (name :prefix "Case: ")
+      (agent-workflow-test-aws--rebase name
+        (when nobody
+          (let ((default-directory project)) (agent-workflow-test-git-nobody)))
+        (write-region "" nil go nil 'silent)
+        (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-run-state run) 'done)) 30))
+        (should (member "rebased" (agent-workflow-test-awr--journal run)))
+        (let ((default-directory project))
+          (should (equal (agent-workflow-test-git-who main) (list who who)))
+          (should (equal (agent-workflow-test-git-who (concat main "^2")) (list "A <a@a>" who))))))))
+
 (ert-deftest agent-workflow-steps/merge-s-rebase-cancelled ()
   "Cancelled during its rebase: git stopped, the rebase undone, nothing of
 it left in its worktree; nothing more merged, no agent sent."

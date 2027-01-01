@@ -92,6 +92,20 @@ there to be asked."
 \(\"merge-base\" \"--is-ancestor\" A B) whether commit A is in B."
   (eql 0 (car (agent-workflow--git-call args))))
 
+(defun agent-workflow--git-identity ()
+  "Git's arguments for who commits in `default-directory', before its command.
+None when git's configuration says who, else what it lacks:
+\(\"-c\" \"user.email=agent-workflow@localhost\") with only a name there.  Git
+takes GIT_AUTHOR_NAME, author.name and the like over these by itself.  It
+only reads (`agent-workflow--git-later')."
+  (append (unless (agent-workflow--git-lines "config" "user.name")
+            '("-c" "user.name=agent workflow"))
+          (unless (agent-workflow--git-lines "config" "user.email")
+            ;; EMAIL is what git itself takes with no user.email.
+            (list "-c" (concat "user.email=" (if (string-empty-p (or (getenv "EMAIL") ""))
+                                                 "agent-workflow@localhost"
+                                               (getenv "EMAIL")))))))
+
 (defun agent-workflow--git-later (read then)
   "READ, a function asking git, with git run in the background:
 THEN called with what it returns, Emacs never waiting on git.

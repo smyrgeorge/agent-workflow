@@ -145,6 +145,43 @@ environment, its log kept; again: nothing to merge."
                      '(:result nothing :branch "feat/x" :into "main")))
       (agent-workflow-test-merge--as-it-was (plist-get result :commit)))))
 
+(ert-deftest agent-workflow-merge/in-your-name ()
+  "Its commit is by git's identity for the project, each of a batch's too."
+  (agent-workflow-test-merge "your-name"
+    (agent-workflow-test-merge--branch "feat/y" "y.el" "y\n")
+    (agent-workflow-test-merge--branch "feat/z" "z.el" "z\n")
+    (should (eq (plist-get (agent-workflow-test-merge--result (agent-workflow-test-merge--start "feat/x")) :result) 'merged))
+    (should (equal (agent-workflow-test-git-who "main") '("T <t@t>" "T <t@t>")))
+    (should (eq (plist-get (agent-workflow-test-merge--result (agent-workflow-test-batch--start '("feat/y" "feat/z"))) :result)
+                'merged))
+    (dolist (commit '("main" "main^"))
+      (should (equal (agent-workflow-test-git-who commit) '("T <t@t>" "T <t@t>"))))))
+
+(ert-deftest agent-workflow-merge/in-nobody-s-name ()
+  "Git has no identity: merged as agent workflow.  Part of one, in its
+configuration or the environment: that, and agent workflow's for the rest."
+  (pcase-dolist (`(,name ,config ,environment . ,who)
+                 '(("nobody" nil nil
+                    "agent workflow <agent-workflow@localhost>" "agent workflow <agent-workflow@localhost>")
+                   ("name-only" ("user.name" "N") nil
+                    "N <agent-workflow@localhost>" "N <agent-workflow@localhost>")
+                   ("email-only" ("user.email" "n@n") nil
+                    "agent workflow <n@n>" "agent workflow <n@n>")
+                   ("committer" ("committer.name" "C") nil
+                    "agent workflow <agent-workflow@localhost>" "C <agent-workflow@localhost>")
+                   ("environment" nil ("GIT_AUTHOR_NAME=E" "GIT_AUTHOR_EMAIL=e@e" "GIT_COMMITTER_NAME=F" "GIT_COMMITTER_EMAIL=f@f")
+                    "E <e@e>" "F <f@f>")
+                   ("environment-email" nil ("EMAIL=m@m")
+                    "agent workflow <m@m>" "agent workflow <m@m>")))
+    (ert-info (name :prefix "Case: ")
+      (agent-workflow-test-merge name
+        (agent-workflow-test-git-nobody)
+        (when config (apply #'agent-workflow-test-merge--git "config" config))
+        (let ((process-environment (append environment process-environment)))
+          (should (eq (plist-get (agent-workflow-test-merge--result (agent-workflow-test-merge--start "feat/x")) :result)
+                      'merged)))
+        (should (equal (agent-workflow-test-git-who "main") who))))))
+
 (ert-deftest agent-workflow-merge/conflict ()
   "A conflict: its files, their names as they are; nothing changed."
   (agent-workflow-test-merge "conflict"
