@@ -447,8 +447,7 @@ passed on, whatever repositories there are, even one of that name."
 
 (ert-deftest agent-workflow-flows/holds-changed-wrong ()
   "On a merge, on a step no code does, and to a reader that doesn't say it
-knows it, an error at its line: never taken for a repository of that name.
-Said once to one from before the steps that code does."
+knows it, an error at its line: never taken for a repository of that name."
   (pcase-dolist (`(,keys ,options . ,error)
                  '(("    uses: merge\n    holds: changed\n" (:holds-changed t)
                     8 "job x: holds changed: only of a command (run: COMMAND): a merge finds the repositories it changes itself")
@@ -459,11 +458,7 @@ Said once to one from before the steps that code does."
                    ("    run: make\n    holds: [project, changed]\n" (:repositories ("changed"))
                     8 "job x: holds changed: the package that reads this flow (agent-workspace, say) is too old to find them; update it")))
     (ert-info (keys)
-      (should (equal (apply #'agent-workflow-test-flows--holding keys options) (list nil (cons 'error error))))))
-  (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding "    run: make\n    holds: changed\n" :code-steps nil)))
-    (should-not job)
-    (should (length= said 1))
-    (should (string-prefix-p "job x: run: a step that code does" (nth 2 (car said))))))
+      (should (equal (apply #'agent-workflow-test-flows--holding keys options) (list nil (cons 'error error)))))))
 
 ;; ====== WHAT A MERGE MERGES TOO ======
 
@@ -515,16 +510,6 @@ its own suite beside them; a merge that names none has none."
     (ert-info (repositories)
       (should (equal (agent-workflow-test-flows--merging repositories) (list nil (cons 'error error)))))))
 
-(ert-deftest agent-workflow-flows/merges-repositories-not-known ()
-  "To a reader that doesn't say it merges them, they're an error, said once
-to one from before the steps that code does."
-  (should (equal (agent-workflow-test-flows--merging "\n        lib: make test\n" :merge-repositories nil)
-                 '(nil (error 10 "job x: repositories: the package that reads this flow (agent-workspace, say) is too old to merge them; update it"))))
-  (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--merging "\n        lib:\n" :code-steps nil :merge-repositories nil)))
-    (should-not job)
-    (should (length= said 1))
-    (should (string-prefix-p "job x: uses: a step that code does" (nth 2 (car said))))))
-
 ;; ====== ON WHICH MACHINE ======
 
 (ert-deftest agent-workflow-flows/runs-on ()
@@ -561,17 +546,6 @@ A merge with no command to run there is warned about."
                      ("    run: make\n    runs-on: --on\n" . ,(format label "--on"))))
       (ert-info (keys)
         (should (equal (agent-workflow-test-flows--holding keys :runs-on t) (list nil (list 'error 8 error))))))))
-
-(ert-deftest agent-workflow-flows/runs-on-not-known ()
-  "To a reader that doesn't say it knows it, it's an error: never ignored.
-Said once to one from before the steps that code does."
-  (let ((keys "    run: make\n    runs-on: heavy\n"))
-    (should (equal (agent-workflow-test-flows--holding keys)
-                   '(nil (error 8 "job x: runs-on: the package that reads this flow (agent-workspace, say) is too old to run it on another machine; update it"))))
-    (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding keys :code-steps nil)))
-      (should-not job)
-      (should (length= said 1))
-      (should (string-prefix-p "job x: run: a step that code does" (nth 2 (car said)))))))
 
 ;; ====== FOR HOW MANY ISSUES ======
 
@@ -617,16 +591,28 @@ above 0: an error at its line, its flow left out."
       (should (length= said 1))
       (should (string-search "a whole number above 0" (nth 2 (car said)))))))
 
-(ert-deftest agent-workflow-flows/batch-not-known ()
-  "To a reader that doesn't say it knows it, it's an error: never ignored.
-Said once to one from before the steps that code does."
-  (let ((keys "    run: make\n    batch: 4\n"))
-    (should (equal (agent-workflow-test-flows--holding keys)
-                   '(nil (error 8 "job x: batch: the package that reads this flow (agent-workspace, say) is too old to do a step for several issues at once; update it"))))
-    (pcase-let ((`(,job . ,said) (agent-workflow-test-flows--holding keys :code-steps nil)))
-      (should-not job)
-      (should (length= said 1))
-      (should (string-prefix-p "job x: run: a step that code does" (nth 2 (car said)))))))
+;; ====== KEYS ITS READER DOESN'T KNOW ======
+
+(ert-deftest agent-workflow-flows/keys-not-known ()
+  "A key that the reader doesn't say it knows is an error at its line, never
+ignored.  To a reader from before the steps that code does, the step is the
+one error, its key not said too."
+  (pcase-dolist (`(,key ,read ,lines ,line ,what ,step)
+                 '(("repositories" agent-workflow-test-flows--merging "\n        lib: make test\n"
+                    10 "repositories: the package that reads this flow (agent-workspace, say) is too old to merge them; update it" "uses")
+                   ("runs-on" agent-workflow-test-flows--holding "    run: make\n    runs-on: heavy\n"
+                    8 "runs-on: the package that reads this flow (agent-workspace, say) is too old to run it on another machine; update it" "run")
+                   ("batch" agent-workflow-test-flows--holding "    run: make\n    batch: 4\n"
+                    8 "batch: the package that reads this flow (agent-workspace, say) is too old to do a step for several issues at once; update it" "run")
+                   ("holds: changed" agent-workflow-test-flows--holding "    run: make\n    holds: changed\n"
+                    8 "holds changed: the package that reads this flow (agent-workspace, say) is too old to find them; update it" "run")))
+    (ert-info (key :prefix "key: ")
+      (should (equal (funcall read lines :merge-repositories nil)
+                     (list nil (list 'error line (concat "job x: " what)))))
+      (pcase-let ((`(,job . ,said) (funcall read lines :code-steps nil :merge-repositories nil)))
+        (should-not job)
+        (should (length= said 1))
+        (should (string-prefix-p (format "job x: %s: a step that code does" step) (nth 2 (car said))))))))
 
 ;; ====== NOT A WORKFLOW ======
 
