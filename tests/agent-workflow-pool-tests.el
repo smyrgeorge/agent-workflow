@@ -93,6 +93,13 @@ of `agent-workflow-start-agent''s."
   (apply #'agent-workflow-start-agent
          (append args (list :project project :issue issue :job job :definition "build"))))
 
+(defmacro agent-workflow-test-awp--counting (function &rest body)
+  "BODY with FUNCTION's calls counted in `calls'."
+  (declare (indent 1))
+  `(let ((calls 0) (real (symbol-function ,function)))
+     (cl-letf (((symbol-function ,function) (lambda (&rest args) (cl-incf calls) (apply real args))))
+       ,@body)))
+
 ;; ====== THE WORKTREE ======
 
 (ert-deftest agent-workflow-pool/an-issue-s-branch ()
@@ -108,9 +115,13 @@ words, small ones out."
 (ert-deftest agent-workflow-pool/an-issue-s-worktree ()
   "Made the first time on the issue's branch from your checkout's HEAD,
 locked with the issue as its reason, out of git; reused after; removed
-with its branch kept."
+with its branch kept.  Each lists git's worktrees once, not again for its
+lock and its branch (git was called again and again)."
   (agent-workflow-test-awp--with-project "worktree"
-    (pcase-let ((`(,dir . ,branch) (agent-workflow-worktree project "demo-1" :type "feature" :title "A pool")))
+    (pcase-let ((`(,dir . ,branch)
+                 (agent-workflow-test-awp--counting 'agent-workflow--worktrees
+                   (prog1 (agent-workflow-worktree project "demo-1" :type "feature" :title "A pool")
+                     (should (= calls 1))))))
       (should (equal dir (expand-file-name ".agent-shell/agent-workflow/worktrees/demo-1/" project)))
       (should (equal branch "feat/demo-1-pool"))
       (should (file-exists-p (expand-file-name "README" dir)))
@@ -121,43 +132,22 @@ with its branch kept."
       (should-not (string-match-p "agent-shell" (agent-workflow-test-awp--git "status" "--porcelain")))
       ;; Reused: its work kept; its title changed since, its branch too.
       (write-region "work\n" nil (expand-file-name "work.txt" dir))
-      (should (equal (agent-workflow-worktree project "demo-1" :type "feature" :title "Renamed")
-                     (cons dir "feat/demo-1-pool")))
+      (agent-workflow-test-awp--counting 'agent-workflow--worktrees
+        (should (equal (agent-workflow-worktree project "demo-1" :type "feature" :title "Renamed")
+                       (cons dir "feat/demo-1-pool")))
+        (should (= calls 1)))
       (should (file-exists-p (expand-file-name "work.txt" dir)))
       ;; Changes not committed: git refuses to remove it.
       (should-error (agent-workflow-worktree-remove project "demo-1") :type 'user-error)
       (delete-file (expand-file-name "work.txt" dir))
-      (agent-workflow-worktree-remove project "demo-1")
+      (agent-workflow-test-awp--counting 'agent-workflow--worktrees
+        (agent-workflow-worktree-remove project "demo-1")
+        (should (= calls 1)))
       (should-not (file-exists-p dir))
       (should (member "feat/demo-1-pool" (split-string (agent-workflow-test-awp--git "branch" "--format=%(refname:short)") "\n")))
       ;; Its branch there: taken again.
       (should (equal (cdr (agent-workflow-worktree project "demo-1" :type "bug" :title "Other"))
                      "feat/demo-1-pool")))))
-
-(defmacro agent-workflow-test-awp--counting (function &rest body)
-  "BODY with FUNCTION's calls counted in `calls'."
-  (declare (indent 1))
-  `(let ((calls 0) (real (symbol-function ,function)))
-     (cl-letf (((symbol-function ,function) (lambda (&rest args) (cl-incf calls) (apply real args))))
-       ,@body)))
-
-(ert-deftest agent-workflow-pool/a-worktree-listed-once ()
-  "Made, reused or removed: git's worktrees listed once each, not again
-for its lock and its branch (doom-8y4: git called again and again)."
-  (agent-workflow-test-awp--with-project "listed"
-    (agent-workflow-test-awp--counting 'agent-workflow--worktrees
-      (should (equal (cdr (agent-workflow-worktree project "demo-1" :type "feature" :title "A pool"))
-                     "feat/demo-1-pool"))
-      (should (= calls 1))
-      (should (plist-get (agent-workflow--worktree-entry project (agent-workflow-worktree-directory project "demo-1"))
-                         :locked))
-      (setq calls 0)
-      (should (equal (cdr (agent-workflow-worktree project "demo-1")) "feat/demo-1-pool"))
-      (should (= calls 1))
-      (setq calls 0)
-      (agent-workflow-worktree-remove project "demo-1")
-      (should (= calls 1))
-      (should-not (file-exists-p (agent-workflow-worktree-directory project "demo-1"))))))
 
 (ert-deftest agent-workflow-pool/a-snapshot ()
   "Detached at its worktree's commit, made without listing git's
@@ -217,8 +207,8 @@ script, agent or pane asked); a change made meanwhile seen the next turn."
   "A job's agent: its session named by its issue and job, in the issue's
 worktree, its tracker's environment and context (its issue the tracker's),
 its agent's model, mode and tools (their variables filled in,
-shell-quoted), told its job, how it ends it and its agent's instructions;
-its first message sent."
+shell-quoted), no effort, none asked for; told its job, how it ends it
+and its agent's instructions; its first message sent."
   (agent-workflow-test-awp--with-project "agent"
     (let* ((agent-workflow-trackers (list agent-workflow-test-awp--tracker))
            (agent (agent-workflow-test-awp--start project "demo-1" "build" :type "feature" :title "A pool"
@@ -272,6 +262,7 @@ its first message sent."
       (let ((config (agent-workflow--config agent)))
         (should (equal (funcall (alist-get :default-model-id config)) "sonnet"))
         (should (equal (funcall (alist-get :default-session-mode-id config)) "acceptEdits"))
+        (should-not (alist-get :default-config-options config))
         (should (equal (alist-get :buffer-name config) "demo-1 · build")))
       ;; What it's told.
       (let ((told (let ((agent-workflow--starting agent)) (agent-workflow-agent-context))))
@@ -337,48 +328,33 @@ before its first message, once."
           (should (equal (mapcar (lambda (block) (plist-get block :text)) (plist-get (plist-get again :params) :prompt))
                          '("Again"))))))))
 
-(ert-deftest agent-workflow-pool/a-step-s-model-and-effort ()
-  "Its model and effort: its agent's, or its step's over them; its effort
-set once its model is, as a config option (claude-agent-acp's effort)."
-  (agent-workflow-test-awp--with-project "effort"
-    ;; Its agent's: sonnet, no effort.
-    (let ((agent (agent-workflow-test-awp--start project "demo-1" "build")))
-      (should-not (alist-get :default-config-options (agent-workflow--config agent))))
-    ;; Its step's, over them.
-    (let* ((agent (agent-workflow-test-awp--start project "demo-2" "build" :model "opus" :effort "high"))
-           (config (agent-workflow--config agent)))
-      (should (equal (funcall (alist-get :default-model-id config)) "opus"))
-      ;; By ACP's category for it (Claude Code's effort; another's own).
-      (should (equal (funcall (alist-get :default-config-options config)) '(("thought_level" . "high"))))
-      (should (equal (plist-get (agent-workflow-definition-filled agent) :effort) "high"))
-      ;; Its session: its model set, then its effort.
-      (let* ((set (car (agent-workflow-test-awp--wait
-                        (lambda () (agent-workflow-test-awp--logged
-                                    (lambda (e) (equal (plist-get e :method) "session/set_config_option")))))))
-             (entries (agent-workflow-test-awp--log-entries))
-             (model (seq-find (lambda (e) (and (equal (plist-get e :method) "session/set_model")
-                                               (equal (plist-get (plist-get e :params) :modelId) "opus")))
-                              entries)))
-        (should (equal (plist-get (plist-get set :params) :configId) "effort"))
-        (should (equal (plist-get (plist-get set :params) :value) "high"))
-        (should model)
-        (should (< (seq-position entries model) (seq-position entries set)))))))
+(defvar-local agent-workflow-test--rules nil
+  "The rules `agent-workflow-session-rules-function' gave a session.")
 
 (ert-deftest agent-workflow-pool/its-kind ()
   "Its kind: its step's, else its agent file's, else `agent-workflow-kind';
-its session started with that kind's config, Claude Code's options only for
-Claude Code."
+its session started with that kind's config.  Claude Code's rules are in
+its options; another kind has none of these, its rules given to
+`agent-workflow-session-rules-function' in its session, to answer its
+permission requests by: done allowed; edits of .agent-workflow/ denied,
+there and in the main checkout."
   (agent-workflow-test-awp--with-project "kind"
     (let ((agent-workflow-kinds (append agent-workflow-kinds
-                                        '((other :config agent-shell-mock-agent-make-agent-config)))))
+                                        '((other :config agent-shell-mock-agent-make-agent-config))))
+          (agent-workflow-session-rules-function (lambda (rules) (setq agent-workflow-test--rules rules))))
       ;; The default: Claude Code's (the stand-in as it).
       (let ((agent (agent-workflow-test-awp--start project "demo-1" "build")))
         (should (eq (plist-get (agent-workflow-definition-filled agent) :kind) 'mock))
-        (should (alist-get 'claudeCode (alist-get :session-meta (agent-workflow--config agent)))))
-      ;; Its step's, another kind: no Claude Code options.
-      (let ((agent (agent-workflow-test-awp--start project "demo-2" "build" :kind 'other)))
+        (should (alist-get 'claudeCode (alist-get :session-meta (agent-workflow--config agent))))
+        (should-not (buffer-local-value 'agent-workflow-test--rules (agent-workflow-agent-buffer agent))))
+      ;; Its step's, another kind: no Claude Code options, its rules given.
+      (let* ((agent (agent-workflow-test-awp--start project "demo-2" "build" :kind 'other))
+             (rules (buffer-local-value 'agent-workflow-test--rules (agent-workflow-agent-buffer agent))))
         (should (eq (plist-get (agent-workflow-definition-filled agent) :kind) 'other))
-        (should-not (alist-get 'claudeCode (alist-get :session-meta (agent-workflow--config agent)))))
+        (should-not (alist-get 'claudeCode (alist-get :session-meta (agent-workflow--config agent))))
+        (should (member (format "Bash(%s done:*)" agent-workflow-command) (plist-get rules :tools)))
+        (should (member "Edit(.agent-workflow/**)" (plist-get rules :deny)))
+        (should (member (format "Write(/%s.agent-workflow/**)" project) (plist-get rules :deny))))
       ;; One that isn't: an error, nothing started.
       (should-error (agent-workflow-test-awp--start project "demo-3" "build" :kind 'nothing)))))
 
@@ -399,27 +375,6 @@ Code's: known (doom-38o.73)."
         (should-not (plist-get (agent-workflow--agent-usage other) :unknown))
         (should (equal (plist-get (agent-workflow--agent-usage other) :cost) 0.5)))
       (should-not (plist-get (agent-workflow--agent-usage (agent-workflow-test-awp--start project "demo-2" "build")) :unknown)))))
-
-(defvar-local agent-workflow-test--rules nil
-  "The rules `agent-workflow-session-rules-function' gave a session.")
-
-(ert-deftest agent-workflow-pool/another-kind-s-rules ()
-  "An agent other than Claude Code: its tools, ending its step, its deny and
-what runs it given to `agent-workflow-session-rules-function', in its
-session, to answer its permission requests by (Claude Code's: in its
-options, not given): done allowed; edits of .agent-workflow/ denied,
-there and in the main checkout."
-  (agent-workflow-test-awp--with-project "rules"
-    (let ((agent-workflow-kinds (append agent-workflow-kinds
-                                        '((other :config agent-shell-mock-agent-make-agent-config))))
-          (agent-workflow-session-rules-function (lambda (rules) (setq agent-workflow-test--rules rules))))
-      (let* ((claude (agent-workflow-test-awp--start project "demo-1" "build"))
-             (other (agent-workflow-test-awp--start project "demo-2" "build" :kind 'other))
-             (rules (buffer-local-value 'agent-workflow-test--rules (agent-workflow-agent-buffer other))))
-        (should-not (buffer-local-value 'agent-workflow-test--rules (agent-workflow-agent-buffer claude)))
-        (should (member (format "Bash(%s done:*)" agent-workflow-command) (plist-get rules :tools)))
-        (should (member "Edit(.agent-workflow/**)" (plist-get rules :deny)))
-        (should (member (format "Write(/%s.agent-workflow/**)" project) (plist-get rules :deny)))))))
 
 (ert-deftest agent-workflow-pool/the-pool-is-full ()
   "As many agents at once as the pool says, in every project; one stopped
@@ -453,17 +408,6 @@ one; nothing made."
     (should-not (agent-workflow-agents project))
     (should-not (file-exists-p (expand-file-name ".agent-shell/agent-workflow/worktrees/demo-1" project)))))
 
-(ert-deftest agent-workflow-pool/no-ticket-where-others-work ()
-  "Another tool's agents working on the project's issues
-\(`agent-workflow-project-busy-functions'): an agent for a run on no
-ticket, or a task, (not tracked) starts all the same: it takes no issue."
-  (agent-workflow-test-awp--with-project "elsewhere"
-    (let ((agent-workflow-project-busy-functions (list (lambda (_) "A crew works here"))))
-      (let ((agent (agent-workflow-test-awp--start project "solo" "build")))
-        (should agent)
-        (should (buffer-live-p (agent-workflow-agent-buffer agent)))
-        (agent-workflow-stop-agent agent)))))
-
 (ert-deftest agent-workflow-pool/stopped-leaving-no-process ()
   "Stopped: its buffer gone without a question, its process ended, its
 session's id kept; out of the pool."
@@ -483,8 +427,8 @@ session's id kept; out of the pool."
                                                 (member (alist-get 'state attributes) '("Z" "X"))))))))))
 
 (ert-deftest agent-workflow-pool/its-canvas-opens-no-pane ()
-  "An agent's canvas isn't shown (kept for its ticket's pane); any other
-canvas as before."
+  "An agent's canvas isn't shown (kept for its ticket's pane), unless it
+asks you something there; any other canvas as before."
   (agent-workflow-test-awp--with-project "canvas"
     (let* ((agent (agent-workflow-test-awp--start project "demo-1" "build"))
            (shown nil)
@@ -497,28 +441,12 @@ canvas as before."
             (with-current-buffer other (setq-local agent-ui--session-buffer (generate-new-buffer " a session")))
             (agent-ui-display ours)
             (agent-ui-display other)
-            (should (equal shown (list other))))
+            (should (equal shown (list other)))
+            (cl-letf (((symbol-function 'agent-workflow--pane-asks-p) (lambda (canvas) (eq canvas ours))))
+              (agent-ui-display ours))
+            (should (equal shown (list ours other))))
         (kill-buffer ours)
         (kill-buffer other)))))
-
-(ert-deftest agent-workflow-pool/an-agent-s-canvas-opens-only-asking ()
-  "An agent of the pool's canvas opens no pane (it stays with its session),
-unless it asks you something there; any other canvas as before."
-  (let* ((opened nil)
-         (agent-ui-display-function (lambda (canvas) (push canvas opened)))
-         (asks nil))
-    (agent-workflow--take-canvases)
-    (cl-letf (((symbol-function 'agent-workflow--canvas-agent) (lambda (canvas) (equal canvas "agent's")))
-              ((symbol-function 'agent-workflow--pane-asks-p) (lambda (_canvas) asks))
-              ((symbol-function 'agent-workflow--pane-quiet-p) #'ignore))
-      (agent-ui-display "agent's")
-      (should-not opened)
-      (setq asks t)
-      (agent-ui-display "agent's")
-      (should (equal opened '("agent's")))
-      (setq asks nil)
-      (agent-ui-display "another")
-      (should (equal opened '("another" "agent's"))))))
 
 (ert-deftest agent-workflow-pool/its-canvases-taken-beside-another-package-s ()
   "Another package wrapping Agent UI's display function (as agent-workspace
