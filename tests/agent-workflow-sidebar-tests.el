@@ -59,10 +59,12 @@ it waits for. Its tally."
     (let* ((issue (agent-workflow-test-awr--issue project "Lines"))
            (run (agent-workflow-start-run project issue))
            (lines (progn
-                    ;; Queued as it starts (○): its first job running.
+                    ;; Queued as it starts (○), its first job's worktree being
+                    ;; made (that job running already), then running.
                     (should (string-prefix-p " ○" (car (agent-workflow--sidebar-run-lines run 34))))
                     (should (agent-workflow-test-awr--wait
-                             (lambda () (eq (agent-workflow-test-awr--job run "build") 'running))))
+                             (lambda () (eq (agent-workflow-run-state run) 'running))))
+                    (should (eq (agent-workflow-test-awr--job run "build") 'running))
                     (mapcar #'substring-no-properties (agent-workflow--sidebar-run-lines run 34)))))
       (should (= (length lines) 2))
       (should (= (string-width (car lines)) 34))
