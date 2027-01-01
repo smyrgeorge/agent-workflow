@@ -580,37 +580,13 @@ pick it; it stays cancelled, no agent started."
 
 (ert-deftest agent-workflow-pane/git-left-alone-while-it-waits ()
   "Its tick, while its run waits for you: git asked once, then not again
-until something's committed or staged in its worktree. Its files changed:
-one ls-files --others."
+until something's committed in its worktree. Reading git rewrites the
+worktree's index, as git status and diff do when its files are racily
+clean (changed in the second the index was last written, on a git without
+nanosecond times: Debian's, each read in that second): its next tick still
+asks git nothing. A commit while it reads: git asked again at the next.
+Its files changed: one ls-files --others."
   (agent-workflow-test-awp "git-quiet"
-    (let* ((issue (agent-workflow-test-awr--issue project "A gate" "--type" "task"))
-           (run (car (car (agent-workflow-run-ticket (list issue) nil project))))
-           (agent-workflow--where-age 0)
-           (calls nil))
-      (agent-workflow-test-awr--finish-step run "build" "built it")
-      ;; Waiting for your OK (not its agent's turn): its events over.
-      (should (agent-workflow-test-awr--wait (lambda () (eq (plist-get (cdr (agent-workflow-asking run)) :kind) 'approve))))
-      (cl-flet ((git-calls (thunk)
-                  (setq calls (agent-workflow-test-awp--git-asked thunk))
-                  (length calls)))
-        (git-calls #'agent-workflow--pane-where-tick)
-        (should (= (git-calls #'agent-workflow--pane-where-tick) 0))
-        (should (= (git-calls #'agent-workflow--pane-where-tick) 0))
-        ;; A commit there: looked at again.
-        (let ((worktree (agent-workflow-worktree-directory project issue)))
-          (agent-workflow-test-awr--commit worktree "c.txt" "a commit")
-          (should (> (git-calls #'agent-workflow--pane-where-tick) 0))
-          (git-calls (lambda () (agent-workflow--where-files worktree "HEAD")))
-          (should (= (seq-count (lambda (call) (equal (cadr call) "ls-files")) calls) 1))))
-      (agent-workflow--cancel run))))
-
-(ert-deftest agent-workflow-pane/git-left-alone-its-index-rewritten-by-reading ()
-  "Its tick reading git rewrites the worktree's index, as git status and
-diff do when its files are racily clean (changed in the second the index
-was last written, on a git without nanosecond times: Debian's, each read
-in that second): its next tick still asks git nothing. A commit while it
-reads: git asked again at the next."
-  (agent-workflow-test-awp "git-index-rewritten"
     (let* ((issue (agent-workflow-test-awr--issue project "A gate" "--type" "task"))
            (run (car (car (agent-workflow-run-ticket (list issue) nil project))))
            (agent-workflow--where-age 0)
@@ -642,33 +618,14 @@ reads: git asked again at the next."
         (should (> (git-calls) 0))
         (should-not during)
         (should (> (git-calls) 0))
-        (should (= (git-calls) 0)))
-      (agent-workflow--cancel run))))
-
-(ert-deftest agent-workflow-pane/its-look-waits-on-no-git ()
-  "A running run's tick, its pane shown: git run in the background, Emacs
-waiting on none of it (it waited on ten or so commands, every 15 s); its
-agent's commit and file changed drawn once read, as git says them waited
-on."
-  (agent-workflow-test-awp "look-in-background"
-    (let* ((issue (agent-workflow-test-awr--issue project "Looked at"))
-           (run (car (car (agent-workflow-run-ticket (list issue) nil project))))
-           (pane (agent-workflow-run-pane run))
-           (dir (progn (agent-workflow-test-awr--agent run "build") (agent-workflow-worktree-directory project issue)))
-           (calls nil))
-      ;; Its agent's turn over: nothing of the run's own drawing it meanwhile.
-      (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-test-awr--job run "build") 'waiting))))
-      (should (get-buffer-window pane 'visible))
-      (agent-workflow-test-awr--commit dir "a.txt" "a commit of its own")
-      (write-region "x" nil (expand-file-name "b.txt" dir))
-      (setq calls (agent-workflow-test-awp--tick))
-      (should calls)
-      (should-not (seq-filter #'car calls))
-      (should (equal (plist-get (agent-ui-get "changes" :canvas pane) :files)
-                     '((:path "a.txt" :status "added" :added 1 :removed 0)
-                       (:path "b.txt" :status "added" :note "not committed"))))
-      (should (equal (cadr (car (plist-get (agent-ui-get "commits" :canvas pane) :rows))) "a commit of its own"))
-      (should (equal (cdr (gethash run agent-workflow--where-cache)) (agent-workflow-run-where run t)))
+        (should (= (git-calls) 0))
+        ;; A commit between two looks: read again.
+        (agent-workflow-test-awr--commit worktree "d.txt" "another commit")
+        (should (> (git-calls) 0)))
+      (should (= (seq-count (lambda (call) (equal (cadr call) "ls-files"))
+                            (agent-workflow-test-awp--git-asked
+                             (lambda () (agent-workflow--where-files worktree "HEAD"))))
+                 1))
       (agent-workflow--cancel run))))
 
 (ert-deftest agent-workflow-pane/a-checkout-runs-look-waits-on-no-git ()
@@ -1186,7 +1143,9 @@ unfolded stays so as it's drawn again."
   "A job unfolds to its rounds (no timeline): one, its line alone; several,
 a list, each named.  Each: when it started and ended, how long, how it
 ended other than done (changes, replaced, failed), a running one so; a job
-not started, nothing."
+not started, nothing.  Timed to the millisecond, as the job list times
+them: a check of 690 ms took 690 ms, not 1 s (its start and end cut to the
+second)."
   (with-temp-buffer
     (setq-local agent-workflow--pane-rounds
                 (list (list :job "build" :round 1 :start 100.0 :end 160.0 :outcome "done")
@@ -1194,7 +1153,8 @@ not started, nothing."
                       (list :job "docs" :round 1 :start 160.0 :end 170.0 :outcome "replaced")
                       (list :job "build" :round 2 :start 200.0 :end 230.0 :outcome "done")
                       (list :job "review" :round 2 :start 230.0 :end 260.0 :outcome "approved")
-                      (list :job "merge" :round 1 :start 260.0 :end nil)))
+                      (list :job "merge" :round 1 :start 260.0 :end nil)
+                      (list :job "check" :round 1 :start 1795641469.46142 :end 1795641470.151197 :outcome "done")))
     (cl-flet ((clock (time) (agent-workflow-test-awp--clock time)))
       (should (equal (agent-workflow--pane-job-rounds "build")
                      (format "- Round 1: %s – %s · 1m 00s\n- Round 2: %s – %s · 30s"
@@ -1205,6 +1165,7 @@ not started, nothing."
       (should (equal (agent-workflow--pane-job-rounds "docs")
                      (format "%s – %s · 10s · replaced" (clock 160.0) (clock 170.0))))
       (should (equal (agent-workflow--pane-job-rounds "merge") (format "%s – … · running" (clock 260.0))))
+      (should (string-suffix-p " · 690ms" (agent-workflow--pane-job-rounds "check")))
       (should-not (agent-workflow--pane-job-rounds "publish"))))
   ;; The run failed: its round failed, said.
   (with-temp-buffer
@@ -1212,48 +1173,11 @@ not started, nothing."
                 (list (list :job "green" :round 1 :start 100.0 :end 110.0 :outcome "failed")))
     (should (string-suffix-p " · 10s · failed" (agent-workflow--pane-job-rounds "green")))))
 
-(ert-deftest agent-workflow-pane/rounds-to-the-millisecond ()
-  "A job's rounds timed to the millisecond, as the job list times them: a
-check of 690 ms took 690 ms, not 1 s (its start and end cut to the
-second)."
-  (with-temp-buffer
-    (setq-local agent-workflow--pane-rounds
-                (list (list :job "check" :round 1 :start 1795641469.46142 :end 1795641470.151197 :outcome "done")))
-    (should (string-match-p " · 690ms\\'" (agent-workflow--pane-job-rounds "check")))))
-
-(ert-deftest agent-workflow-pane/rounds-unfolded-kept ()
-  "A job unfolded (RET on it: the checklist's :open) stays so as the pane is
-drawn again."
-  (let* ((run (agent-workflow-run--make :project "/p/" :issue "github" :n 1 :state 'running
-                                        :workflow '(:name "github" :jobs (("build" :name "build" :steps ((:kind run :run "true")))
-                                                                          ("review" :name "review" :steps ((:kind run :run "true")))))
-                                        :spent '(:cost 0 :tokens 0)
-                                        :jobs (list (cons "build" (list :status 'done))
-                                                    (cons "review" (list :status 'running :step 0)))))
-         (agent-ui-display-function #'ignore)
-         (agent-workflow--pane-boxes-timer nil)
-         (pane (agent-ui-canvas (make-temp-name "rounds-open-"))))
-    (unwind-protect
-        (with-current-buffer pane
-          (setq-local agent-workflow--pane-run run
-                      agent-workflow--pane-times (make-hash-table :test #'equal)
-                      agent-workflow--pane-rounds
-                      (list (list :job "build" :round 1 :start 100.0 :end 160.0 :outcome "done")
-                            (list :job "review" :round 1 :start 160.0 :end nil)))
-          (agent-ui-section pane "run" :title "Run" :divider nil)
-          (agent-workflow--pane-show-jobs-box run pane nil)
-          (should (plist-get (car (plist-get (agent-ui-get "jobs" :canvas pane :section "run") :steps)) :body))
-          (should-not (plist-get (agent-ui-get "jobs" :canvas pane :section "run") :open))
-          (agent-ui-update "jobs" (list :open '("build")) :canvas pane :section "run")
-          (agent-workflow--pane-show-jobs-box run pane nil)
-          (should (equal (plist-get (agent-ui-get "jobs" :canvas pane :section "run") :open) '("build"))))
-      (when (timerp agent-workflow--pane-boxes-timer) (cancel-timer agent-workflow--pane-boxes-timer))
-      (kill-buffer pane))))
-
 (ert-deftest agent-workflow-pane/imported-workflows-grouped ()
   "Each workflow a run imports a group of its graph and a line of its
-checklist, an arrow between them; one folded, and a job unfolded, stay so as
-the pane is drawn again, its mark following its jobs. The run's names whole."
+checklist, an arrow between them; one folded, and a job unfolded (RET on it:
+the checklist's :open), none at first, stay so as the pane is drawn again,
+its mark following its jobs. The run's names whole."
   (let* ((step '((:kind run :run "true")))
          (run (agent-workflow-run--make
                :project "/p/" :issue "publish" :n 1 :state 'running :spent '(:cost 0 :tokens 0)
@@ -1286,6 +1210,7 @@ the pane is drawn again, its mark following its jobs. The run's names whole."
                                    (plist-get (shown "jobs") :steps))
                            '(("leaks" "1 of 2 done" ("audit" "fix")) ("github" "0 of 1 done" ("check")))))
             (should-not (plist-get (shown "graph") :folded))
+            (should-not (plist-get (shown "jobs") :open))
             (agent-ui-update "graph" (list :folded '("leaks")) :canvas pane :section "run")
             (agent-ui-update "jobs" (list :open '("audit")) :canvas pane :section "run")
             (setf (plist-get (cdr (assoc "leaks.fix" (agent-workflow-run-jobs run))) :status) 'waiting)
@@ -1366,26 +1291,13 @@ tile its state alone."
       (should-not (plist-get (nth 2 (plist-get item :steps)) :started)))
     (should (equal (agent-workflow--pane-state run) '("● running" "accent")))))
 
-(ert-deftest agent-workflow-pane/a-step-s-try ()
-  "A running job's line: its step's first try says no try; its second, try
-2 (its tries count the one running)."
-  (let* ((workflow '(:name "github" :jobs (("green" :name "green" :steps ((:kind run :run "watch.sh" :name "watch"))))))
-         (run (agent-workflow-run--make :project "/p/" :issue "github" :n 1 :state 'running :workflow workflow
-                                        :spent '(:cost 0 :tokens 0)
-                                        :jobs (list (cons "green" (list :status 'running :step 0 :tries '((0 . 1))))))))
-    (cl-flet ((detail () (with-temp-buffer
-                           (setq-local agent-workflow--pane-times (make-hash-table :test #'equal))
-                           (plist-get (agent-workflow-test-awp--item run "green" (cdr (assoc "green" (agent-workflow-run-jobs run))))
-                                      :detail))))
-      (should-not (detail))
-      (setf (cdr (assoc "green" (agent-workflow-run-jobs run))) (list :status 'running :step 0 :tries '((0 . 2))))
-      (should (equal (detail) "try 2")))))
-
 (ert-deftest agent-workflow-pane/a-step-being-fixed ()
   "A step that failed, its agent fixing it (its job's :retry): failed, its
 detail who fixes it (the agent's agent, else its on-fail) and the try that
 failed, of all it may have; its job's line says fixing. A job of one step:
-all on its line. A merge's conflicts: resolving them."
+all on its line. A merge's conflicts: resolving them. Running, not being
+fixed: its first try says no try, its second try 2 (its tries count the
+one running)."
   (let* ((workflow '(:name "github"
                      :jobs (("green" :name "green"
                              :steps ((:kind run :run "push.sh" :name "push")
@@ -1418,6 +1330,11 @@ all on its line. A merge's conflicts: resolving them."
         ;; A merge's conflicts.
         (setf (plist-get (cdr (assoc "lint" (agent-workflow-run-jobs run))) :resolving) t)
         (should (equal (plist-get (item "lint") :detail) "build resolving its conflicts"))
+        ;; Running, its first try: none said; its second: try 2.
+        (setf (cdr (assoc "green" (agent-workflow-run-jobs run))) (list :status 'running :step 1 :tries '((1 . 1))))
+        (should-not (plist-get (item "green") :detail))
+        (setf (cdr (assoc "green" (agent-workflow-run-jobs run))) (list :status 'running :step 1 :tries '((1 . 2))))
+        (should (equal (plist-get (item "green") :detail) "try 2"))
         ;; Fixed, the step running again: running, no fixing.
         (setf (cdr (assoc "green" (agent-workflow-run-jobs run))) (list :status 'running :step 1 :tries '((1 . 4))))
         (let ((green (item "green")))
@@ -1581,7 +1498,8 @@ pressed: shown."
 (ert-deftest agent-workflow-pane/an-agent-s-model-and-effort ()
   "An agent's box says what its session runs, after its agent: its model
 (its default by what it is) and its effort, as its session says them; until
-it does, what it was asked for; neither known, nothing."
+it does, what it was asked for; neither known, nothing.  Its step's start
+and end journal its model likewise: (:model MODEL); not known, nothing."
   (let* ((session (generate-new-buffer " *test agent session*"))
          (agent (agent-workflow-agent--make :issue "github" :job "docs" :definition "docs" :buffer session))
          (options (lambda (model effort)
@@ -1607,13 +1525,16 @@ it does, what it was asked for; neither known, nothing."
         (progn
           ;; Nothing known: nothing said.
           (should-not (agent-workflow--pane-agent-model agent))
+          (should-not (agent-workflow--model-said agent))
           ;; Asked (its step's), its session not saying yet.
           (setf (agent-workflow-agent-model agent) "sonnet"
                 (agent-workflow-agent-effort agent) "low")
           (should (equal (agent-workflow--pane-agent-model agent) "sonnet · low effort"))
+          (should (equal (agent-workflow--model-said agent) '(:model "sonnet")))
           ;; Its session's: its default by what it is, its effort.
           (funcall state (list (cons :config-options (funcall options "default" "high"))))
           (should (equal (agent-workflow--pane-agent-model agent) "Opus 5.5 · high effort"))
+          (should (equal (agent-workflow--model-said agent) '(:model "Opus 5.5")))
           (funcall state (list (cons :config-options (funcall options "sonnet" "default"))))
           (should (equal (agent-workflow--pane-agent-model agent) "Sonnet 5.5 · default effort"))
           ;; Its model offering no effort: none said (what was asked, skipped).
@@ -1669,14 +1590,6 @@ said it (its step started or ended); neither known, its agent alone."
             (plist-put state :status 'done)
             (should (string-prefix-p "agent docs (Sonnet 5.5)" (detail)))))
       (when (buffer-live-p session) (kill-buffer session)))))
-
-(ert-deftest agent-workflow-pane/an-agent-s-model-journaled ()
-  "An agent step's start and end journal the model it runs on, as its
-session says it, else as it was asked: (:model MODEL); neither, nothing."
-  (let ((agent (agent-workflow-agent--make :issue "github" :job "docs" :definition "docs")))
-    (should-not (agent-workflow--model-said agent))
-    (setf (agent-workflow-agent-model agent) "opus")
-    (should (equal (agent-workflow--model-said agent) '(:model "opus")))))
 
 (ert-deftest agent-workflow-pane/its-inputs-a-list ()
   "A workflow's own run given inputs: a list over its tiles, an input a
@@ -2023,52 +1936,40 @@ a line more grew its tile."
           (agent-workflow-run-info run) '(:title "Lexer escapes"))
     (should (equal (plist-get (agent-workflow--pane-header run) :title) "Lexer escapes"))))
 
-(ert-deftest agent-workflow-pane/a-failed-run ()
-  "A run that failed: its State tile says it, red (why: its Log); its job failed (✗, an
-error in the graph), its steps done up to the one that failed, named, what
-each does after its name."
-  (let* ((workflow '(:name "github"
-                     :jobs (("green" :name "green"
-                             :steps ((:kind run :run "check.sh" :name "check")
-                                     (:kind run :run "push.sh" :name "push")
-                                     (:kind run :run "watch.sh"))))))
-         (run (agent-workflow-run--make :project "/p/" :issue "demo-1" :state 'failed
-                                        :why "green: its step 2, push (push.sh): refused"
-                                        :workflow workflow :spent '(:cost 0 :tokens 0) :active 60
-                                        :jobs (list (cons "green" (list :status 'failed :step 1))))))
-    (should (equal (agent-workflow-test-awp--figure (agent-workflow--pane-header run) "State")
-                   '("✗ failed" nil "error")))
-    (let ((node (agent-workflow-test-awp--node run)))
-      (should (equal (plist-get node :label) "green ✗"))
-      (should (equal (plist-get node :status) "error")))
-    (let ((item (with-temp-buffer
-                  (setq-local agent-workflow--pane-times (make-hash-table :test #'equal))
-                  (agent-workflow-test-awp--item run "green" (cdr (assoc "green" (agent-workflow-run-jobs run)))))))
-      (should (equal (plist-get item :status) "failed"))
-      (should (equal (mapcar (lambda (step) (list (plist-get step :name) (plist-get step :status) (plist-get step :detail)))
-                             (plist-get item :steps))
-                     '(("check" "done" "run: check.sh") ("push" "failed" "run: push.sh") ("run: watch.sh" "pending" nil)))))))
-
-(ert-deftest agent-workflow-pane/a-cancelled-run ()
-  "A cancelled run's job (its own status cancelled): no spinner, grey
-\(skipped), its line saying cancelled; its steps done before the one it was
-on, the rest grey; ⊘ in the graph, not coloured."
-  (let* ((workflow '(:name "github"
-                     :jobs (("green" :name "green"
-                             :steps ((:kind run :run "push.sh" :name "push")
-                                     (:kind run :run "watch.sh" :name "watch"))))))
-         (run (agent-workflow-run--make :project "/p/" :issue "github" :n 1 :state 'cancelled
-                                        :workflow workflow :spent '(:cost 0 :tokens 0)
-                                        :jobs (list (cons "green" (list :status 'cancelled :step 1))))))
-    (let ((node (agent-workflow-test-awp--node run)))
-      (should (equal (plist-get node :label) "green ⊘"))
-      (should-not (plist-get node :status)))
-    (let ((item (with-temp-buffer
-                  (setq-local agent-workflow--pane-times (make-hash-table :test #'equal))
-                  (agent-workflow-test-awp--item run "green" (cdr (assoc "green" (agent-workflow-run-jobs run)))))))
-      (should (equal (plist-get item :status) "skipped"))
-      (should (equal (plist-get item :detail) "cancelled"))
-      (should (equal (mapcar (lambda (step) (plist-get step :status)) (plist-get item :steps)) '("done" "skipped"))))))
+(ert-deftest agent-workflow-pane/a-failed-or-cancelled-run ()
+  "A run that failed: its State tile says it, red (why: its Log); its job
+failed (✗, an error in the graph), its steps done up to the one that
+failed, named, what each does after its name.  A cancelled run's job (its
+own status cancelled): no spinner, grey (skipped), its line saying
+cancelled; its steps done before the one it was on, the rest grey; ⊘ in
+the graph, not coloured."
+  (pcase-dolist (`(,state ,tile ,label ,node-status ,status ,detail ,steps)
+                 '((failed ("✗ failed" nil "error") "green ✗" "error" "failed" nil ("done" "failed" "pending"))
+                   (cancelled ("✗ cancelled" nil "muted") "green ⊘" nil "skipped" "cancelled"
+                              ("done" "skipped" "skipped"))))
+    (ert-info ((symbol-name state) :prefix "A run that's ")
+      (let* ((run (agent-workflow-run--make
+                   :project "/p/" :issue "demo-1" :state state
+                   :workflow '(:name "github"
+                               :jobs (("green" :name "green"
+                                       :steps ((:kind run :run "check.sh" :name "check")
+                                               (:kind run :run "push.sh" :name "push")
+                                               (:kind run :run "watch.sh")))))
+                   :spent '(:cost 0 :tokens 0) :active 60
+                   :jobs (list (cons "green" (list :status state :step 1)))))
+             (node (agent-workflow-test-awp--node run))
+             (item (with-temp-buffer
+                     (setq-local agent-workflow--pane-times (make-hash-table :test #'equal))
+                     (agent-workflow-test-awp--item run "green" (cdr (assoc "green" (agent-workflow-run-jobs run)))))))
+        (should (equal (agent-workflow-test-awp--figure (agent-workflow--pane-header run) "State") tile))
+        (should (equal (plist-get node :label) label))
+        (should (equal (plist-get node :status) node-status))
+        (should (equal (plist-get item :status) status))
+        (should (equal (plist-get item :detail) detail))
+        (should (equal (mapcar (lambda (step) (plist-get step :status)) (plist-get item :steps)) steps))
+        (should (equal (mapcar (lambda (step) (list (plist-get step :name) (plist-get step :detail)))
+                               (plist-get item :steps))
+                       '(("check" "run: check.sh") ("push" "run: push.sh") ("run: watch.sh" nil))))))))
 
 (ert-deftest agent-workflow-pane/where-in-words ()
   "Its state as tiles: its mark, its time, what it spent, its tokens (if it
@@ -2144,7 +2045,9 @@ said), its commits; started from another branch than the main one, said."
 
 (ert-deftest agent-workflow-pane/git-s-buttons-say-what-they-do ()
   "Its git line's Worktree and Magit, hovered: what they open (the pane's
-own), not a prompt they'd put into a session's."
+own), not a prompt they'd put into a session's. A run in your checkout
+\(runs-in: checkout): no worktree of its own, so no Worktree button (it
+would open your project); Magit, on your checkout."
   (let* ((element (car (agent-workflow--pane-git nil '(:branch "feature/x" :worktree "/w/" :into "main"))))
          ;; Drawn as in a run's pane: its buttons answered by the pane
          ;; (`agent-workflow-run-pane'), elsewhere a hover names the prompt.
@@ -2152,11 +2055,7 @@ own), not a prompt they'd put into a session's."
                  (setq-local agent-ui-answer-function #'agent-workflow--pane-answer)
                  (agent-ui-render element (agent-ui-context)))))
     (should (equal (get-text-property (string-search "⏵ Worktree" text) 'help-echo text) "RET: open its worktree"))
-    (should (equal (get-text-property (string-search "⏵ Magit" text) 'help-echo text) "RET: magit on its worktree"))))
-
-(ert-deftest agent-workflow-pane/a-checkout-run-has-no-worktree-button ()
-  "A run in your checkout (runs-in: checkout): no worktree of its own, so
-no Worktree button (it would open your project); Magit, on your checkout."
+    (should (equal (get-text-property (string-search "⏵ Magit" text) 'help-echo text) "RET: magit on its worktree")))
   (let ((element (car (agent-workflow--pane-git nil '(:checkout t :branch "main" :worktree "/p/" :into "main")))))
     (should (equal (agent-workflow-test-awp--labels element) '("Magit")))
     (should (equal (plist-get (car (plist-get element :actions)) :help) "magit on your checkout"))))
@@ -2165,8 +2064,10 @@ no Worktree button (it would open your project); Magit, on your checkout."
   "Started from a branch other than the main one: its git line says its
 branch, where it started and what it merges into, the start branch's
 commit merged too, said; a commit and a file changed by its agent, its
-files changed (not committed, said) and its commits, once looked at again;
-status has the same; kept in its state.json. Done: its worktree removed
+files changed (not committed, said) and its commits, once looked at again,
+git run in the background, Emacs waiting on none of it (it waited on ten
+or so commands, every 15 s), read as git says it waited on; status has the
+same; kept in its state.json. Done: its worktree removed
 \(its branch kept: not merged), said."
   (agent-workflow-test-awp "where"
     (let* ((main (agent-workflow-main-branch project))
@@ -2193,10 +2094,17 @@ status has the same; kept in its state.json. Done: its worktree removed
       (should-not (ignore-errors (agent-ui-get "changes" :canvas pane)))
       (should (equal (plist-get (agent-ui-get "where-note" :canvas pane) :text)
                      (format "Started from side, not %s: its 1 commit not in %s is merged too." main main)))
-      ;; Its agent commits, changes a file: said once looked at again.
+      ;; Its agent's turn over: nothing of the run's own drawing it meanwhile.
+      (should (agent-workflow-test-awr--wait (lambda () (eq (agent-workflow-test-awr--job run "build") 'waiting))))
+      (should (get-buffer-window pane 'visible))
+      ;; Its agent commits, changes a file: said once looked at again, git
+      ;; asked in the background.
       (agent-workflow-test-awr--commit dir "a.txt" "a commit of its own")
       (write-region "x" nil (expand-file-name "b.txt" dir))
-      (agent-workflow-test-awp--tick)
+      (let ((calls (agent-workflow-test-awp--tick)))
+        (should calls)
+        (should-not (seq-filter #'car calls)))
+      (should (equal (cdr (gethash run agent-workflow--where-cache)) (agent-workflow-run-where run t)))
       (should (equal (plist-get (agent-ui-get "changes" :canvas pane) :files)
                      '((:path "a.txt" :status "added" :added 1 :removed 0)
                        (:path "b.txt" :status "added" :note "not committed"))))

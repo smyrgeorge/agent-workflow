@@ -489,7 +489,7 @@ not the frame's first."
 (ert-deftest agent-workflow-sidebar/its-pane-as-it-starts ()
   "`agent-workflow-pane-on-start': hidden, its pane made in no window, not
 opening by itself (listed under treemacs); a function, called with the
-run; here (the default), in the window you're in."
+run. Here, the default: agent-workflow-pane/opened-where-you-are."
   (agent-workflow-test-awt "onstart"
     (let* ((agent-workflow-pane-on-start 'hidden)
            (mine (window-buffer (selected-window)))
@@ -507,10 +507,6 @@ run; here (the default), in the window you're in."
            (run (car (car (agent-workflow-run-ticket (list issue) nil project)))))
       (should (equal called (list run)))
       (should-not (agent-workflow-run-pane run))
-      (agent-workflow--cancel run))
-    (let* ((issue (agent-workflow-test-awr--issue project "Here"))
-           (run (car (car (agent-workflow-run-ticket (list issue) nil project)))))
-      (should (eq (window-buffer (selected-window)) (agent-workflow-run-pane run)))
       (agent-workflow--cancel run))))
 
 (provide 'agent-workflow-sidebar-tests)
