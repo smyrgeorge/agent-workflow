@@ -2101,7 +2101,8 @@ same; kept in its state.json. Done: its worktree removed
       ;; asked in the background.
       (agent-workflow-test-awr--commit dir "a.txt" "a commit of its own")
       (write-region "x" nil (expand-file-name "b.txt" dir))
-      (let ((calls (agent-workflow-test-awp--tick)))
+      (let* ((agent-workflow--where-age (default-toplevel-value 'agent-workflow--where-age)) ; its drawing takes what was read
+             (calls (agent-workflow-test-awp--tick)))
         (should calls)
         (should-not (seq-filter #'car calls)))
       (should (equal (cdr (gethash run agent-workflow--where-cache)) (agent-workflow-run-where run t)))
