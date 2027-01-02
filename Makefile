@@ -83,7 +83,8 @@ checkdoc:
 # server: in a socket folder of their own, the user's watched
 # (scripts/test.sh).
 # On a Mac with Docker running, in a container (scripts/test-docker.sh);
-# TESTS_ON=local: on the Mac.
+# TESTS_ON=local: on the Mac; TESTS_ON=docker: in a container, on Linux too,
+# or not at all.
 test:
 	scripts/test-docker.sh scripts/test.sh $(BATCH) -L tests $(addprefix -L ,$(wildcard $(TEST_DEPS))) -- $(TEST_FILES)
 

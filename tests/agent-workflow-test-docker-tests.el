@@ -5,9 +5,10 @@
 ;; scripts/test-docker.sh, which `make test' runs: where it runs the tests'
 ;; command, with stand-ins for uname (a Mac or Linux) and docker (it notes
 ;; what it's asked, and runs no container).  On Linux, as it is; on a Mac,
-;; in a container; on the Mac itself without Docker, or asked to.  The
-;; image it takes, what the container is given, its exit status, and no
-;; container left once it's stopped.
+;; in a container; on the Mac itself without Docker, or asked to.  Asked for
+;; Docker, in a container on both, or not at all.  The image it takes, what
+;; the container is given, its exit status, and no container left once it's
+;; stopped.
 
 ;;; Code:
 
@@ -19,11 +20,15 @@
 echo \"$*\" >>\"$NOTES\"
 case \"$1 $2\" in
   version*) exit \"${NO_DAEMON:-0}\" ;;
+  info*) echo \"$INFO\" ;;
   'image ls') printf '%b' \"$TAGS\" ;;
   'image inspect') [ -n \"$BUILT\" ] ;;
   'build '*) cat >/dev/null; exit \"${BUILD:-0}\" ;;
   'ps '*) [ ! -e \"$NOTES.container\" ] || echo 1234 ;;
-  'rm '*) rm -f \"$NOTES.container\" ;;
+  'rm '*)
+    # STUBBORN: the first rm is stopped before it removes anything.
+    if [ -n \"$STUBBORN\" ] && [ ! -e \"$NOTES.stubborn\" ]; then : >\"$NOTES.stubborn\"; exit 1; fi
+    rm -f \"$NOTES.container\" ;;
   'run '*)
     : >\"$NOTES.container\"
     echo 'in the container'
@@ -95,15 +100,15 @@ nothing said."
 
 (ert-deftest agent-workflow-test-docker/on-the-mac ()
   "On a Mac, the command run there: asked to, and, saying why, with an Emacs
-of one's own, Docker not running or not installed.  TESTS_ON has one value."
+of one's own, Docker not running or not installed.  TESTS_ON has two values."
   (let ((dir (agent-workflow-test-docker--checkout)))
     (let ((run (agent-workflow-test-docker--run dir '("TESTS_ON=local" "STATUS=1"))))
       (should (agent-workflow-test-docker--here-p run))
       (should (eql (plist-get run :status) 1))
       (should-not (plist-get run :docker)))
-    (let ((run (agent-workflow-test-docker--run dir '("TESTS_ON=docker"))))
+    (let ((run (agent-workflow-test-docker--run dir '("TESTS_ON=mars"))))
       (should (eql (plist-get run :status) 2))
-      (should (string-search "TESTS_ON=docker" (plist-get run :output))))
+      (should (string-search "TESTS_ON=mars: local, docker, or not set" (plist-get run :output))))
     (let ((run (agent-workflow-test-docker--run dir nil "/opt/emacs" "--" "tests/a-tests.el")))
       (should (string-search "EMACS=/opt/emacs: the tests run on the Mac" (plist-get run :output)))
       (should (string-search "here: /opt/emacs" (plist-get run :output))))
@@ -143,6 +148,62 @@ dependencies, the folders of the load-path outside it, JOBS and the times."
         (ert-info (argument) (should (string-search argument docker)))))
     (should-not (directory-files (concat dir "tmp") nil directory-files-no-dot-files-regexp))))
 
+(ert-deftest agent-workflow-test-docker/docker-asked-for ()
+  "TESTS_ON=docker: in a container on a Mac and on Linux, its status given.
+Docker not running or not installed, or an Emacs of one's own: refused,
+saying why, the command not run."
+  (let ((dir (agent-workflow-test-docker--checkout)))
+    (dolist (system '("Darwin" "Linux"))
+      (ert-info (system)
+        (let ((asked (list "TESTS_ON=docker" (concat "SYSTEM=" system) "TAGS=0123456789ab\n")))
+          (cl-flet ((refused (run status why)
+                      (should (eql (plist-get run :status) status))
+                      (should (string-search why (plist-get run :output)))
+                      (should-not (string-search "here:" (plist-get run :output)))
+                      (should-not (string-match-p "^run " (or (plist-get run :docker) "")))))
+            (let ((run (agent-workflow-test-docker--run dir (cons "STATUS=3" asked))))
+              (should (eql (plist-get run :status) 3))
+              (should (string-search "test-docker.sh: in Docker (doom-config-tests:0123456789ab)\n"
+                                     (plist-get run :output)))
+              (should (string-search "in the container" (plist-get run :output)))
+              (should-not (string-search "here:" (plist-get run :output))))
+            (refused (agent-workflow-test-docker--run dir (cons "NO_DAEMON=1" asked))
+                     1 "Docker isn't running, and TESTS_ON=docker asks for it: no test is run")
+            (refused (agent-workflow-test-docker--run dir asked "/opt/emacs" "--" "tests/a-tests.el")
+                     2 "TESTS_ON=docker with EMACS=/opt/emacs")))))
+    (delete-file (concat dir "bin/docker"))
+    (make-symbolic-link (executable-find "bash") (concat dir "bin/bash"))
+    (let ((run (agent-workflow-test-docker--run
+                dir (list "TESTS_ON=docker" "SYSTEM=Linux" (concat "PATH=" dir "bin")))))
+      (should (eql (plist-get run :status) 1))
+      (should (string-search "Docker isn't installed, and TESTS_ON=docker asks for it" (plist-get run :output)))
+      (should-not (string-search "here:" (plist-get run :output))))))
+
+(ert-deftest agent-workflow-test-docker/as-you-on-linux ()
+  "On Linux, the command runs as the user whose folders it's given; as root
+on a Mac, for root, and in a Docker that is the user's own.  A dependency in
+a hidden folder, as a remote machine is sent them, is mounted too."
+  (let* ((dir (agent-workflow-test-docker--checkout))
+         (root (directory-file-name dir))
+         (you " --user 1234:567 "))
+    (agent-workflow-test-docker--write
+     (concat dir "bin/id") "#!/bin/sh\ncase $1 in -u) echo \"${ID:-1234}\" ;; *) echo 567 ;; esac\n")
+    (make-directory (concat dir ".deps/.check/one") t)
+    (cl-flet ((docker (&rest variables)
+                (plist-get (agent-workflow-test-docker--run
+                            dir (append variables '("TESTS_ON=docker" "TAGS=0123456789ab\n")))
+                           :docker)))
+      (let ((docker (docker "SYSTEM=Linux" "INFO=Debian [name=seccomp]")))
+        (should (string-search you docker))
+        (should (string-search (format "--tmpfs %s:rw,exec,size=2048m,uid=1234,gid=567 " root) docker))
+        (should (string-search (format "-v %s/.deps/.check:%s/.deps/.check:ro" root root) docker)))
+      (dolist (variables '(("SYSTEM=Linux" "INFO=Debian [name=seccomp name=rootless]")
+                           ("SYSTEM=Linux" "INFO=Docker Desktop []")
+                           ("SYSTEM=Linux" "ID=0")
+                           ("SYSTEM=Darwin")))
+        (ert-info ((format "%s" variables))
+          (should-not (string-search "--user" (apply #'docker variables))))))))
+
 (ert-deftest agent-workflow-test-docker/its-image ()
   "TESTS_IMAGE; else the newest doom-config-tests with a hash for a tag; else
 its own, built when it isn't there.  One that doesn't build ends the run."
@@ -165,7 +226,8 @@ its own, built when it isn't there.  One that doesn't build ends the run."
 
 (ert-deftest agent-workflow-test-docker/stopped-no-container-left ()
   "Stopped (TERM), it removes its container and exits with 130; killed, its
-container is removed all the same."
+container is removed all the same.  So is it when the first docker that
+removes it is stopped too, as a remote machine's job is."
   (dolist (signal '(TERM KILL))
     (ert-info ((symbol-name signal))
       (let* ((dir (agent-workflow-test-docker--checkout))
@@ -177,7 +239,8 @@ container is removed all the same."
                        (funcall predicate)))))
         (make-directory (concat dir "tmp"))
         (let* ((default-directory dir)
-               (process-environment (agent-workflow-test-docker--environment dir '("STAY=1" "TAGS=0123456789ab\n")))
+               (process-environment (agent-workflow-test-docker--environment
+                                     dir '("STAY=1" "STUBBORN=1" "TAGS=0123456789ab\n")))
                (run (make-process :name "test-docker" :noquery t
                                   :command (list agent-workflow-test-docker--script "./tests.sh" "emacs" "--" "a-tests.el"))))
           (should (funcall wait (lambda () (file-exists-p container))))

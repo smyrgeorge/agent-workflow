@@ -332,6 +332,8 @@ start faster. The output, the exit status and the variables are the same: `TEST_
   `EMACS` of your own.
 - **On the Mac on purpose:** `TESTS_ON=local make test`. A change that touches what differs there (processes, files,
   sockets, the display) needs it: CI runs the tests on Ubuntu only, so nothing else runs them on macOS.
+- **In Docker or not at all:** `TESTS_ON=docker make test`, on Linux too. Without Docker it fails and says why, and runs
+  no test. It's refused with an `EMACS` of your own, as the container has its own.
 - **A test that fails in Docker is a failure.** It isn't run again on the Mac.
 - **Its image** has Emacs 31.1 (`scripts/test.Dockerfile`). It's built the first time, in two minutes or so, and again
   when that file changes. `TESTS_IMAGE` names another; one named `doom-config-tests`, the maintainer's, is used when
@@ -339,7 +341,8 @@ start faster. The output, the exit status and the variables are the same: `TEST_
 - **The tests get a copy of your checkout.** What they write there is gone with the container. A failed run's logs are
   on the Mac, at the path it prints, when it prints one.
 
-On Linux, `make test` runs them directly.
+On Linux, `make test` runs them directly. With `TESTS_ON=docker` it runs them in the same container, as your user, so
+it needs only `make` and Docker there.
 
 ## Documentation
 
